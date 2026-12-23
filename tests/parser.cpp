@@ -708,6 +708,73 @@ std::size_t verify_depth(mytoy::Node const& node) {
     return depth;
 }
 
+void sets() {
+    auto node = expression("{1, 2, *xs,}");
+    check(node.kind == "set" && node.token.text == "{" && node.token.column == 1 &&
+          node.children.size() == 3 && node.children[0].token.text == "1" &&
+          node.children[1].token.text == "2" && node.children[2].kind == "unpack" &&
+          node.children[2].token.text == "*" && node.children[2].token.column == 8 &&
+          node.children[2].children.size() == 1 &&
+          node.children[2].children[0].token.text == "xs", "set display and unpack shape");
+    (void)verify_depth(node);
+    node = expression("{x + y for x in xs if x if ready for y in ys if y}");
+    check(node.kind == "setcomp" && node.children.size() == 3 &&
+          node.children[0].kind == "binary" && node.children[1].kind == "compfor" &&
+          node.children[1].children.size() == 4 &&
+          node.children[1].children[0].token.text == "x" &&
+          node.children[1].children[1].token.text == "xs" &&
+          node.children[1].children[2].token.text == "x" &&
+          node.children[1].children[3].token.text == "ready" &&
+          node.children[2].children[0].token.text == "y" &&
+          node.children[2].children[1].token.text == "ys" &&
+          node.children[2].children[2].token.text == "y", "set comprehension clause layout");
+    (void)verify_depth(node);
+    node = expression("{*xs for xs in groups}");
+    check(node.kind == "setcomp" && node.children.size() == 2 &&
+          node.children[0].kind == "unpack" && node.children[0].token.text == "*" &&
+          node.children[0].children.size() == 1 &&
+          node.children[0].children[0].token.text == "xs" &&
+          node.children[1].children.size() == 2, "PEP 798 set comprehension unpack");
+    node = expression("{*xs | ys for xs in groups}");
+    check(node.children[0].children[0].kind == "binary" &&
+          node.children[0].children[0].token.text == "|", "starred set head accepts bitwise or");
+    node = expression("{*(xs if flag else ys) for xs in groups}");
+    check(node.children[0].children[0].kind == "conditional",
+          "parenthesized full expression in starred set head");
+    for (auto source : {"{1}", "{1,}", "{*xs}", "{*xs, *ys}", "{[]}", "{{}}",
+                        "{x for x in xs}", "{x if flag else y for x in xs}",
+                        "{x for a, *b in rows if a}", "{*xs + ys for xs in groups}",
+                        "{*{x for x in xs}, 1}", "{{x for x in xs} for xs in groups}",
+                        "{x for x in (xs if flag else ys) if (a if b else c)}",
+                        "{\n1,\n*xs,\n}", "{x\nfor x in xs\nif x\n}"}) {
+        node = expression(source);
+        (void)verify_depth(node);
+    }
+    check(expression("{}").kind == "dict", "empty braces remain a dictionary");
+    for (auto source : {"{*}", "{*xs if flag else ys}", "{*xs or ys}",
+                        "{*xs if flag else ys for xs in groups}",
+                        "{*xs or ys for xs in groups}", "{*xs < ys for xs in groups}",
+                        "{1, **xs}", "{*xs: 1}", "{1: 2, *xs}", "{**d, 1}",
+                        "{x, y for x in xs}", "{x, for x in xs}", "{x for}",
+                        "{x for x in}", "{x for x in xs,}", "{x for x in xs if}",
+                        "{x for x in xs if y else z}", "{x for *x in xs}",
+                        "{x for True in xs}", "{x for __debug__ in xs}",
+                        "{x async for x in xs}", "{*xs async for xs in groups}",
+                        "{x for x in xs async for y in ys}", "{1} = xs", "{1} += xs"})
+        rejects(source);
+    std::string wide = "{";
+    for (int i = 0; i < 1000; ++i) wide += "1,";
+    node = expression(wide + "}");
+    check(node.children.size() == 1000 && verify_depth(node) == 2,
+          "wide set stays shallow");
+    std::string deep = "x";
+    for (int i = 0; i < 300; ++i) deep = "{" + deep + "}";
+    rejects(deep);
+    deep = "xs";
+    for (int i = 0; i < 300; ++i) deep = "{*" + deep + "}";
+    rejects(deep);
+}
+
 void dictionaries() {
     auto node = expression("{}");
     check(node.kind == "dict" && node.children.empty() && node.token.text == "{" &&
@@ -766,17 +833,17 @@ void dictionaries() {
         node = expression(source);
         (void)verify_depth(node);
     }
-    for (auto source : {"{1}", "{1, 2}", "{,}", "{:}", "{:1}", "{1:}",
+    for (auto source : {"{,}", "{:}", "{:1}", "{1:}",
                         "{1:2,,}", "{1:2 3:4}", "{1:2,3}", "{1:2:3}",
                         "{1,2:3}", "{1:2, :3}", "{1:2", "{1 2}",
                         "{**}", "{**a: b}", "{**a if cond else b}", "{**a or b}",
-                        "{**a, **}", "{**a **}", "{*items}",
+                        "{**a, **}", "{**a **}",
                         "{*items: 1}", "{1: *items}", "{1: **items}",
                         "{k:v for k in xs,}", "{k:v async for k in xs}",
                         "{k:v, x:y for k in xs}", "{**a, **d for d in xs}",
                         "{**a or {x:x for x in xs}}", "{**d for d in xs,}",
                         "{**d for d in xs if}", "{**d async for d in xs}",
-                        "{k for k in xs}", "{} = value", "{} += value",
+                        "{} = value", "{} += value",
                         "{1:2} = value"})
         rejects(source);
 
@@ -1038,7 +1105,7 @@ void errors() {
              "x +=", "x += 1 = 2", "def f(): global x", "def f(): nonlocal x",
              "try: pass", "raise x", "del x",
              "lambda: 1", "await f()", "yield 1", "async def f(): pass",
-             "{1, 2}", "a.b", "a[1:2,3]", "a[]",
+             "a.b", "a[1:2,3]", "a[]",
              "f(*,)", "x := 1",
              "[1,,2]", "f(,)", "1 +", "not", "a not b", "a is not", "a if b",
              "a if else c", "a if b else", "if: pass", ";", "x;;y", "'a' 'b'"}) {
@@ -1058,6 +1125,7 @@ int main() {
         expressions();
         tuples();
         dictionaries();
+        sets();
         slicing();
         list_comprehensions();
         for_targets();

@@ -285,7 +285,21 @@ class Parser {
         }
         return false;
     }
-    [[nodiscard]] Node dictionary_display() {
+    [[nodiscard]] Node set_display(Token token, Node first) {
+        std::vector<Node> children;
+        children.push_back(std::move(first));
+        if (at("for")) {
+            do {
+                children.push_back(comprehension_for());
+            } while (at("for"));
+            (void)expect("}");
+            return checked({"setcomp", std::move(token), std::move(children)});
+        }
+        while (accept(",") && !at("}")) children.push_back(list_item());
+        (void)expect("}");
+        return checked({"set", std::move(token), std::move(children)});
+    }
+    [[nodiscard]] Node brace_display() {
         check_depth();
         DepthGuard display_guard(recursion_depth_);
         auto token = expect("{");
@@ -298,8 +312,12 @@ class Parser {
                 auto operand = entries.empty() && mapping_comprehension_ahead() ? expression() : bit_or();
                 entries.push_back(checked({"mapping_unpack", std::move(stars), {std::move(operand)}}));
             } else {
+                auto key = at("*") ? list_item() : expression();
+                if (entries.empty() && (key.kind == "unpack" || !at(":")))
+                    return set_display(std::move(token), std::move(key));
+                if (key.kind == "unpack") fail("expected dictionary key");
                 std::vector<Node> pair;
-                pair.push_back(expression());
+                pair.push_back(std::move(key));
                 auto colon = expect(":");
                 pair.push_back(expression());
                 entries.push_back(checked({"pair", std::move(colon), std::move(pair)}));
@@ -349,7 +367,7 @@ class Parser {
             (void)expect("]");
             return checked({"list", std::move(token), std::move(children)});
         }
-        if (at("{")) return dictionary_display();
+        if (at("{")) return brace_display();
         fail("expected expression (unsupported syntax or missing operand)");
     }
 
