@@ -139,6 +139,45 @@ xs = []
 xs += d
 print(xs)
 )", "b ['a']\nb a\n['b', 'a']\n");
+    expect_output("mapping displays overwrite without moving or replacing keys", R"(first = (True,)
+second = (1,)
+d = {'before': 0, **{first: 'old', 'tail': 2}, **{second: 'new', 'last': 3}, 'tail': 4}
+print(d)
+for key in d:
+    if key == first:
+        print(key is first, key is second)
+print({**{}}, {**{}, 'x': 1, **{}})
+)", "{'before': 0, (True,): 'new', 'tail': 4, 'last': 3}\nTrue False\n{} {'x': 1}\n");
+
+    expect_output("mapping displays make shallow copies and retain value aliases", R"(child = [1]
+source = {'a': child, 'b': child}
+alias = source
+copy = {**source}
+merged = {**source, 'extra': 3}
+child += [2]
+print(copy is source, alias is source, copy['a'] is child, copy['a'] is copy['b'])
+print(source, copy, merged)
+source = {}
+print(copy, alias)
+)", "False True True True\n"
+    "{'a': [1, 2], 'b': [1, 2]} {'a': [1, 2], 'b': [1, 2]} {'a': [1, 2], 'b': [1, 2], 'extra': 3}\n"
+    "{'a': [1, 2], 'b': [1, 2]} {'a': [1, 2], 'b': [1, 2]}\n");
+
+    expect_output("mapping displays evaluate entries and operands left to right", R"(def mark(label, value):
+    print(label)
+    return value
+d = {mark('key1', 'x'): mark('value1', 1), **mark('map1', {'x': 2, 'y': 3}), mark('key2', 'x'): mark('value2', 4), **mark('map2', {'y': 5})}
+print(d)
+)", "key1\nvalue1\nmap1\nkey2\nvalue2\nmap2\n{'x': 4, 'y': 5}\n");
+
+    expect_error("mapping display rejects integer", "print({**1})\n", "mapping");
+    expect_error("mapping display rejects None", "print({**None})\n", "mapping");
+    expect_error("mapping display rejects string", "print({**'ab'})\n", "mapping");
+    expect_error("mapping display rejects pair iterable",
+                 "print({'a': 0, **[('b', 1)]})\n", "mapping");
+    expect_error("mapping display rejects empty iterable after mapping",
+                 "print({**{'a': 1}, **[]})\n", "mapping");
+
     expect_error("cycle through defaults of a dictionary key",
                  "xs = []\ndef f(a=xs): pass\nxs += [{f: 1}]\n", "cyclic");
     expect_error("list key", "print({[]: 1})\n", "unhashable");

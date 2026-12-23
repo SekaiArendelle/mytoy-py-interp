@@ -21,8 +21,9 @@ read-only as a syntax reference.
 - Dictionary displays such as `{}` and `{'x': 1, 'y': 2}`, lookup by key,
   membership, length, truth testing, and order-independent equality. Iteration
   yields keys in insertion order. Equal keys replace the value without moving
-  the original key. Lookup currently uses a linear scan. Dictionary mutation,
-  `dict()`, and `**` expansion in displays are not implemented.
+  the original key. Displays can unpack dictionaries from left to right:
+  `{**defaults, **options, 'verbose': True}`. Lookup currently uses a linear
+  scan. Dictionary mutation and `dict()` are not implemented.
 - Arithmetic, bitwise and Boolean operators, chained comparisons, membership,
   identity tests, and conditional expressions. `is` tracks aliases, not equality;
   the interpreter does not emulate CPython literal pooling or small-integer caching.

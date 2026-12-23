@@ -333,6 +333,16 @@ inline std::size_t key_index(Dictionary const &dict, Value const &key, Token con
     return dict.keys.size();
 }
 
+inline void set_entry(Dictionary &dict, Value key, Value value, Token const &token) {
+    auto i = key_index(dict, key, token);
+    if (i == dict.keys.size()) {
+        dict.keys.push_back(std::move(key));
+        dict.values.push_back(std::move(value));
+    } else {
+        dict.values[i] = std::move(value);
+    }
+}
+
 inline bool equal(Value const &a, Value const &b, Token const &token) {
     if (numeric(a) && numeric(b))
         return numeric_compare(a, b, token) == 0;
@@ -1153,16 +1163,23 @@ class Interpreter {
       return string_literal(token);
     if (kind == "dict") {
       auto dict = std::make_shared<Dictionary>();
-      for (auto const &pair : children) {
-        auto key = eval(pair.children.at(0));
-        auto value = eval(pair.children.at(1));
-        auto i = key_index(*dict, key, pair.token);
-        if (i == dict->keys.size()) {
-          dict->keys.push_back(std::move(key));
-          dict->values.push_back(std::move(value));
-        } else {
-          dict->values[i] = std::move(value);
+      for (auto const &entry : children) {
+        auto first = eval(entry.children.at(0));
+        if (entry.kind == "pair") {
+          auto value = eval(entry.children.at(1));
+          set_entry(*dict, std::move(first), std::move(value), entry.token);
+          continue;
         }
+        auto mapping = std::get_if<Dict>(&first.data);
+        if (!mapping)
+          fail(entry.token, "dictionary unpacking requires a mapping");
+        auto const &source = **mapping;
+        if (dict->keys.empty()) {
+          *dict = source;
+          continue;
+        }
+        for (std::size_t i = 0; i < source.keys.size(); ++i)
+          set_entry(*dict, source.keys[i], source.values[i], entry.token);
       }
       return Value(std::move(dict));
     }
