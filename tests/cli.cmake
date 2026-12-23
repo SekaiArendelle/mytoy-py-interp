@@ -43,3 +43,24 @@ check_cli(unknown_option 1 "^$" "^mytoy-py: unknown option: --unknown\n$" --unkn
 check_cli(missing_file 1 "^$" "^mytoy-py: cannot open source file: .+\n$" "${missing_file}")
 check_cli(syntax_error 1 "^$" "^mytoy-py: .+\n$" -c "print(")
 check_cli(runtime_error 1 "^$" "^mytoy-py: .+\n$" -c "print(undefined_name)")
+
+# Check mode must parse all input, never execute it, and work with every selector.
+check_cli(check_help 0 "^Usage: mytoy-py .*--check.*--help[^\n]*\n$" "^$" --check --help)
+check_cli(check_command 0 "^$" "^$" --check -c "print(43)")
+check_cli(check_runtime_error 0 "^$" "^$" --check -c "print(undefined_name)")
+check_cli(check_syntax_error 1 "^$" "^mytoy-py: .+\n$" --check -c "print(")
+check_cli(check_missing_command 1 "^$" "^mytoy-py: -c requires exactly one source argument\n$" --check -c)
+check_cli(check_missing_file 1 "^$" "^mytoy-py: cannot open source file: .+\n$" --check "${missing_file}")
+check_cli(check_unknown_option 1 "^$" "^mytoy-py: unknown option: --unknown\n$" --check --unknown)
+check_cli(check_after_selector 1 "^$" "^mytoy-py: .+\n$" -c "print(43)" --check)
+
+# A side effect before a runtime error catches accidental execution in check mode.
+file(WRITE "${source_file}" "print(42)\nprint(undefined_name)\n")
+check_cli(check_stdin_default 0 "^$" "^$" --check)
+check_cli(check_stdin_explicit 0 "^$" "^$" --check -)
+check_cli(check_file 0 "^$" "^$" --check "${source_file}")
+
+file(WRITE "${source_file}" "print(42)\nprint(\n")
+check_cli(check_invalid_stdin_default 1 "^$" "^mytoy-py: .+\n$" --check)
+check_cli(check_invalid_stdin_explicit 1 "^$" "^mytoy-py: .+\n$" --check -)
+check_cli(check_invalid_file 1 "^$" "^mytoy-py: .+\n$" --check "${source_file}")

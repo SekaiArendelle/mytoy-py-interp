@@ -11,8 +11,9 @@
 namespace {
 
 void print_usage(std::ostream& out) {
-    out << "Usage: mytoy-py [-c code | file | -]\n"
+    out << "Usage: mytoy-py [--check] [-c code | file | -]\n"
            "Run Python source from a file or standard input (the default).\n"
+           "  --check  Validate syntax without executing source\n"
            "  -c code  Run the supplied source string\n"
            "  -        Read source from standard input\n"
            "  --help   Show this help\n";
@@ -32,21 +33,26 @@ std::string read_source(std::istream& in) {
 int main(int argc, char* argv[]) {
     try {
         std::string source;
-        if (argc == 1) {
+        int selector = 1;
+        bool const check_only = argc > 1 && std::string_view{argv[1]} == "--check";
+        if (check_only) {
+            ++selector;
+        }
+        if (argc == selector) {
             source = read_source(std::cin);
         } else {
-            std::string_view const option{argv[1]};
-            if (option == "--help" && argc == 2) {
+            std::string_view const option{argv[selector]};
+            if (option == "--help" && argc == selector + 1) {
                 print_usage(std::cout);
                 return 0;
             }
             if (option == "-c") {
-                if (argc != 3) {
+                if (argc != selector + 2) {
                     throw std::runtime_error{"-c requires exactly one source argument"};
                 }
-                source = argv[2];
+                source = argv[selector + 1];
             } else {
-                if (argc != 2) {
+                if (argc != selector + 1) {
                     throw std::runtime_error{"expected a single source file or -c code"};
                 }
                 if (option == "-") {
@@ -55,13 +61,17 @@ int main(int argc, char* argv[]) {
                     if (option.starts_with('-')) {
                         throw std::runtime_error{"unknown option: " + std::string{option}};
                     }
-                    std::ifstream file{argv[1], std::ios::binary};
+                    std::ifstream file{argv[selector], std::ios::binary};
                     if (!file.is_open() || file.fail()) {
                         throw std::runtime_error{"cannot open source file: " + std::string{option}};
                     }
                     source = read_source(file);
                 }
             }
+        }
+        if (check_only) {
+            [[maybe_unused]] auto const syntax = mytoy::parse(source);
+            return 0;
         }
         mytoy::run(source, std::cout);
         std::cout.flush();
