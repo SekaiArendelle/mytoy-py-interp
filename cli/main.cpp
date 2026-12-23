@@ -56,7 +56,7 @@ int main(int argc, char* argv[]) {
                         throw std::runtime_error{"unknown option: " + std::string{option}};
                     }
                     std::ifstream file{argv[1], std::ios::binary};
-                    if (!file) {
+                    if (!file.is_open() || file.fail()) {
                         throw std::runtime_error{"cannot open source file: " + std::string{option}};
                     }
                     source = read_source(file);
