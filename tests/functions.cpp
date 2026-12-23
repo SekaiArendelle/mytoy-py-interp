@@ -198,6 +198,60 @@ print(old(1), collect(2))
 print(old(3), collect(4))
 )", "[1] [2]\n[1, 3] [2, 4]\n");
 
+    expect_output("reordered and mixed keyword arguments", R"(def combine(a, b, c):
+    print(a, b, c)
+combine(c=3, a=1, b=2)
+combine(4, c=6, b=5)
+combine(7, 8, c=9)
+)", "1 2 3\n4 5 6\n7 8 9\n");
+
+    expect_output("keywords override selected defaults", R"(def combine(a=1, b=2, c=3):
+    print(a, b, c)
+combine(c=9)
+combine(b=8, a=7)
+combine(4, c=6)
+combine()
+)", "1 2 9\n7 8 3\n4 2 6\n1 2 3\n");
+
+    expect_output("positional-only parameters and defaults across slash", R"(def combine(a, b=2, /, c=3):
+    print(a, b, c)
+combine(1)
+combine(4, c=6)
+combine(7, 8, c=9)
+combine(10, 11, 12)
+def identity(value, /):
+    return value
+print(identity(13))
+def optional(value=14, /):
+    return value
+print(optional(), optional(15))
+)", "1 2 3\n4 2 6\n7 8 9\n10 11 12\n13\n14 15\n");
+
+    expect_output("nested keyword calls preserve source evaluation order", R"(def mark(value):
+    print(value)
+    return value
+def combine(a, b, c):
+    print(a, b, c)
+def choose():
+    print("callee")
+    return combine
+choose()(mark(1), c=mark(value=mark(3)), b=mark(2))
+)", "callee\n1\n3\n3\n2\n1 2 3\n");
+
+    expect_error("unexpected keyword argument",
+                 "def identity(value):\n    return value\nidentity(other=1)\n");
+    expect_error("keyword call missing required argument",
+                 "def add(a, b):\n    return a + b\nadd(b=2)\n");
+    expect_error("positional-only argument passed by keyword",
+                 "def identity(value, /):\n    return value\nidentity(value=1)\n");
+    expect_error("defaulted positional-only argument passed by keyword",
+                 "def optional(value=1, /):\n    return value\noptional(value=2)\n");
+    expect_error("argument assigned positionally and by keyword",
+                 "def add(a, b=2):\n    return a + b\nadd(1, a=3)\n");
+    expect_error("print rejects keywords", "print(value=1)\n");
+    expect_error("len rejects keywords", "len(obj=[1])\n");
+    expect_error("range rejects keywords", "range(stop=3)\n");
+
     expect_error("return outside function", "return 1\n");
     expect_error("bare return outside function", "return\n");
     expect_error("return in top-level conditional",

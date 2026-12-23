@@ -3,6 +3,7 @@
 #include "parser.hpp"
 #include "range.hpp"
 
+#include <algorithm>
 #include <bit>
 #include <charconv>
 #include <cmath>
@@ -891,20 +892,43 @@ class Interpreter {
     fail(token, "undefined name '" + token.text + "'");
   }
 
-  Value call(Function const &function, std::vector<Value> const &args,
-             Token const &token) {
+  Value call(Function const &function, std::vector<Value> &args,
+             Node const &site) {
+    auto const &token = site.token;
     auto const &params = function.definition.children.at(1).children;
     auto const required = params.size() - function.defaults.size();
-    if (args.size() < required || args.size() > params.size())
-      fail(token, "incorrect positional argument count");
     if (call_depth_ >= 128)
       fail(token, "maximum recursion depth exceeded");
     auto frame = std::make_unique<Environment>();
     frame->parent = function.closure;
+    for (std::size_t i = 0; i < args.size(); ++i) {
+      auto const &arg = site.children.at(i + 1);
+      if (arg.kind != "keyword") {
+        if (i >= params.size())
+          fail(token, "too many positional arguments");
+        frame->values.emplace(params[i].token.text, std::move(args[i]));
+        continue;
+      }
+      auto const &name = arg.token.text;
+      auto param = std::find_if(params.begin(), params.end(), [&](Node const &p) {
+        return p.token.text == name;
+      });
+      if (param == params.end())
+        fail(arg.token, "unexpected keyword argument '" + name + "'");
+      if (param->kind == "posonly")
+        fail(arg.token, "positional-only argument '" + name + "' passed by keyword");
+      if (!frame->values.emplace(name, std::move(args[i])).second)
+        fail(arg.token, "multiple values for argument '" + name + "'");
+    }
+    for (std::size_t i = 0; i < params.size(); ++i) {
+      auto const &name = params[i].token.text;
+      if (frame->values.contains(name))
+        continue;
+      if (i < required)
+        fail(token, "missing required argument '" + name + "'");
+      frame->values.emplace(name, function.defaults[i - required]);
+    }
     collect_locals(function.definition.children.at(2), *frame);
-    for (std::size_t i = 0; i < params.size(); ++i)
-      frame->values.emplace(params[i].token.text,
-                            i < args.size() ? args[i] : function.defaults[i - required]);
     auto next = frame.get();
     frames_.push_back(std::move(frame));
     struct Guard {
@@ -1199,13 +1223,18 @@ class Interpreter {
     if (kind == "call") {
       auto callee = eval(children.at(0));
       std::vector<Value> args;
-      for (std::size_t i = 1; i < children.size(); ++i)
-        args.push_back(eval(children[i]));
+      // Finish evaluating arguments in source order before checking bindings.
+      for (std::size_t i = 1; i < children.size(); ++i) {
+        auto const &arg = children[i];
+        args.push_back(eval(arg.kind == "keyword" ? arg.children.at(0) : arg));
+      }
       if (auto function = std::get_if<std::shared_ptr<Function>>(&callee.data))
-        return call(**function, args, token);
+        return call(**function, args, node);
       auto builtin = std::get_if<Builtin>(&callee.data);
       if (!builtin)
         fail(token, "value is not callable");
+      if (children.back().kind == "keyword")
+        fail(token, "keyword arguments are not supported for built-ins");
       if (*builtin == Builtin::print) {
         for (std::size_t i = 0; i < args.size(); ++i) {
           if (i)
