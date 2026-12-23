@@ -728,7 +728,10 @@ class Interpreter {
       frame.locals[node.children.at(0).token.text] = true;
       return;
     }
-    if (node.kind == "assign" || node.kind == "augassign" || node.kind == "for")
+    if (node.kind == "assign") {
+      for (std::size_t i = 0; i + 1 < node.children.size(); ++i)
+        frame.locals[node.children[i].token.text] = true;
+    } else if (node.kind == "augassign" || node.kind == "for")
       frame.locals[node.children.at(0).token.text] = true;
     for (auto const &child : node.children)
       collect_locals(child, frame);
@@ -1112,12 +1115,26 @@ class Interpreter {
           return flow;
       }
     } else if (node.kind == "assign") {
-      auto const &target = children.at(0);
-      if (target.kind != "name" || target.token.text == "True" ||
-          target.token.text == "False" || target.token.text == "None")
-        fail(target.token, "invalid assignment target");
-      auto value = eval(children.at(1));
-      scope_->values.insert_or_assign(target.token.text, std::move(value));
+      if (children.size() < 2)
+        fail(token, "assignment requires a target and value");
+      for (std::size_t i = 0; i + 1 < children.size(); ++i) {
+        auto const &target = children[i];
+        if (target.kind != "name" || target.token.text == "True" ||
+            target.token.text == "False" || target.token.text == "None")
+          fail(target.token, "invalid assignment target");
+      }
+      auto value = eval(children.back());
+      auto const last_target = children.size() - 2;
+      for (std::size_t i = 0; i < last_target; ++i)
+        scope_->values.insert_or_assign(children[i].token.text, value);
+      scope_->values.insert_or_assign(children[last_target].token.text, std::move(value));
+    } else if (node.kind == "assert") {
+      if (!truth(eval(children.at(0)))) {
+        auto message = std::string("AssertionError");
+        if (children.size() > 1)
+          message += ": " + display(eval(children[1]));
+        fail(token, message);
+      }
     } else if (node.kind == "augassign") {
       auto const &target = children.at(0);
       auto left = lookup(target.token);
