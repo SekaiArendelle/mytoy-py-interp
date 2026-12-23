@@ -14,10 +14,19 @@ read-only as a syntax reference.
   identity tests, and conditional expressions.
 - Single-name assignment and augmented name assignment such as `total += item`.
 - `if`/`elif`/`else`, `while`/`else`, `for`/`else`, `break`, `continue`, and `pass`.
-  For loops support lists and `range`.
+  For loops support lists, `range`, and UTF-8 strings (one Unicode code point
+  per iteration, not one byte or grapheme cluster).
+- List comprehensions with single-name targets, filters, and nested/dependent
+  `for` clauses: `[x + y for x in range(3) for y in range(x) if y > 0]`.
+  Comprehension targets do not leak into the enclosing scope.
+- Python 3.15 PEP 798 starred list comprehensions (`[*xs for xs in groups]`)
+  and ordinary list unpacking displays (`[0, *items, *range(3)]`).
 - `def`, positional arguments, recursion, nested functions, and `return` with or
   without a value. Parameters are plain names; calls accept positional arguments
   only.
+- Syntax checking of `import`, `from ... import`, and Python 3.15
+  `lazy import` / `lazy from ... import` via `--check` only. This does not load
+  modules or implement lazy-import execution.
 - Built-ins: `print`, `len`, and `range(stop)`, `range(start, stop)`,
   `range(start, stop, step)`.
 
@@ -29,8 +38,10 @@ of CPython compatibility. Unicode identifier recognition is approximate, not
 full Unicode identifier validation or normalization.
 
 No `global`/`nonlocal`, default or keyword arguments, variadic parameters,
-unpacking assignment, imports, classes, exceptions, comprehensions, generators,
-async syntax, pattern matching, or f-/t-strings yet. There is no Python standard
+unpacking assignment, import execution, classes, exceptions, set/dict
+comprehensions, generators, async syntax, pattern matching, or f-/t-strings yet.
+Comprehension targets are plain names; PEP 798 support is limited to lists.
+There is no Python standard
 library, C API, package ecosystem, or interactive REPL. See
 [the syntax checklist](docs/grammar.md) for the broader target; unchecked items
 are planning targets, not supported features.
@@ -64,6 +75,9 @@ build/cli/mytoy-py --help
 build/cli/mytoy-py examples/fibonacci.py
 build/cli/mytoy-py -c "print(2 ** 10)"
 build/cli/mytoy-py - < examples/fibonacci.py
+build/cli/mytoy-py --check examples/fibonacci.py
+build/cli/mytoy-py --check -c "lazy import example_module"
+build/cli/mytoy-py --check -c "from example_module import value as alias"
 ```
 
 On Windows, the executable is `build/cli/mytoy-py.exe`. With no arguments, the CLI
@@ -71,6 +85,13 @@ reads standard input to EOF; `-` selects the same mode explicitly. It executes
 one source file or `-c` string, writes program output to standard output, and
 reports errors to standard error with a nonzero exit status. Script arguments
 are not supported.
+
+Put `--check` before the input selector to parse without executing: it accepts a
+file, `-c` source, or standard input (with `-` or no selector). Success exits zero
+without program output; syntax errors are diagnosed on standard error with a
+nonzero status. Imports are accepted only as syntax in this mode: no modules
+are searched for, loaded, or executed. Checking covers this interpreter's
+supported grammar, not all Python 3.15 syntax or runtime validity.
 
 The [Fibonacci example](examples/fibonacci.py) prints the first ten numbers:
 
