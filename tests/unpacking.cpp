@@ -44,9 +44,27 @@ void expect_error(std::string_view label, std::string_view source,
     std::cerr << label << ": expected std::runtime_error\n";
     ++failures;
 }
+
+void check_partial_assignment(std::string_view assignment, std::string_view expected) {
+    std::ostringstream output;
+    mytoy::runtime_detail::Interpreter interpreter(output);
+    interpreter.execute(mytoy::parse("a = b = c = whole = 0\n"));
+    auto tree = mytoy::parse(assignment);
+    try {
+        interpreter.execute(tree);
+    } catch (std::runtime_error const&) {
+        interpreter.execute(mytoy::parse("print(a, b, c, whole)\n"));
+        if (output.str() == expected) return;
+    }
+    std::cerr << "unexpected bindings after failure: " << assignment;
+    ++failures;
+}
 } // namespace
 
 int main() {
+    check_partial_assignment("a, (b, c) = [1, [2]]\n", "1 0 0 0\n");
+    check_partial_assignment("whole = a, b = [1]\n", "0 0 0 [1]\n");
+    check_partial_assignment("a, b = [1]\n", "0 0 0 0\n");
     expect_output("swap and target spellings", R"(a = 1
 b = 2
 a, b = b, a
