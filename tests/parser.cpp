@@ -683,6 +683,73 @@ std::size_t verify_depth(mytoy::Node const& node) {
     return depth;
 }
 
+void dictionaries() {
+    auto node = expression("{}");
+    check(node.kind == "dict" && node.children.empty() && node.token.text == "{" &&
+          node.depth == 1, "empty braces produce an empty dictionary");
+    node = expression("{a: 1, b: f(2), a: 3,}");
+    check(node.kind == "dict" && node.children.size() == 3 &&
+          node.token.line == 1 && node.token.column == 1,
+          "dictionary preserves source order and duplicate entries");
+    for (auto const& pair : node.children)
+        check(pair.kind == "pair" && pair.children.size() == 2 && pair.token.text == ":",
+              "dictionary children are key/value pairs");
+    check(node.children[0].children[0].token.text == "a" &&
+          node.children[0].children[1].token.text == "1" &&
+          node.children[0].token.column == 3 &&
+          node.children[1].children[0].token.text == "b" &&
+          node.children[1].children[1].kind == "call" &&
+          node.children[2].children[0].token.text == "a" &&
+          node.children[2].children[1].token.text == "3",
+          "pair children retain key then value and colon location");
+    (void)verify_depth(node);
+    node = expression("{a if flag else b: c if other else d}");
+    check(node.children[0].children[0].kind == "conditional" &&
+          node.children[0].children[1].kind == "conditional",
+          "dictionary key and value accept full expressions");
+    node = expression("{(1, 2): {'nested': [3]}, []: 4, {}: 5}");
+    check(node.children[0].children[0].kind == "tuple" &&
+          node.children[0].children[1].kind == "dict" &&
+          node.children[1].children[0].kind == "list" &&
+          node.children[2].children[0].kind == "dict",
+          "hashability is a runtime concern, not a parser restriction");
+    (void)verify_depth(node);
+    for (auto source : {"{1: 2}", "{1: 2,}", "{\n # item\n 1:\n 2,\n}",
+                        "{True: 1, 1: 2}", "f({1: 2}, x={})", "[{1: 2}, {}]",
+                        "{1: 2}[1]", "{1: 2} == {1: 2}", "1 in {1: 2}",
+                        "{f(): g(), h(): i()}", "{(): (), ([],): {}}"}) {
+        node = expression(source);
+        (void)verify_depth(node);
+    }
+    for (auto source : {"{1}", "{1, 2}", "{,}", "{:}", "{:1}", "{1:}",
+                        "{1:2,,}", "{1:2 3:4}", "{1:2,3}", "{1:2:3}",
+                        "{1,2:3}", "{1:2, :3}", "{1:2", "{1 2}",
+                        "{**mapping}", "{1:2, **mapping}", "{*items}",
+                        "{*items: 1}", "{1: *items}", "{1: **items}",
+                        "{k:v for k in xs}", "{k:v async for k in xs}",
+                        "{k for k in xs}", "{} = value", "{} += value",
+                        "{1:2}[1] = value"})
+        rejects(source);
+
+    std::string wide = "{";
+    for (int i = 0; i < 1000; ++i) wide += "1:2,";
+    node = expression(wide + "}");
+    check(node.children.size() == 1000 && verify_depth(node) == 3,
+          "wide dictionary stays shallow");
+    std::string deep = "1";
+    for (int i = 0; i < 251; ++i) deep += "+1";
+    for (auto const key : {false, true}) {
+        auto const source = key ? "{" + deep + ":0}" : "{0:" + deep + "}";
+        auto const root = mytoy::parse(source);
+        check(verify_depth(root) == 256,
+              "dictionary depth includes pair, display, statement and module");
+        rejects(key ? "{" + deep + "+1:0}" : "{0:" + deep + "+1}");
+    }
+    std::string nested = "0";
+    for (int i = 0; i < 300; ++i) nested = "{0:" + nested + "}";
+    rejects(nested);
+}
+
 void parameter_defaults() {
     auto root = mytoy::parse("def f(a, b=1, c=None,): return a");
     auto const& definition = root.children[0];
@@ -868,7 +935,7 @@ void errors() {
              "x +=", "x += 1 = 2", "def f(): global x", "def f(): nonlocal x",
              "try: pass", "raise x", "del x",
              "lambda: 1", "await f()", "yield 1", "async def f(): pass",
-             "{}", "{1, 2}", "a.b", "a[1:2,3]", "a[]",
+             "{1, 2}", "a.b", "a[1:2,3]", "a[]",
              "f(*,)", "f(**xs)", "x := 1",
              "[1,,2]", "f(,)", "1 +", "not", "a not b", "a is not", "a if b",
              "a if else c", "a if b else", "if: pass", ";", "x;;y", "'a' 'b'"}) {
@@ -887,6 +954,7 @@ int main() {
     try {
         expressions();
         tuples();
+        dictionaries();
         slicing();
         list_comprehensions();
         for_targets();

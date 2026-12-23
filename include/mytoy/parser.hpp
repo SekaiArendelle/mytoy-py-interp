@@ -274,6 +274,20 @@ class Parser {
         while (accept("if")) children.push_back(disjunction());
         return checked({"compfor", std::move(token), std::move(children)});
     }
+    [[nodiscard]] Node dictionary_display() {
+        auto token = expect("{");
+        std::vector<Node> entries;
+        while (!at("}")) {
+            std::vector<Node> pair;
+            pair.push_back(expression());
+            auto colon = expect(":");
+            pair.push_back(expression());
+            entries.push_back(checked({"pair", std::move(colon), std::move(pair)}));
+            if (!accept(",")) break;
+        }
+        (void)expect("}");
+        return checked({"dict", std::move(token), std::move(entries)});
+    }
     [[nodiscard]] Node atom() {
         if (kind("number") || kind("string")) {
             auto token = take();
@@ -307,6 +321,7 @@ class Parser {
             (void)expect("]");
             return checked({"list", std::move(token), std::move(children)});
         }
+        if (at("{")) return dictionary_display();
         fail("expected expression (unsupported syntax or missing operand)");
     }
 
