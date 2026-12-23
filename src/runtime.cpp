@@ -36,13 +36,17 @@ std::vector<Value> const *iteration_items(Value const &value) {
     return sequence_items(value);
 }
 
+Value entry_tuple(Dictionary const &dict, std::size_t i) {
+    return Value(std::make_shared<std::vector<Value> const>(
+        std::initializer_list<Value>{dict.keys[i], dict.values[i]}));
+}
+
 // Keep views live: read the owner's current entry only when it is consumed.
 Value view_item(DictionaryView const &view, std::size_t i) {
     auto const &dict = *view.owner;
     if (view.kind == ViewKind::keys) return dict.keys[i];
     if (view.kind == ViewKind::values) return dict.values[i];
-    return Value(std::make_shared<std::vector<Value> const>(
-        std::initializer_list<Value>{dict.keys[i], dict.values[i]}));
+    return entry_tuple(dict, i);
 }
 
 // Freeze newly built tuple storage without retaining a mutable alias.
@@ -1067,7 +1071,8 @@ Value attribute(Value receiver, Token const &token) {
   auto const &name = token.text;
   bool list_method = name == "append" || name == "extend" || name == "pop";
   bool dict_method = name == "get" || name == "keys" || name == "values" || name == "items" ||
-                     name == "pop" || name == "setdefault" || name == "update";
+                     name == "pop" || name == "setdefault" || name == "update" ||
+                     name == "clear" || name == "copy" || name == "popitem";
   if ((list_method && std::holds_alternative<List>(receiver.data)) ||
       (dict_method && std::holds_alternative<Dict>(receiver.data)) ||
       (name == "add" && std::holds_alternative<Set>(receiver.data)))
@@ -1123,10 +1128,10 @@ void extend_list(Value const &receiver, Value const &source, Token const &token)
 Value call_method(BoundMethod const &method, std::vector<Value> &args, Token const &token) {
   auto const &receiver = method.receiver;
   if (auto dict = std::get_if<Dict>(&receiver.data)) {
+    auto &entries = **dict;
     if (method.name == "get" || method.name == "pop" || method.name == "setdefault") {
       if (args.empty() || args.size() > 2)
         fail(token, "dict." + method.name + " expects one or two arguments");
-      auto &entries = **dict;
       auto i = key_index(entries, args[0], token);
       if (i != entries.keys.size()) {
         if (method.name != "pop") return entries.values[i];
@@ -1147,6 +1152,24 @@ Value call_method(BoundMethod const &method, std::vector<Value> &args, Token con
       return fallback;
     }
     if (!args.empty()) fail(token, method.name + " expects no arguments");
+    if (method.name == "copy")
+      return Value(std::make_shared<Dictionary>(entries));
+    if (method.name == "clear") {
+      if (!entries.keys.empty()) {
+        entries.keys.clear();
+        entries.values.clear();
+        ++entries.removals;
+      }
+      return Value{};
+    }
+    if (method.name == "popitem") {
+      if (entries.keys.empty()) fail(token, "popitem(): dictionary is empty");
+      auto item = entry_tuple(entries, entries.keys.size() - 1);
+      entries.keys.pop_back();
+      entries.values.pop_back();
+      ++entries.removals;
+      return item;
+    }
     auto kind = method.name == "keys" ? ViewKind::keys :
                 method.name == "values" ? ViewKind::values : ViewKind::items;
     return Value(std::make_shared<DictionaryView const>(*dict, kind));

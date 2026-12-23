@@ -27,10 +27,10 @@ read-only as a syntax reference.
   `frozenset` is not implemented.
 - Bound methods: `append(value)`, `extend(iterable)` and `pop([index])` on lists,
   `get(key[, default])`, `setdefault(key[, default])`, `pop(key[, default])`,
-  `update()`, `keys()`, `values()` and `items()` on dictionaries,
-  and `add(value)` on sets. List extension
+  `popitem()`, `clear()`, `copy()`, `update()`, `keys()`, `values()` and `items()`
+  on dictionaries, and `add(value)` on sets. List extension
   with `extend` or `+=` accepts ranges of up to 1,000,000 items. Without an
-  index, `pop()` removes and returns the last item.
+  index, `list.pop()` removes and returns the last item.
   Except for `dict.update`, methods accept positional arguments only. Saving a method, e.g.
   `push = items.append`, keeps it bound to the original container.
   Assigning to attributes is not supported.
@@ -50,6 +50,10 @@ read-only as a syntax reference.
   `left |= source` also accepts an iterable of pairs. Later values win without
   moving existing keys. `setdefault` inserts only on a miss. `pop` removes and
   returns an existing value or returns the supplied default on a miss.
+  `popitem()` removes and returns the most recently inserted pair as a tuple,
+  or raises an error on an empty dictionary. `clear()` empties the dictionary
+  in place, while `copy()` makes a shallow copy with independent keys and values
+  storage but shared references to the objects they contain.
 - Dictionary views stay linked to the original dictionary. They support length,
   truth testing, membership and iteration in insertion order. Items are key/value
   tuples. Keys and items support equality with sets and each other, but not

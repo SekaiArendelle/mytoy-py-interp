@@ -90,6 +90,83 @@ d.setdefault('a', 3)
 print(alias, d is alias)
 )", "True None bool\nTrue None {}\n1\n{'b': 2, 'a': 3} True\n");
 
+    expect_output("copy is fresh shallow and preserves order", R"(child = []
+d = {'b': child, 'a': 2}
+c = d.copy()
+print(c, c is d, c['b'] is child)
+c['a'] = 3
+c['z'] = 4
+child.append(5)
+print(d, c)
+print({}.copy())
+for key in d:
+    d.copy()
+print(list(d))
+)", "{'b': [], 'a': 2} False True\n{'b': [5], 'a': 2} {'b': [5], 'a': 3, 'z': 4}\n{}\n['b', 'a']\n");
+
+    expect_output("copy retains key identity without sharing view storage", R"(key = ('id', 1)
+d = {key: 2}
+view = d.items()
+c = d.copy()
+print(c.popitem()[0] is key, list(view))
+c = d.copy()
+c.clear()
+print(list(view))
+)", "True [(('id', 1), 2)]\n[(('id', 1), 2)]\n");
+
+    expect_output("clear and popitem saved methods and live views", R"(child = []
+d = {'a': 1, 'b': child}
+original = d
+clear = d.clear
+copy = d.copy
+popitem = d.popitem
+keys = d.keys()
+values = d.values()
+items = d.items()
+d = {}
+snapshot = copy()
+pair = popitem()
+print(pair, pair[1] is child)
+print(list(keys), list(values), list(items))
+original['b'] = child
+original['a'] = 9
+print(popitem(), list(keys))
+print(clear(), original, d, snapshot)
+print(list(keys), list(values), list(items))
+print(clear())
+original['z'] = child
+original['a'] = 2
+print(list(keys), list(values), list(items))
+print(popitem(), popitem(), original)
+)", "('b', []) True\n['a'] [1] [('a', 1)]\n('b', []) ['a']\n"
+    "None {} {} {'a': 1, 'b': []}\n[] [] []\nNone\n"
+    "['z', 'a'] [[], 2] [('z', []), ('a', 2)]\n('a', 2) ('z', []) {}\n");
+
+    expect_output("popitem deletion and reinsertion order", R"(d = {'a': 1, 'b': 2, 'c': 3}
+print(d.popitem())
+d['c'] = 4
+d['b'] = 5
+print(d.popitem(), d.popitem(), d.popitem())
+)", "('c', 3)\n('c', 4) ('b', 5) ('a', 1)\n");
+
+    for (auto source : {"d", "d.keys()", "d.items()", "d.values()"}) {
+        auto loop = std::string{"d = {'a': 1}\nfor item in "} + source + ":\n";
+        expect_error("clear invalidates iteration", loop + "    d.clear()\n", "changed size");
+        expect_error("popitem invalidates iteration", loop + "    d.popitem()\n", "changed size");
+        expect_error("clear same-size refill invalidates iteration",
+                     loop + "    d.clear()\n    d['b'] = 2\n", "keys changed");
+        expect_error("popitem same-size refill invalidates iteration",
+                     loop + "    d.popitem()\n    d['b'] = 2\n", "keys changed");
+    }
+    for (auto const source : {
+             "{}.clear(1)\n", "{}.clear(x=1)\n",
+             "{}.copy(1)\n", "{}.copy(x=1)\n",
+             "{'a': 1}.popitem(1)\n", "{'a': 1}.popitem(x=1)\n",
+             "f = {}.clear\nf(1)\n", "f = {}.copy\nf(x=1)\n",
+             "f = {'a': 1}.popitem\nf(1)\n",
+             "{}.popitem()\n", "f = {}.popitem\nf()\n"})
+        expect_error("invalid clear copy or popitem call", source);
+
     expect_output("union is fresh shallow ordered and right biased", R"(child = []
 left = {'b': 1, 'a': child}
 right = {'b': 2, 'c': child}
