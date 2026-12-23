@@ -82,6 +82,17 @@ print("abc"[1], "abc"[-1])
 print(missing if False else 20)
 print(1 if False else 2 if True else 3)
 )", "10\n20\n2\n");
+    expect_output("bare and starred tuple loop sources", R"(pairs = [(3, 4), (5, 6)]
+for x, y in (1, 2), *pairs,:
+    print(x + y)
+for x in 7,:
+    print(x)
+for x in *range(2), 9:
+    print(x)
+print([x for x in (1, 2)])
+)", "3\n7\n11\n7\n0\n1\n9\n[1, 2]\n");
+    expect_error("bare tuple comprehension source", "[x for x in 1, 2]\n");
+    expect_error("star without comma in loop source", "for x in *range(2): pass\n");
     expect_output("nested branches", R"(x = 2
 if x == 1:
     print("wrong")

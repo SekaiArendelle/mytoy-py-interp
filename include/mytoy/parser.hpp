@@ -524,7 +524,7 @@ class Parser {
         auto token = expect("for");
         auto target = for_target();
         (void)expect("in");
-        auto iterable = expression();
+        auto iterable = tuple_expression(":");
         Node body;
         {
             DepthGuard loop_guard(loop_depth_);
