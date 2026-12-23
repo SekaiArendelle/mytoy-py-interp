@@ -1,11 +1,8 @@
 def fibonacci(count):
-    a = 0
-    b = 1
+    a, b = 0, 1
     for index in range(count):
         print(a)
-        next_value = a + b
-        a = b
-        b = next_value
+        a, b = b, a + b
 
 
 fibonacci(10)

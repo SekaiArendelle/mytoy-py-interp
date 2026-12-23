@@ -11,8 +11,7 @@ read-only as a syntax reference.
 - Indentation-based blocks, comments, numeric and string literals, booleans,
   `None`, names, lists, tuples, grouping, calls, and indexing.
 - Tuple displays such as `()`, `(x,)`, `(*items, last)` and `pair = x, y`.
-  `(x)` is grouping, not a singleton tuple. Tuple assignment targets and the
-  `tuple()` constructor are not supported.
+  `(x)` is grouping, not a singleton tuple. The `tuple()` constructor is not supported.
 - One-dimensional list, tuple and string slices, including `items[1::2]` and
   `text[::-1]`. List and tuple slices retain their type and share their elements;
   string slices count Unicode code points.
@@ -21,6 +20,10 @@ read-only as a syntax reference.
   identity tests, and conditional expressions.
 - Assignment to names, including chained assignment (`a = b = []`) and augmented
   assignment (`total += item`). Chained assignment evaluates the right side once.
+- Tuple and list unpacking in assignments, including swaps (`a, b = b, a`) and
+  nested targets (`[key, (first, *rest)] = record`). Each level accepts at most
+  one starred target, which receives a new list (at most 1,000,000 items).
+  Loop targets remain plain names.
 - `assert condition` and `assert condition, message`. The message is evaluated
   only if the condition is false. A failed assertion stops the script.
 - `if`/`elif`/`else`, `while`/`else`, `for`/`else`, `break`, `continue`, and `pass`.
@@ -48,7 +51,7 @@ of CPython compatibility. Unicode identifier recognition is approximate, not
 full Unicode identifier validation or normalization.
 
 No `global`/`nonlocal`, default or keyword arguments, variadic parameters,
-unpacking assignment, import execution, classes, exceptions, set/dict
+import execution, classes, exceptions, set/dict
 comprehensions, generators, async syntax, pattern matching, or f-/t-strings yet.
 Comprehension targets are plain names; PEP 798 support is limited to lists.
 There is no Python standard

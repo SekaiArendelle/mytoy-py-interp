@@ -37,6 +37,8 @@ check_cli(help 0 "^Usage: mytoy-py .*--help[^\n]*\n$" "^$" --help)
 check_cli(stdin_default 0 "^42\n$" "^$")
 check_cli(stdin_explicit 0 "^42\n$" "^$" -)
 check_cli(file 0 "^42\n$" "^$" "${source_file}")
+check_cli(fibonacci 0 "^0\n1\n1\n2\n3\n5\n8\n13\n21\n34\n$" "^$"
+          "${CMAKE_CURRENT_LIST_DIR}/../examples/fibonacci.py")
 check_cli(command 0 "^43\n$" "^$" -c "print(43)")
 check_cli(missing_command 1 "^$" "^mytoy-py: -c requires exactly one source argument\n$" -c)
 check_cli(unknown_option 1 "^$" "^mytoy-py: unknown option: --unknown\n$" --unknown)
