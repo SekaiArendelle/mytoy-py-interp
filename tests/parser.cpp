@@ -708,6 +708,46 @@ std::size_t verify_depth(mytoy::Node const& node) {
     return depth;
 }
 
+void attributes() {
+    auto node = expression("obj.name");
+    check(node.kind == "attribute" && node.token.kind == "name" &&
+          node.token.text == "name" && node.token.line == 1 && node.token.column == 5 &&
+          node.children.size() == 1 && node.children[0].kind == "name" &&
+          node.children[0].token.text == "obj", "attribute token and receiver shape");
+    check(verify_depth(node) == 2, "attribute contributes to AST depth");
+
+    node = expression("obj.method(1)[i].value");
+    check(node.kind == "attribute" && node.token.text == "value" &&
+          node.children[0].kind == "index" &&
+          node.children[0].children[0].kind == "call" &&
+          node.children[0].children[0].children[0].kind == "attribute" &&
+          node.children[0].children[0].children[0].token.text == "method",
+          "attributes mix with calls and subscriptions in source order");
+    (void)verify_depth(node);
+    check(expression("obj.x ** 2").children[0].kind == "attribute",
+          "attribute binds more tightly than power");
+    for (auto source : {"obj.x.y", "f().x", "obj[:].x", "(1).real", "1 .real",
+                        "obj.match", "obj.case", "obj.type", "obj.lazy", "obj.__debug__",
+                        "(\nobj.\nname\n)"})
+        (void)verify_depth(expression(source));
+    for (auto source : {"obj.x[i] = value", "obj.x[i] += 1",
+                        "for obj.x[i] in values: pass", "[obj.x[i], other] = values"})
+        (void)verify_depth(mytoy::parse(source));
+    for (auto source : {"obj.", "obj..x", "obj.1", "obj.()", "obj.[i]",
+                        "obj.if", "obj.True", "obj.None", "obj.class", "obj.and",
+                        "obj.x = value", "obj.x += 1", "a = obj.x = value",
+                        "[obj.x] = values", "for obj.x in values: pass"})
+        rejects(source);
+
+    std::string chain = "obj";
+    for (int i = 0; i < 253; ++i) chain += ".x";
+    check(verify_depth(mytoy::parse(chain)) == 256,
+          "attribute depth includes expression statement and module");
+    rejects(chain + ".x");
+    for (int i = 0; i < 300; ++i) chain += ".x";
+    rejects(chain);
+}
+
 void sets() {
     auto node = expression("{1, 2, *xs,}");
     check(node.kind == "set" && node.token.text == "{" && node.token.column == 1 &&
@@ -1105,7 +1145,7 @@ void errors() {
              "x +=", "x += 1 = 2", "def f(): global x", "def f(): nonlocal x",
              "try: pass", "raise x", "del x",
              "lambda: 1", "await f()", "yield 1", "async def f(): pass",
-             "a.b", "a[1:2,3]", "a[]",
+             "a[1:2,3]", "a[]",
              "f(*,)", "x := 1",
              "[1,,2]", "f(,)", "1 +", "not", "a not b", "a is not", "a if b",
              "a if else c", "a if b else", "if: pass", ";", "x;;y", "'a' 'b'"}) {
@@ -1123,6 +1163,7 @@ void errors() {
 int main() {
     try {
         expressions();
+        attributes();
         tuples();
         dictionaries();
         sets();

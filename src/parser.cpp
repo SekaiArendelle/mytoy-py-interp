@@ -176,11 +176,17 @@ class Parser {
         }
         return result;
     }
-    [[nodiscard]] Node primary() {
-        auto result = atom();
-        while (at("(") || at("[")) {
+    // Keep postfix temporaries off the stack while atom parses nested displays.
+    [[nodiscard]] Node primary() { return postfix(atom()); }
+    [[nodiscard]] Node postfix(Node result) {
+        while (at("(") || at("[") || at(".")) {
             auto token = take();
-            if (token.text == "(") {
+            if (token.text == ".") {
+                if (!kind("name") || reserved(current().text)) fail("expected attribute name");
+                Node attribute{"attribute", take(), {}};
+                attribute.children.push_back(std::move(result));
+                result = checked(std::move(attribute));
+            } else if (token.text == "(") {
                 std::vector<Node> children;
                 children.push_back(std::move(result));
                 bool seen_keyword = false;
