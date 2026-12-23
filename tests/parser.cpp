@@ -820,6 +820,8 @@ void positional_only_and_keywords() {
     (void)verify_depth(call);
     for (auto source : {"f()", "f(x=1)", "f(x=1,)", "f(x, x=1)",
                         "f(x=1, y=2)", "f(x=g(x=1), y=h(x=2))",
+                        "f(*xs)", "f(x=1, *xs)", "f(*a, 2, *b, x=3, *c,)",
+                        "f(*xs if flag else ys)",
                         "f(match=1, case=2, type=3, lazy=4)", "f(x=__debug__)",
                         "f(x=(1, 2), y=[v for v in xs], z=a if b else c)",
                         "f(1 == 1, x=a == b)", "f((x), y=2)",
@@ -833,7 +835,7 @@ void positional_only_and_keywords() {
                         "f(if=1)", "f(class=1)", "f((x)=1)", "f(1=2)",
                         "f(x[0]=1)", "f(x+y=1)", "f(x=)", "f(x=,)",
                         "f(x=1=2)", "f(x=1 y=2)", "f(x=1,,)",
-                        "f(*xs)", "f(**xs)", "f(x=1, *xs)", "f(x=1, **xs)"})
+                        "f(*)", "f(*x=2)", "f(x=1, *xs, 2)", "f(x=1, **xs)"})
         rejects(source);
 
     std::string wide = "f(";
@@ -867,7 +869,7 @@ void errors() {
              "try: pass", "raise x", "del x",
              "lambda: 1", "await f()", "yield 1", "async def f(): pass",
              "{}", "{1, 2}", "a.b", "a[1:2,3]", "a[]",
-             "f(*xs)", "f(**xs)", "x := 1",
+             "f(*,)", "f(**xs)", "x := 1",
              "[1,,2]", "f(,)", "1 +", "not", "a not b", "a is not", "a if b",
              "a if else c", "a if b else", "if: pass", ";", "x;;y", "'a' 'b'"}) {
         rejects(source);

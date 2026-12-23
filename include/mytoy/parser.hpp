@@ -199,7 +199,10 @@ class Parser {
                 bool seen_keyword = false;
                 if (!at(")")) {
                     do {
-                        if (kind("name") && tokens_.at(position_ + 1).text == "=") {
+                        if (at("*")) {
+                            auto star = take();
+                            children.push_back(checked({"unpack", std::move(star), {expression()}}));
+                        } else if (kind("name") && tokens_.at(position_ + 1).text == "=") {
                             auto keyword = identifier("keyword argument name");
                             keyword.kind = "keyword";
                             for (auto const& existing : children)
