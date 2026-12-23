@@ -4,15 +4,24 @@ Planning only: every checkbox is an unverified implementation target, **not a cl
 
 ## Reference version and boundary
 
-The local reference is **not a 3.15 checkout**: `D:/projects/cpython/Include/patchlevel.h` reports `3.16.0a3+dev` (major 3, minor 16). Use its 3.15 change notes and version annotations to bound the target; do not blindly adopt its current grammar. In particular, `coalesce` in `D:/projects/cpython/Grammar/python.gram` explicitly gates `??` to version 16: **reject it for this target**, despite its presence in `Grammar/Tokens`. This survey is not an exhaustive diff against a pinned 3.15 release.
+The reference is the **local Git tag `v3.15.3`** in `D:/projects/cpython`, pinned to commit **`3c3c05ec04b647b404a16fc93ec6ab8bd2e1e2d3`**. At that tag, `Include/patchlevel.h` identifies final **Python 3.15.3**. All references below mean files **at this tag**, not the working tree or current branch. This pins the locally available reference; it does not independently authenticate the tag's upstream provenance.
 
-Primary read-only references:
+Inspect it read-only, without checkout or executing Python, for example:
 
-- `D:/projects/cpython/Grammar/python.gram`: accepted productions, precedence, targets, parameters, patterns, interpolation; C actions are reference material only.
-- `D:/projects/cpython/Grammar/invalid.gram`: invalid-form diagnostics, not additional accepted syntax.
-- `D:/projects/cpython/Grammar/Tokens`: token inventory, subject to the version boundary above.
-- `D:/projects/cpython/Doc/whatsnew/3.15.rst`: especially `whatsnew315-lazy-imports` (PEP 810) and `whatsnew315-unpacking-in-comprehensions` (PEP 798).
-- `D:/projects/cpython/Doc/reference/`: `lexical_analysis.rst`, `expressions.rst`, `simple_stmts.rst`, `compound_stmts.rst`, `toplevel_components.rst`, and `executionmodel.rst`.
+```sh
+git -C D:/projects/cpython show v3.15.3:Include/patchlevel.h
+git -C D:/projects/cpython show v3.15.3:Grammar/python.gram
+git -C D:/projects/cpython show v3.15.3:Grammar/Tokens
+```
+
+The pinned grammar and token inventory contain no `??` operator: **reject `a ?? b`**. Do not infer target syntax from a newer working-tree grammar.
+
+Primary read-only references (each path is relative to `D:/projects/cpython` at `v3.15.3`; use `git show v3.15.3:<path>`):
+
+- `Grammar/python.gram`: accepted productions, precedence, targets, parameters, patterns, interpolation; C actions are reference material only. Its embedded `invalid_*` rules provide invalid-form diagnostics, not additional accepted syntax. There is no separate `Grammar/invalid.gram` at this tag.
+- `Grammar/Tokens`: token inventory.
+- `Doc/whatsnew/3.15.rst`: especially `whatsnew315-lazy-imports` (PEP 810) and `whatsnew315-unpacking-in-comprehensions` (PEP 798).
+- `Doc/reference/`: `lexical_analysis.rst`, `expressions.rst`, `simple_stmts.rst`, `compound_stmts.rst`, `toplevel_components.rst`, and `executionmodel.rst`.
 
 ## Stage 1 — source, tokens, parser entry points
 
@@ -57,6 +66,6 @@ Primary read-only references:
 - [ ] **3.15 / PEP 810:** parse `lazy import pkg.mod as alias` and `lazy from pkg import name as alias`, including ordinary relative/parenthesized import-list forms. Keep `lazy = 1` valid: `lazy` is a soft keyword.
 - [ ] Reject explicit lazy imports in functions, class bodies, and `try`/`except`/`finally` blocks; reject lazy star imports and lazy future imports. These require contextual validation beyond recognizing a production. Lazy loading behavior itself is a separate runtime task.
 - [ ] Add positive/negative tests per stage, precedence/AST-shape checks, source-location checks and incomplete-input cases. Reject newer syntax, notably `a ?? b`. Keep unsupported syntax explicit rather than claiming full compatibility.
-- [ ] Consult, without executing Python or copying implementations, `D:/projects/cpython/Lib/test/test_grammar.py`, `test_syntax.py`, `test_unpack.py`, `test_unpack_ex.py`, `test_fstring.py`, `test_tstring.py`, `test_type_params.py`, and `D:/projects/cpython/Lib/test/test_lazy_import/` for edge-case coverage ideas; account for their newer checkout version.
+- [ ] Consult, without executing Python or copying implementations, the pinned tag's `Lib/test/test_grammar.py`, `test_syntax.py`, `test_unpack.py`, `test_unpack_ex.py`, `test_fstring.py`, `test_tstring.py`, `test_type_params.py`, and `Lib/test/test_lazy_import/` for edge-case coverage ideas. Read these with `git show v3.15.3:Lib/test/<path>`, not from the newer working tree.
 
 Not new grammar: 3.15's UTF-8 **runtime I/O** default (PEP 686), `sentinel`, `frozendict`, profiling, JIT, and C API changes. None establishes syntax support or belongs in this syntax-only milestone.
