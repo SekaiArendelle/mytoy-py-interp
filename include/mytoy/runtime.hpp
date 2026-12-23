@@ -635,200 +635,364 @@ inline std::vector<std::size_t> string_offsets(std::string const &text) {
     return offsets;
 }
 
-enum class Flow { normal, break_loop, continue_loop };
+struct Environment {
+  Environment *parent = nullptr;
+  std::unordered_map<std::string, Value> values;
+  std::unordered_map<std::string, bool> locals;
+};
+struct Function {
+  Node definition;
+  Environment *closure;
+};
+
+enum class Flow { normal, break_loop, continue_loop, return_function };
 class Interpreter {
-    std::unordered_map<std::string, Value> globals_;
-    std::ostream &out_;
+  // Frames are interpreter-owned; function closures are non-owning, avoiding
+  // cycles while keeping escaped closures alive until execution ends.
+  Environment globals_;
+  Environment *scope_ = &globals_;
+  std::vector<std::unique_ptr<Environment>> frames_;
+  std::size_t call_depth_ = 0;
+  Value returned_;
+  std::ostream &out_;
 
-    Value eval(Node const &node) {
-        auto const &token = node.token;
-        auto const &children = node.children;
-        auto const &kind = node.kind;
-        if (kind == "name") {
-            if (token.text == "None")
-                return Value{};
-            if (token.text == "True")
-                return Value(true);
-            if (token.text == "False")
-                return Value(false);
-            if (auto it = globals_.find(token.text); it != globals_.end())
-                return it->second;
-            if (token.text == "print")
-                return Value(Builtin::print);
-            if (token.text == "len")
-                return Value(Builtin::len);
-            fail(token, "undefined name '" + token.text + "'");
-        }
-        if (kind == "number")
-            return number(token);
-        if (kind == "string")
-            return string_literal(token);
-        if (kind == "list") {
-            auto result = std::make_shared<std::vector<Value>>();
-            for (auto const &item : children)
-                result->push_back(eval(item));
-            return Value(result);
-        }
-        if (kind == "unary") {
-            if (token.text == "-" && children.at(0).kind == "number")
-                return number(children[0].token, true);
-            auto value = eval(children.at(0));
-            if (token.text == "not")
-                return Value(!truth(value));
-            if (token.text == "~")
-                return Value(~integer(value, token));
-            if (!numeric(value))
-                fail(token, "invalid unary operand");
-            if (token.text == "+")
-                return integral(value) ? Value(integer(value, token)) : value;
-            if (token.text == "-") {
-                if (integral(value))
-                    return Value(subtract(0, integer(value, token), token));
-                return Value(-real(value, token));
-            }
-            fail(token, "unsupported unary operator");
-        }
-        if (kind == "binary") {
-            auto left = eval(children.at(0));
-            if (token.text == "and")
-                return truth(left) ? eval(children.at(1)) : left;
-            if (token.text == "or")
-                return truth(left) ? left : eval(children.at(1));
-            auto right = eval(children.at(1));
-            return binary(token.text, left, right, token);
-        }
-        if (kind == "compare") {
-            auto left = eval(children.at(0));
-            for (std::size_t i = 1; i + 1 < children.size(); i += 2) {
-                auto const &op = children[i].token;
-                auto right = eval(children[i + 1]);
-                if (!comparison(op.text, left, right, op))
-                    return Value(false);
-                left = std::move(right);
-            }
-            return Value(true);
-        }
-        if (kind == "conditional")
-            return truth(eval(children.at(1))) ? eval(children.at(0)) : eval(children.at(2));
-        if (kind == "index") {
-            auto object = eval(children.at(0));
-            auto index = integer(eval(children.at(1)), token);
-            if (auto list = std::get_if<List>(&object.data)) {
-                auto size = (*list)->size();
-                if (index < 0) {
-                    if (static_cast<std::uint64_t>(-(index + 1)) >= size)
-                        fail(token, "index out of range");
-                    return (**list)[size - static_cast<std::size_t>(-(index + 1)) - 1];
-                }
-                if (static_cast<std::uint64_t>(index) >= size)
-                    fail(token, "index out of range");
-                return (**list)[static_cast<std::size_t>(index)];
-            }
-            if (auto text = std::get_if<std::string>(&object.data)) {
-                auto offsets = string_offsets(*text);
-                auto size = offsets.size() - 1;
-                std::size_t position;
-                if (index < 0) {
-                    if (static_cast<std::uint64_t>(-(index + 1)) >= size)
-                        fail(token, "index out of range");
-                    position = size - static_cast<std::size_t>(-(index + 1)) - 1;
-                } else {
-                    if (static_cast<std::uint64_t>(index) >= size)
-                        fail(token, "index out of range");
-                    position = static_cast<std::size_t>(index);
-                }
-                return Value(
-                    text->substr(offsets[position], offsets[position + 1] - offsets[position]));
-            }
-            fail(token, "value cannot be indexed");
-        }
-        if (kind == "call") {
-            auto callee = eval(children.at(0));
-            std::vector<Value> args;
-            for (std::size_t i = 1; i < children.size(); ++i)
-                args.push_back(eval(children[i]));
-            auto builtin = std::get_if<Builtin>(&callee.data);
-            if (!builtin)
-                fail(token, "value is not callable");
-            if (*builtin == Builtin::print) {
-                for (std::size_t i = 0; i < args.size(); ++i) {
-                    if (i)
-                        out_ << ' ';
-                    out_ << display(args[i]);
-                }
-                out_ << '\n';
-                return Value{};
-            }
-            if (args.size() != 1)
-                fail(token, "len expects exactly one argument");
-            std::size_t size;
-            if (auto list = std::get_if<List>(&args[0].data))
-                size = (*list)->size();
-            else if (auto text = std::get_if<std::string>(&args[0].data))
-                size = string_offsets(*text).size() - 1;
-            else
-                fail(token, "value has no length");
-            if (size > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()))
-                fail(token, "length overflows integer");
-            return Value(static_cast<std::int64_t>(size));
-        }
-        fail(token, "unsupported expression '" + kind + "'");
+  static void collect_locals(Node const &node, Environment &frame) {
+    if (node.kind == "def") {
+      frame.locals[node.children.at(0).token.text] = true;
+      return;
     }
+    if (node.kind == "assign" || node.kind == "augassign" || node.kind == "for")
+      frame.locals[node.children.at(0).token.text] = true;
+    for (auto const &child : node.children)
+      collect_locals(child, frame);
+  }
 
-    Flow exec(Node const &node, bool in_loop = false) {
-        auto const &children = node.children;
-        auto const &token = node.token;
-        if (node.kind == "block") {
-            for (auto const &child : children) {
-                auto flow = exec(child, in_loop);
-                if (flow != Flow::normal)
-                    return flow;
-            }
-        } else if (node.kind == "assign") {
-            auto const &target = children.at(0);
-            if (target.kind != "name" || target.token.text == "True" ||
-                target.token.text == "False" || target.token.text == "None")
-                fail(target.token, "invalid assignment target");
-            auto value = eval(children.at(1));
-            globals_.insert_or_assign(target.token.text, std::move(value));
-        } else if (node.kind == "expr") {
-            eval(children.at(0));
-        } else if (node.kind == "if") {
-            if (truth(eval(children.at(0))))
-                return exec(children.at(1), in_loop);
-            if (children.size() > 2)
-                return exec(children[2], in_loop);
-        } else if (node.kind == "while") {
-            bool broken = false;
-            while (truth(eval(children.at(0)))) {
-                auto flow = exec(children.at(1), true);
-                if (flow == Flow::break_loop) {
-                    broken = true;
-                    break;
-                }
-            }
-            if (!broken && children.size() > 2)
-                return exec(children[2], in_loop);
-        } else if (node.kind == "break" || node.kind == "continue") {
-            if (!in_loop)
-                fail(token, node.kind + " outside loop");
-            return node.kind == "break" ? Flow::break_loop : Flow::continue_loop;
-        } else if (node.kind != "pass") {
-            fail(token, "unsupported statement '" + node.kind + "'");
-        }
-        return Flow::normal;
+  Value lookup(Token const &token) {
+    for (auto frame = scope_; frame; frame = frame->parent) {
+      if (auto it = frame->values.find(token.text); it != frame->values.end())
+        return it->second;
+      if (frame->locals.contains(token.text))
+        fail(token, "unbound local or free name '" + token.text + "'");
     }
+    if (token.text == "print")
+      return Value(Builtin::print);
+    if (token.text == "len")
+      return Value(Builtin::len);
+    if (token.text == "range")
+      return Value(Builtin::range);
+    fail(token, "undefined name '" + token.text + "'");
+  }
 
-  public:
-    explicit Interpreter(std::ostream &out) : out_(out) {}
-    void execute(Node const &root) { exec(root); }
+  Value call(Function const &function, std::vector<Value> const &args,
+             Token const &token) {
+    auto const &params = function.definition.children.at(1).children;
+    if (params.size() != args.size())
+      fail(token, "incorrect positional argument count");
+    if (call_depth_ >= 128)
+      fail(token, "maximum recursion depth exceeded");
+    auto frame = std::make_unique<Environment>();
+    frame->parent = function.closure;
+    collect_locals(function.definition.children.at(2), *frame);
+    for (std::size_t i = 0; i < params.size(); ++i)
+      frame->values.emplace(params[i].token.text, args[i]);
+    auto next = frame.get();
+    frames_.push_back(std::move(frame));
+    struct Guard {
+      Interpreter &self;
+      Environment *previous;
+      Value saved_return;
+      ~Guard() {
+        self.scope_ = previous;
+        self.returned_ = std::move(saved_return);
+        --self.call_depth_;
+      }
+    } guard{*this, scope_, std::move(returned_)};
+    ++call_depth_;
+    scope_ = next;
+    returned_ = Value{};
+    auto flow = exec(function.definition.children.at(2));
+    return flow == Flow::return_function ? returned_ : Value{};
+  }
+
+  Value eval(Node const &node) {
+    auto const &token = node.token;
+    auto const &children = node.children;
+    auto const &kind = node.kind;
+    if (kind == "name") {
+      if (token.text == "None")
+        return Value{};
+      if (token.text == "True")
+        return Value(true);
+      if (token.text == "False")
+        return Value(false);
+      return lookup(token);
+    }
+    if (kind == "number")
+      return number(token);
+    if (kind == "string")
+      return string_literal(token);
+    if (kind == "list") {
+      auto result = std::make_shared<std::vector<Value>>();
+      for (auto const &item : children)
+        result->push_back(eval(item));
+      return Value(result);
+    }
+    if (kind == "unary") {
+      if (token.text == "-" && children.at(0).kind == "number")
+        return number(children[0].token, true);
+      auto value = eval(children.at(0));
+      if (token.text == "not")
+        return Value(!truth(value));
+      if (token.text == "~")
+        return Value(~integer(value, token));
+      if (!numeric(value))
+        fail(token, "invalid unary operand");
+      if (token.text == "+")
+        return integral(value) ? Value(integer(value, token)) : value;
+      if (token.text == "-") {
+        if (integral(value))
+          return Value(subtract(0, integer(value, token), token));
+        return Value(-real(value, token));
+      }
+      fail(token, "unsupported unary operator");
+    }
+    if (kind == "binary") {
+      auto left = eval(children.at(0));
+      if (token.text == "and")
+        return truth(left) ? eval(children.at(1)) : left;
+      if (token.text == "or")
+        return truth(left) ? left : eval(children.at(1));
+      auto right = eval(children.at(1));
+      return binary(token.text, left, right, token);
+    }
+    if (kind == "compare") {
+      auto left = eval(children.at(0));
+      for (std::size_t i = 1; i + 1 < children.size(); i += 2) {
+        auto const &op = children[i].token;
+        auto right = eval(children[i + 1]);
+        if (!comparison(op.text, left, right, op))
+          return Value(false);
+        left = std::move(right);
+      }
+      return Value(true);
+    }
+    if (kind == "conditional")
+      return truth(eval(children.at(1))) ? eval(children.at(0))
+                                         : eval(children.at(2));
+    if (kind == "index") {
+      auto object = eval(children.at(0));
+      auto index = integer(eval(children.at(1)), token);
+      if (auto list = std::get_if<List>(&object.data)) {
+        auto size = (*list)->size();
+        if (index < 0) {
+          if (static_cast<std::uint64_t>(-(index + 1)) >= size)
+            fail(token, "index out of range");
+          return (**list)[size - static_cast<std::size_t>(-(index + 1)) - 1];
+        }
+        if (static_cast<std::uint64_t>(index) >= size)
+          fail(token, "index out of range");
+        return (**list)[static_cast<std::size_t>(index)];
+      }
+      if (auto text = std::get_if<std::string>(&object.data)) {
+        auto offsets = string_offsets(*text);
+        auto size = offsets.size() - 1;
+        std::size_t position;
+        if (index < 0) {
+          if (static_cast<std::uint64_t>(-(index + 1)) >= size)
+            fail(token, "index out of range");
+          position = size - static_cast<std::size_t>(-(index + 1)) - 1;
+        } else {
+          if (static_cast<std::uint64_t>(index) >= size)
+            fail(token, "index out of range");
+          position = static_cast<std::size_t>(index);
+        }
+        return Value(text->substr(offsets[position],
+                                  offsets[position + 1] - offsets[position]));
+      }
+      fail(token, "value cannot be indexed");
+    }
+    if (kind == "call") {
+      auto callee = eval(children.at(0));
+      std::vector<Value> args;
+      for (std::size_t i = 1; i < children.size(); ++i)
+        args.push_back(eval(children[i]));
+      if (auto function = std::get_if<std::shared_ptr<Function>>(&callee.data))
+        return call(**function, args, token);
+      auto builtin = std::get_if<Builtin>(&callee.data);
+      if (!builtin)
+        fail(token, "value is not callable");
+      if (*builtin == Builtin::print) {
+        for (std::size_t i = 0; i < args.size(); ++i) {
+          if (i)
+            out_ << ' ';
+          out_ << display(args[i]);
+        }
+        out_ << '\n';
+        return Value{};
+      }
+      if (*builtin == Builtin::range) {
+        if (args.empty() || args.size() > 3)
+          fail(token, "range expects one to three arguments");
+        std::int64_t start = 0, stop = integer(args[0], token), step = 1;
+        if (args.size() >= 2) {
+          start = stop;
+          stop = integer(args[1], token);
+        }
+        if (args.size() == 3)
+          step = integer(args[2], token);
+        if (step == 0)
+          fail(token, "range step must not be zero");
+        return Value(Range{start, stop, step});
+      }
+      if (args.size() != 1)
+        fail(token, "len expects exactly one argument");
+      if (auto range = std::get_if<Range>(&args[0].data)) {
+        if (!truth(args[0]))
+          return Value(std::int64_t{0});
+        auto distance = range->step > 0
+                            ? static_cast<std::uint64_t>(range->stop) -
+                                  static_cast<std::uint64_t>(range->start)
+                            : static_cast<std::uint64_t>(range->start) -
+                                  static_cast<std::uint64_t>(range->stop);
+        auto stride =
+            range->step > 0
+                ? static_cast<std::uint64_t>(range->step)
+                : std::uint64_t{0} - static_cast<std::uint64_t>(range->step);
+        auto count = (distance - 1) / stride + 1;
+        if (count > static_cast<std::uint64_t>(
+                        std::numeric_limits<std::int64_t>::max()))
+          fail(token, "length overflows integer");
+        return Value(static_cast<std::int64_t>(count));
+      }
+      std::size_t size;
+      if (auto list = std::get_if<List>(&args[0].data))
+        size = (*list)->size();
+      else if (auto text = std::get_if<std::string>(&args[0].data))
+        size = string_offsets(*text).size() - 1;
+      else
+        fail(token, "value has no length");
+      if (size >
+          static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()))
+        fail(token, "length overflows integer");
+      return Value(static_cast<std::int64_t>(size));
+    }
+    fail(token, "unsupported expression '" + kind + "'");
+  }
+
+  Flow exec(Node const &node, bool in_loop = false) {
+    auto const &children = node.children;
+    auto const &token = node.token;
+    if (node.kind == "block") {
+      for (auto const &child : children) {
+        auto flow = exec(child, in_loop);
+        if (flow != Flow::normal)
+          return flow;
+      }
+    } else if (node.kind == "assign") {
+      auto const &target = children.at(0);
+      if (target.kind != "name" || target.token.text == "True" ||
+          target.token.text == "False" || target.token.text == "None")
+        fail(target.token, "invalid assignment target");
+      auto value = eval(children.at(1));
+      scope_->values.insert_or_assign(target.token.text, std::move(value));
+    } else if (node.kind == "augassign") {
+      auto const &target = children.at(0);
+      auto left = lookup(target.token);
+      auto right = eval(children.at(1));
+      auto op = token.text.substr(0, token.text.size() - 1);
+      left = binary(op, left, right, token);
+      scope_->values.insert_or_assign(target.token.text, std::move(left));
+    } else if (node.kind == "def") {
+      auto function = std::make_shared<Function>(Function{node, scope_});
+      scope_->values.insert_or_assign(children.at(0).token.text,
+                                      Value(function));
+    } else if (node.kind == "return") {
+      if (call_depth_ == 0)
+        fail(token, "return outside function");
+      returned_ = children.empty() ? Value{} : eval(children[0]);
+      return Flow::return_function;
+    } else if (node.kind == "expr") {
+      eval(children.at(0));
+    } else if (node.kind == "if") {
+      if (truth(eval(children.at(0))))
+        return exec(children.at(1), in_loop);
+      if (children.size() > 2)
+        return exec(children[2], in_loop);
+    } else if (node.kind == "while") {
+      bool broken = false;
+      while (truth(eval(children.at(0)))) {
+        auto flow = exec(children.at(1), true);
+        if (flow == Flow::return_function)
+          return flow;
+        if (flow == Flow::break_loop) {
+          broken = true;
+          break;
+        }
+      }
+      if (!broken && children.size() > 2)
+        return exec(children[2], in_loop);
+    } else if (node.kind == "for") {
+      auto iterable = eval(children.at(1));
+      bool broken = false;
+      if (auto list = std::get_if<List>(&iterable.data)) {
+        for (std::size_t i = 0; i < (*list)->size(); ++i) {
+          scope_->values.insert_or_assign(children.at(0).token.text,
+                                          (**list)[i]);
+          auto flow = exec(children.at(2), true);
+          if (flow == Flow::return_function)
+            return flow;
+          if (flow == Flow::break_loop) {
+            broken = true;
+            break;
+          }
+        }
+      } else if (auto range = std::get_if<Range>(&iterable.data)) {
+        auto value = range->start;
+        while (range->step > 0 ? value < range->stop : value > range->stop) {
+          scope_->values.insert_or_assign(children.at(0).token.text,
+                                          Value(value));
+          auto flow = exec(children.at(2), true);
+          if (flow == Flow::return_function)
+            return flow;
+          if (flow == Flow::break_loop) {
+            broken = true;
+            break;
+          }
+          // Overflow means the next mathematical value is beyond any int64
+          // stop.
+          if ((range->step > 0 &&
+               value >
+                   std::numeric_limits<std::int64_t>::max() - range->step) ||
+              (range->step < 0 &&
+               value < std::numeric_limits<std::int64_t>::min() - range->step))
+            break;
+          value += range->step;
+        }
+      } else {
+        fail(token, "value is not iterable");
+      }
+      if (!broken && children.size() > 3)
+        return exec(children[3], in_loop);
+    } else if (node.kind == "break" || node.kind == "continue") {
+      if (!in_loop)
+        fail(token, node.kind + " outside loop");
+      return node.kind == "break" ? Flow::break_loop : Flow::continue_loop;
+    } else if (node.kind != "pass") {
+      fail(token, "unsupported statement '" + node.kind + "'");
+    }
+    return Flow::normal;
+  }
+
+public:
+  explicit Interpreter(std::ostream &out) : out_(out) {}
+  void execute(Node const &root) { exec(root); }
 };
 
 } // namespace runtime_detail
 
 inline void run(std::string_view source, std::ostream &out) {
-    auto tree = parse(source);
-    runtime_detail::Interpreter(out).execute(tree);
+  auto tree = parse(source);
+  runtime_detail::Interpreter(out).execute(tree);
 }
 
 } // namespace mytoy
