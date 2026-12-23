@@ -7,3 +7,11 @@ foreach(test_source IN LISTS test_sources)
     target_link_libraries("${test_target}" PRIVATE mytoy)
     add_test(NAME "${test_name}" COMMAND "${test_target}")
 endforeach()
+
+if(MYTOY_BUILD_CLI)
+    add_test(NAME cli
+        COMMAND "${CMAKE_COMMAND}"
+            "-DCLI=$<TARGET_FILE:mytoy-py>"
+            "-DTEST_DIR=${CMAKE_CURRENT_BINARY_DIR}/cli-fixtures"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cli.cmake")
+endif()
