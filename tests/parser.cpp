@@ -120,8 +120,41 @@ void statements() {
     root = mytoy::parse("\n\nx = 1\n");
     check(root.children[0].children[0].token.line == 3 &&
           root.children[0].children[0].token.column == 1, "source location preserved");
+    root = mytoy::parse("def f(a, b):\n    for x in range(3):\n        if x: return x\n    return\n");
+    auto const& function = root.children[0];
+    check(function.kind == "def" && function.children.size() == 3, "def shape");
+    check(function.children[1].kind == "params" && function.children[1].children.size() == 2,
+          "positional parameter shape");
+    auto const& function_body = function.children[2];
+    check(function_body.children[0].kind == "for" && function_body.children[0].children.size() == 3,
+          "for shape");
+    check(function_body.children[0].children[1].kind == "call", "for iterable expression");
+    check(function_body.children[1].kind == "return" && function_body.children[1].children.empty(),
+          "bare return shape");
+    root = mytoy::parse("for x in xs:\n    x += 1\nelse:\n    pass\n");
+    auto const& loop_with_else = root.children[0];
+    check(loop_with_else.children.size() == 4 && loop_with_else.children[1].kind == "name" &&
+          loop_with_else.children[2].children[0].kind == "augassign" &&
+          loop_with_else.children[2].children[0].token.text == "+=", "for else and augassign shape");
     (void)mytoy::parse("match = 1; case = 2; type = 3");
     (void)mytoy::parse("x = [\n  1,\n  2,\n]\n");
+    (void)mytoy::parse("def f(): pass\nfor x in xs: pass\n");
+    (void)mytoy::parse("def f(n,):\n    if n: return f(n - 1)\n    return 0\n");
+    (void)mytoy::parse("def outer(a):\n    def inner(b): return a + b\n    return inner(a)\n");
+    (void)mytoy::parse("for x in [1, 2]:\n    for y in range(1, 3): continue\n    else: break\n");
+    (void)mytoy::parse("for x in range(3, 0, -1): break\nelse: pass\n");
+    (void)mytoy::parse("while True:\n    def f():\n        for x in [1]: break\n        return\n    continue\n");
+    (void)mytoy::parse("def f(): return; pass\n");
+    for (auto op : {"+=", "-=", "*=", "/=", "//=", "%=", "**=", "<<=", ">>=", "&=", "^=", "|=", "@="}) {
+        auto statement = mytoy::parse(std::string("x ") + op + " 2").children[0];
+        check(statement.kind == "augassign" && statement.token.text == op &&
+              statement.children.size() == 2 && statement.children[0].kind == "name" &&
+              statement.children[1].kind == "number", "augmented assignment contract");
+    }
+    root = mytoy::parse("def f(): return 42");
+    auto const& return_node = root.children[0].children[2].children[0];
+    check(return_node.kind == "return" && return_node.children.size() == 1 &&
+          return_node.children[0].kind == "number", "return value contract");
 }
 
 void errors() {
@@ -132,8 +165,19 @@ void errors() {
              "if True: while True: pass", "else: pass", "elif True: pass",
              "if True: pass; else: pass", "pass pass", "pass 1", "break 1",
              "x =", "x = y = 1", "1 = x", "[x] = [1]", "f() = 1", "x[0] = 1",
-             "True = 1", "False = 1", "None = 1", "__debug__ = 1", "x += 1", "x: int = 1",
-             "def f(): pass", "for x in xs: pass", "class A: pass", "return 1",
+             "True = 1", "False = 1", "None = 1", "__debug__ = 1", "x: int = 1",
+             "def f(a, a): pass", "class A: pass", "return 1", "return",
+             "def f(a=1): pass", "def f(*a): pass", "def f(**a): pass",
+             "def f(a, /): pass", "def f(a: int): pass", "def f() -> int: pass",
+             "def True(): pass", "def __debug__(): pass", "def f(__debug__): pass",
+             "def f(a,,b): pass", "def f(): pass\nreturn 1",
+             "while True:\n    def f(): break\n", "for x in []:\n    def f(): continue\n",
+             "def f():\n    for x in []:\n        def g(): break\n",
+             "for x in []: pass\nelse: continue", "for x in []: pass\nbreak",
+             "for True in []: pass", "for __debug__ in []: pass", "for x, y in []: pass",
+             "for x[0] in []: pass", "for x in: pass", "for x in []:",
+             "1 += 2", "True += 2", "__debug__ += 2", "f() += 2", "x[0] += 2",
+             "x +=", "x += 1 = 2", "def f(): global x", "def f(): nonlocal x",
              "import sys", "from x import y", "try: pass", "raise x", "del x", "assert x",
              "lambda: 1", "await f()", "yield 1", "async def f(): pass",
              "()", "(1, 2)", "1, 2", "{}", "{1, 2}", "a.b", "a[1:2]", "a[]",

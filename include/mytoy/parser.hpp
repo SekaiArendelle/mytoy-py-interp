@@ -23,6 +23,7 @@ class Parser {
     std::vector<Token> tokens_;
     std::size_t position_ = 0;
     std::size_t loop_depth_ = 0;
+    std::size_t function_depth_ = 0;
     std::size_t recursion_depth_ = 0;
 
     struct DepthGuard {
@@ -70,6 +71,11 @@ class Parser {
     }
     [[nodiscard]] static Node operation(Token token, Node left, Node right) {
         return {"binary", std::move(token), {std::move(left), std::move(right)}};
+    }
+    [[nodiscard]] Node identifier(std::string_view description) {
+        if (!kind("name") || reserved(current().text) || current().text == "__debug__")
+            fail("expected " + std::string(description));
+        return {"name", take(), {}};
     }
 
     using Rule = Node (Parser::*)();
@@ -218,6 +224,13 @@ class Parser {
             auto node_kind = token.text;
             return {std::move(node_kind), std::move(token), {}};
         }
+        if (at("return")) {
+            auto token = take();
+            if (function_depth_ == 0) fail("return outside a function");
+            if (kind("newline") || kind("eof") || at(";"))
+                return {"return", std::move(token), {}};
+            return {"return", std::move(token), {expression()}};
+        }
         auto value = expression();
         if (at("=")) {
             auto token = take();
@@ -225,6 +238,18 @@ class Parser {
                 fail("assignment target must be a writable name");
             auto right = expression();
             return {"assign", std::move(token), {std::move(value), std::move(right)}};
+        }
+        if (kind("op") && (current().text == "+=" || current().text == "-=" ||
+                            current().text == "*=" || current().text == "/=" ||
+                            current().text == "%=" || current().text == "&=" ||
+                            current().text == "|=" || current().text == "^=" ||
+                            current().text == "<<=" || current().text == ">>=" ||
+                            current().text == "**=" || current().text == "//=" ||
+                            current().text == "@=")) {
+            auto token = take();
+            if (value.kind != "name" || reserved(value.token.text) || value.token.text == "__debug__")
+                fail("assignment target must be a writable name");
+            return {"augassign", std::move(token), {std::move(value), expression()}};
         }
         auto token = value.token;
         return {"expr", std::move(token), {std::move(value)}};
@@ -288,6 +313,45 @@ class Parser {
         if (accept("else")) result.children.push_back(suite());
         return result;
     }
+    [[nodiscard]] Node def_statement() {
+        auto token = expect("def");
+        auto name = identifier("function name");
+        auto params_token = expect("(");
+        Node params{"params", std::move(params_token), {}};
+        if (!at(")")) {
+            while (true) {
+                auto parameter = identifier("parameter name");
+                for (auto const& existing : params.children)
+                    if (existing.token.text == parameter.token.text) fail("duplicate parameter name");
+                params.children.push_back(std::move(parameter));
+                if (!accept(",")) break;
+                if (at(")")) break;
+            }
+        }
+        (void)expect(")");
+        Node body;
+        auto const saved_loop_depth = loop_depth_;
+        loop_depth_ = 0;
+        ++function_depth_;
+        body = suite();
+        --function_depth_;
+        loop_depth_ = saved_loop_depth;
+        return {"def", std::move(token), {std::move(name), std::move(params), std::move(body)}};
+    }
+    [[nodiscard]] Node for_statement() {
+        auto token = expect("for");
+        auto target = identifier("loop variable");
+        (void)expect("in");
+        auto iterable = expression();
+        Node body;
+        {
+            DepthGuard loop_guard(loop_depth_);
+            body = suite();
+        }
+        Node result{"for", std::move(token), {std::move(target), std::move(iterable), std::move(body)}};
+        if (accept("else")) result.children.push_back(suite());
+        return result;
+    }
     void statement(std::vector<Node>& statements) {
         check_depth();
         DepthGuard guard(recursion_depth_);
@@ -295,6 +359,10 @@ class Parser {
             statements.push_back(if_statement());
         } else if (at("while")) {
             statements.push_back(while_statement());
+        } else if (at("for")) {
+            statements.push_back(for_statement());
+        } else if (at("def")) {
+            statements.push_back(def_statement());
         } else {
             simple_line(statements);
         }
