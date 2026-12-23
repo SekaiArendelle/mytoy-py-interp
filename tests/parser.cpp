@@ -273,7 +273,6 @@ void list_comprehensions() {
              "[x for x in xs, y]", "[x for x in xs if y else z]",
              "[x for x in xs if y,]", "[x for x in xs for]",
              "[x for True in xs]", "[x for __debug__ in xs]",
-             "[x for x[0] in xs]",
              "[x for *x in xs]", "[x async for x in xs]"})
         rejects(source);
 }
@@ -306,20 +305,35 @@ void for_targets() {
 
     for (auto target_text : {"x", "(x)", "((x))", "x,", "*x,", "[*x]", "(x,)",
                              "[a, (b, *c), *d,]", "*(a, b),", "[]", "()",
-                             "a, [b,],", "[a, *[b, *c]]"}) {
+                             "a, [b,],", "[a, *[b, *c]]", "x[0]", "[x[0]]",
+                             "a[0][1], [b[(x in y)], *c[2]]"}) {
         auto const text = std::string(target_text);
         (void)mytoy::parse("for " + text + " in rows: pass");
         (void)expression("[0 for " + text + " in rows]");
     }
     for (auto target_text : {"*x", "(*x)", "a, *b, *c", "[a, *b, *c]",
                              "[a, (b, *c, *d)]", "True", "[None]", "(__debug__,)",
-                             "x[0]", "[x[0]]", "x.y", "(x.y,)", "f()", "(1,)",
+                             "x[:]", "[x[0:1]]", "x.y", "(x.y,)", "f()", "(1,)",
                              "a + b", "a if b else c", "[a for a in xs]", "**x,",
                              "a,,b", "(a b)", "[a,,]", ""}) {
         auto const text = std::string(target_text);
         rejects("for " + text + " in rows: pass");
         rejects("[0 for " + text + " in rows]");
     }
+    root = mytoy::parse("for a[0], [b[1][2], *c[0]] in rows: pass");
+    auto const& indexed = root.children[0].children[0];
+    check(indexed.kind == "tuple" && indexed.children[0].kind == "index" &&
+          indexed.children[1].children[0].children[0].kind == "index" &&
+          indexed.children[1].children[1].children[0].kind == "index",
+          "for targets retain nested index and unpack shapes");
+    node = expression("[0 for a[x in allowed], [b[0]] in rows if ready]");
+    auto const& indexed_clause = node.children[1];
+    check(indexed_clause.children[0].children[0].kind == "index" &&
+          indexed_clause.children[0].children[0].children[1].kind == "compare" &&
+          indexed_clause.children[1].token.text == "rows" &&
+          indexed_clause.children[2].token.text == "ready",
+          "index expressions may consume in without consuming comprehension delimiter");
+
     auto const deep = std::string(300, '[') + "x" + std::string(300, ']');
     rejects("for " + deep + " in rows: pass");
     rejects("[0 for " + deep + " in rows]");
@@ -384,6 +398,17 @@ void statements() {
               statement.children.size() == 2 && statement.children[0].kind == "name" &&
               statement.children[1].kind == "number", "augmented assignment contract");
     }
+    root = mytoy::parse("a[0] = 1; a[1][2] += 3; x = a[0] = 4");
+    check(root.children[0].kind == "assign" && root.children[0].children[0].kind == "index" &&
+          root.children[1].kind == "augassign" && root.children[1].children[0].kind == "index" &&
+          root.children[1].children[0].children[0].kind == "index" &&
+          root.children[2].children.size() == 3 && root.children[2].children[1].kind == "index",
+          "index assignment augmented assignment and chain shapes");
+    (void)mytoy::parse("[a[0], (b[1], c), *rest[0]] = values");
+    (void)mytoy::parse("f()[0] = 1; (a if flag else b)[0] += 1; a[:][0] = 1; {1:2}[1] = value");
+    for (auto op : {"+=", "-=", "*=", "/=", "//=", "%=", "**=", "<<=", ">>=", "&=", "^=", "|=", "@="})
+        check(mytoy::parse(std::string("a[0] ") + op + " 1").children[0].children[0].kind == "index",
+              "index accepted for every augmented operator");
     root = mytoy::parse("def f(): return 42");
     auto const& return_node = root.children[0].children[2].children[0];
     check(return_node.kind == "return" && return_node.children.size() == 1 &&
@@ -599,7 +624,7 @@ void assignments_and_assertions() {
 
     for (auto source : {"a = b =", "a = = 1", "a = 1 = 2", "a = True = 1",
                         "a = False = 1", "a = None = 1", "a = __debug__ = 1",
-                        "a = f() = 1", "a = x[0] = 1",
+                        "a = f() = 1", "a = x[:] = 1",
                         "a = b + c = 1", "a = (b if c else d) = 1",
                         "a = *b = 1",
                         "a = b += 1", "a += b = 1", "a = b: int = 1",
@@ -652,7 +677,7 @@ void unpack_assignments() {
              "*a = xs", "(*a) = xs", "a, *b, *c = xs", "[*a, *b] = xs",
              "[a, [*b, *c]] = xs", "[*(a, *b, *c)] = xs",
              "[1] = xs", "[True] = xs", "[None] = xs", "[False] = xs",
-             "[a, (__debug__,)] = xs", "[a, [f()]] = xs", "[a[0]] = xs",
+             "[a, (__debug__,)] = xs", "[a, [f()]] = xs", "[a[0], 1] = xs",
              "[a[:]] = xs", "[a + b] = xs", "[a if flag else b] = xs",
              "[*a + b] = xs", "[*True] = xs", "[*__debug__] = xs",
              "[a for a in xs] = xs", "[*[a for a in xs]] = xs",
@@ -752,7 +777,7 @@ void dictionaries() {
                         "{**a or {x:x for x in xs}}", "{**d for d in xs,}",
                         "{**d for d in xs if}", "{**d async for d in xs}",
                         "{k for k in xs}", "{} = value", "{} += value",
-                        "{1:2}[1] = value"})
+                        "{1:2} = value"})
         rejects(source);
 
     std::string wide = "{";
@@ -998,7 +1023,7 @@ void errors() {
              "if True:", "if True:\npass", "if True:\n    # no statement\n",
              "if True: while True: pass", "else: pass", "elif True: pass",
              "if True: pass; else: pass", "pass pass", "pass 1", "break 1",
-             "x =", "1 = x", "f() = 1", "x[0] = 1",
+             "x =", "1 = x", "f() = 1", "x[:] = 1",
              "True = 1", "False = 1", "None = 1", "__debug__ = 1", "x: int = 1",
              "def f(a, a): pass", "class A: pass", "return 1", "return",
              "def f(a: int): pass", "def f() -> int: pass",
@@ -1008,8 +1033,8 @@ void errors() {
              "def f():\n    for x in []:\n        def g(): break\n",
              "for x in []: pass\nelse: continue", "for x in []: pass\nbreak",
              "for True in []: pass", "for __debug__ in []: pass",
-             "for x[0] in []: pass", "for x in: pass", "for x in []:",
-             "1 += 2", "True += 2", "__debug__ += 2", "f() += 2", "x[0] += 2",
+             "for x[:] in []: pass", "for x in: pass", "for x in []:",
+             "1 += 2", "True += 2", "__debug__ += 2", "f() += 2", "x[:] += 2",
              "x +=", "x += 1 = 2", "def f(): global x", "def f(): nonlocal x",
              "try: pass", "raise x", "del x",
              "lambda: 1", "await f()", "yield 1", "async def f(): pass",

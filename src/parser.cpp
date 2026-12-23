@@ -353,54 +353,36 @@ class Parser {
         fail("expected expression (unsupported syntax or missing operand)");
     }
 
-    [[nodiscard]] Node target_atom() {
-        if (!at("(") && !at("[")) return identifier("assignment target");
-        auto opening = take();
-        auto const list = opening.text == "[";
-        auto const closing = list ? "]" : ")";
-        if (accept(closing)) return {list ? "list" : "tuple", std::move(opening), {}};
-        auto result = target_sequence(closing, &opening, list);
-        (void)expect(closing);
-        return result;
-    }
     [[nodiscard]] Node target_item() {
         check_depth();
         DepthGuard guard(recursion_depth_);
+        // A primary permits calls and subscriptions without consuming the loop's 'in'.
         if (at("*")) {
             auto token = take();
-            return checked({"unpack", std::move(token), {target_atom()}});
+            return checked({"unpack", std::move(token), {primary()}});
         }
-        return target_atom();
-    }
-    [[nodiscard]] Node target_sequence(std::string_view closing, Token const* opening = nullptr,
-                                       bool list = false) {
-        auto first = target_item();
-        if (!list && !at(",")) {
-            if (first.kind == "unpack") fail("starred target requires a list or tuple");
-            return first;
-        }
-        auto token = opening ? *opening : current();
-        std::vector<Node> children;
-        children.push_back(std::move(first));
-        while (accept(",")) {
-            if (at(closing)) break;
-            children.push_back(target_item());
-        }
-        return checked({list ? "list" : "tuple", std::move(token), std::move(children)});
+        return primary();
     }
     [[nodiscard]] Node for_target() {
-        // Parse targets separately from expressions so comparison parsing cannot consume 'in'.
-        auto result = target_sequence("in");
+        auto result = target_item();
+        if (at(",")) {
+            auto token = current();
+            std::vector<Node> targets;
+            targets.push_back(std::move(result));
+            while (accept(",") && !at("in")) targets.push_back(target_item());
+            result = checked({"tuple", std::move(token), std::move(targets)});
+        }
         validate_assignment_target(result);
         return result;
     }
 
     void validate_assignment_target(Node const& target) const {
+        if (target.kind == "index") return;
         if (target.kind == "name" && !reserved(target.token.text) &&
             target.token.text != "__debug__")
             return;
         if (target.kind != "list" && target.kind != "tuple")
-            fail("assignment target must be a writable name, list, or tuple");
+            fail("assignment target must be a writable name, index, list, or tuple");
         bool starred = false;
         for (auto const& child : target.children) {
             if (child.kind == "unpack") {
@@ -469,8 +451,11 @@ class Parser {
                             current().text == "**=" || current().text == "//=" ||
                             current().text == "@=")) {
             auto token = take();
-            if (value.kind != "name" || reserved(value.token.text) || value.token.text == "__debug__")
-                fail("assignment target must be a writable name");
+            if (value.kind != "name" && value.kind != "index")
+                fail("assignment target must be a writable name or index");
+            if (value.kind == "name" &&
+                (reserved(value.token.text) || value.token.text == "__debug__"))
+                fail("assignment target must be a writable name or index");
             return checked({"augassign", std::move(token), {std::move(value), tuple_expression()}});
         }
         auto token = value.token;
