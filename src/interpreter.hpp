@@ -68,6 +68,7 @@ struct SetStorage {
 struct Dictionary {
     std::vector<Value> keys;
     std::vector<Value> values;
+    std::size_t removals = 0;
 };
 
 struct Environment {
@@ -110,8 +111,9 @@ class Interpreter {
   Keywords eval_keywords(std::vector<Node> const &children, std::size_t &unpacked);
   Value call(Function const &function, std::vector<Value> &args,
              Keywords &keywords, Token const &token);
-  static Value construct_dict(std::vector<Value> const &args, Keywords const &keywords,
-                              Token const &token);
+  static void update_dict(Value const &receiver, Value const &source, Token const &token);
+  static void apply_entries(Value const &receiver, std::vector<Value> const &args,
+                            Keywords const &keywords, Token const &token);
   static void extend_set(SetStorage &set, Value source, Token const &token);
   void add_set_item(SetStorage &set, Node const &item);
   void add_entry(Dictionary &dict, Node const &entry);

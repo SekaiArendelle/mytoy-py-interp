@@ -418,6 +418,16 @@ void set_entry(Dictionary &dict, Value key, Value value, Token const &token) {
     }
 }
 
+void merge_entries(Dictionary &target, Dictionary const &source, Token const &token) {
+    if (target.keys.empty()) {
+        target.keys = source.keys;
+        target.values = source.values;
+        return;
+    }
+    for (std::size_t i = 0; i < source.keys.size(); ++i)
+        set_entry(target, source.keys[i], source.values[i], token);
+}
+
 bool equal(Value const &a, Value const &b, Token const &token) {
     if (numeric(a) && numeric(b))
         return numeric_compare(a, b, token) == 0;
@@ -596,6 +606,11 @@ Set set_operation(std::string_view op, SetStorage const &a, SetStorage const &b,
 }
 
 Value binary(std::string const &op, Value const &a, Value const &b, Token const &token) {
+    if (op == "|" && std::holds_alternative<Dict>(a.data) && std::holds_alternative<Dict>(b.data)) {
+        auto result = std::make_shared<Dictionary>(*std::get<Dict>(a.data));
+        merge_entries(*result, *std::get<Dict>(b.data), token);
+        return Value(std::move(result));
+    }
     if (auto set = std::get_if<Set>(&a.data); set && std::holds_alternative<Set>(b.data))
         return Value(set_operation(op, **set, *std::get<Set>(b.data), token));
     if (op == "+") {
@@ -1051,7 +1066,8 @@ void reject_cycle(Value const &object, std::vector<Value> const &values, Token c
 Value attribute(Value receiver, Token const &token) {
   auto const &name = token.text;
   bool list_method = name == "append" || name == "extend" || name == "pop";
-  bool dict_method = name == "get" || name == "keys" || name == "values" || name == "items";
+  bool dict_method = name == "get" || name == "keys" || name == "values" || name == "items" ||
+                     name == "pop" || name == "setdefault" || name == "update";
   if ((list_method && std::holds_alternative<List>(receiver.data)) ||
       (dict_method && std::holds_alternative<Dict>(receiver.data)) ||
       (name == "add" && std::holds_alternative<Set>(receiver.data)))
@@ -1106,15 +1122,30 @@ void extend_list(Value const &receiver, Value const &source, Token const &token)
 
 Value call_method(BoundMethod const &method, std::vector<Value> &args, Token const &token) {
   auto const &receiver = method.receiver;
-  if (method.name == "get") {
-    if (args.empty() || args.size() > 2)
-      fail(token, "dict.get expects one or two arguments");
-    auto const &dict = *std::get<Dict>(receiver.data);
-    auto i = key_index(dict, args[0], token);
-    if (i != dict.keys.size()) return dict.values[i];
-    return args.size() == 2 ? args[1] : Value{};
-  }
   if (auto dict = std::get_if<Dict>(&receiver.data)) {
+    if (method.name == "get" || method.name == "pop" || method.name == "setdefault") {
+      if (args.empty() || args.size() > 2)
+        fail(token, "dict." + method.name + " expects one or two arguments");
+      auto &entries = **dict;
+      auto i = key_index(entries, args[0], token);
+      if (i != entries.keys.size()) {
+        if (method.name != "pop") return entries.values[i];
+        auto value = std::move(entries.values[i]);
+        entries.keys.erase(entries.keys.begin() + i);
+        entries.values.erase(entries.values.begin() + i);
+        ++entries.removals;
+        return value;
+      }
+      if (method.name == "pop" && args.size() == 1)
+        fail(token, "dictionary key not found: " + display(args[0], true));
+      auto fallback = args.size() == 2 ? args[1] : Value{};
+      if (method.name == "setdefault") {
+        reject_cycle(receiver, args, token);
+        entries.keys.push_back(std::move(args[0]));
+        entries.values.push_back(fallback);
+      }
+      return fallback;
+    }
     if (!args.empty()) fail(token, method.name + " expects no arguments");
     auto kind = method.name == "keys" ? ViewKind::keys :
                 method.name == "values" ? ViewKind::values : ViewKind::items;
@@ -1167,32 +1198,42 @@ struct Interpreter::Cursor {
 
   Token const &origin;
   std::size_t initial_size = 0;
+  std::size_t initial_removals = 0;
 
   Cursor(Value value, Token const &token) : source(std::move(value)), origin(token) {
-    if (auto items = iteration_items(source))
-      initial_size = items->size();
-    else if (auto view = std::get_if<View>(&source.data))
+    if (auto dict = std::get_if<Dict>(&source.data)) {
+      initial_size = (*dict)->keys.size();
+      initial_removals = (*dict)->removals;
+    } else if (auto view = std::get_if<View>(&source.data)) {
       initial_size = (*view)->owner->keys.size();
+      initial_removals = (*view)->owner->removals;
+    } else if (auto items = iteration_items(source))
+      initial_size = items->size();
     else if (!std::holds_alternative<Range>(source.data) &&
         !std::holds_alternative<std::string>(source.data))
       fail(token, "value is not iterable");
   }
 
+  void check_dictionary(Dictionary const &dict) const {
+    if (dict.keys.size() != initial_size)
+      fail(origin, "dictionary changed size during iteration");
+    // Erasing shifts the dense indices even if an insertion restores the size.
+    if (dict.removals != initial_removals)
+      fail(origin, "dictionary keys changed during iteration");
+  }
+
   bool next(Value &value) {
     if (auto view = std::get_if<View>(&source.data)) {
-      if ((*view)->owner->keys.size() != initial_size)
-        fail(origin, "dictionary changed size during iteration");
+      check_dictionary(*(*view)->owner);
       if (index >= initial_size) return false;
       value = view_item(**view, static_cast<std::size_t>(index++));
       return true;
     }
     if (auto items = iteration_items(source)) {
-      if (items->size() != initial_size) {
-        if (std::holds_alternative<Dict>(source.data))
-          fail(origin, "dictionary changed size during iteration");
-        if (std::holds_alternative<Set>(source.data))
-          fail(origin, "set changed size during iteration");
-      }
+      if (auto dict = std::get_if<Dict>(&source.data))
+        check_dictionary(**dict);
+      if (items->size() != initial_size && std::holds_alternative<Set>(source.data))
+        fail(origin, "set changed size during iteration");
       if (index >= items->size())
         return false;
       value = (*items)[static_cast<std::size_t>(index++)];
@@ -1518,30 +1559,34 @@ void Interpreter::add_set_item(SetStorage &set, Node const &item) {
     insert_item(set, eval(item), item.token);
 }
 
-Value Interpreter::construct_dict(std::vector<Value> const &args, Keywords const &keywords,
-                                  Token const &token) {
+void Interpreter::update_dict(Value const &receiver, Value const &source, Token const &token) {
+  if (auto mapping = std::get_if<Dict>(&source.data)) {
+    auto &target = std::get<Dict>(receiver.data);
+    if (target == *mapping) return;
+    reject_cycle(receiver, (*mapping)->keys, token);
+    reject_cycle(receiver, (*mapping)->values, token);
+    merge_entries(*target, **mapping, token);
+    return;
+  }
+  Cursor rows(source, token);
+  Value row;
+  while (rows.next(row)) {
+    // Probe only a third element: the row could be a huge lazy range.
+    Cursor pair(std::move(row), token);
+    Value key, value, extra;
+    if (!pair.next(key) || !pair.next(value) || pair.next(extra))
+      fail(token, "dict expects exactly two items per entry");
+    write_item(receiver, key, value, token);
+  }
+}
+
+void Interpreter::apply_entries(Value const &receiver, std::vector<Value> const &args,
+                                Keywords const &keywords, Token const &token) {
   if (args.size() > 1)
     fail(token, "dict expects at most one positional argument");
-  auto result = std::make_shared<Dictionary>();
-  if (!args.empty()) {
-    if (auto mapping = std::get_if<Dict>(&args[0].data)) {
-      *result = **mapping;
-    } else {
-      Cursor rows(args[0], token);
-      Value row;
-      while (rows.next(row)) {
-        // Probe only a third element: the row could be a huge lazy range.
-        Cursor pair(std::move(row), token);
-        Value key, value, extra;
-        if (!pair.next(key) || !pair.next(value) || pair.next(extra))
-          fail(token, "dict expects exactly two items per entry");
-        set_entry(*result, std::move(key), std::move(value), token);
-      }
-    }
-  }
+  if (!args.empty()) update_dict(receiver, args[0], token);
   for (auto const &keyword : keywords)
-    set_entry(*result, keyword.key, keyword.value, *keyword.origin);
-  return Value(std::move(result));
+    write_item(receiver, keyword.key, keyword.value, *keyword.origin);
 }
 
 void Interpreter::add_entry(Dictionary &dict, Node const &entry) {
@@ -1554,13 +1599,7 @@ void Interpreter::add_entry(Dictionary &dict, Node const &entry) {
   auto mapping = std::get_if<Dict>(&first.data);
   if (!mapping)
     fail(entry.token, "dictionary unpacking requires a mapping");
-  auto const &source = **mapping;
-  if (dict.keys.empty()) {
-    dict = source;
-    return;
-  }
-  for (std::size_t i = 0; i < source.keys.size(); ++i)
-    set_entry(dict, source.keys[i], source.values[i], entry.token);
+  merge_entries(dict, **mapping, entry.token);
 }
 
 Value Interpreter::comprehension(Node const &node) {
@@ -1813,6 +1852,10 @@ Value Interpreter::eval(Node const &node) {
     if (auto function = std::get_if<std::shared_ptr<Function>>(&callee.data))
       return call(**function, args, keywords, token);
     if (auto method = std::get_if<Method>(&callee.data)) {
+      if ((*method)->name == "update") {
+        apply_entries((*method)->receiver, args, keywords, token);
+        return Value{};
+      }
       if (!keywords.empty())
         fail(token, "keyword arguments are not supported for this method");
       return call_method(**method, args, token);
@@ -1820,8 +1863,11 @@ Value Interpreter::eval(Node const &node) {
     auto builtin = std::get_if<Builtin>(&callee.data);
     if (!builtin)
       fail(token, "value is not callable");
-    if (*builtin == Builtin::dict)
-      return construct_dict(args, keywords, token);
+    if (*builtin == Builtin::dict) {
+      Value result(std::make_shared<Dictionary>());
+      apply_entries(result, args, keywords, token);
+      return result;
+    }
     if (!keywords.empty())
       fail(token, "keyword arguments are not supported for this built-in");
     if (*builtin == Builtin::set) {
@@ -1945,6 +1991,8 @@ Flow Interpreter::exec(Node const &node, bool in_loop) {
         auto result = repeat(left, count, token);
         (*list)->swap(*std::get<List>(result.data));
       }
+    } else if (op == "|" && std::holds_alternative<Dict>(left.data)) {
+      update_dict(left, right, token);
     } else if (auto set = std::get_if<Set>(&left.data); set && std::holds_alternative<Set>(right.data)) {
       auto const &rhs = std::get<Set>(right.data);
       if (op == "|") {

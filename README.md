@@ -26,11 +26,12 @@ read-only as a syntax reference.
   Changing set size during iteration raises an error on the next step.
   `frozenset` is not implemented.
 - Bound methods: `append(value)`, `extend(iterable)` and `pop([index])` on lists,
-  `get(key[, default])`, `keys()`, `values()` and `items()` on dictionaries,
+  `get(key[, default])`, `setdefault(key[, default])`, `pop(key[, default])`,
+  `update()`, `keys()`, `values()` and `items()` on dictionaries,
   and `add(value)` on sets. List extension
   with `extend` or `+=` accepts ranges of up to 1,000,000 items. Without an
   index, `pop()` removes and returns the last item.
-  Methods accept positional arguments only. Saving a method, e.g.
+  Except for `dict.update`, methods accept positional arguments only. Saving a method, e.g.
   `push = items.append`, keeps it bound to the original container.
   Assigning to attributes is not supported.
 - Dictionary displays such as `{}` and `{'x': 1, 'y': 2}`, lookup by key,
@@ -39,9 +40,16 @@ read-only as a syntax reference.
   the original key. Displays can unpack dictionaries from left to right:
   `{**defaults, **options, 'verbose': True}`. Lookup currently uses a linear
   scan. Updating values during iteration is allowed, but changing the number
-  of keys raises an error on the next iteration. `dict()` accepts an optional
+  of keys raises an error on the next iteration. This interpreter also rejects
+  any deletion followed by reinsertion that restores the size during iteration.
+  `dict()` accepts an optional
   dictionary or iterable of pairs, then applies keyword entries in order.
   For example, `dict([('x', 1)], x=2, y=3)` returns `{'x': 2, 'y': 3}`.
+- `d.update(source, **entries)` accepts the same inputs as `dict()` and mutates
+  `d` in place. `left | right` makes a fresh shallow merge of two dictionaries;
+  `left |= source` also accepts an iterable of pairs. Later values win without
+  moving existing keys. `setdefault` inserts only on a miss. `pop` removes and
+  returns an existing value or returns the supplied default on a miss.
 - Dictionary views stay linked to the original dictionary. They support length,
   truth testing, membership and iteration in insertion order. Items are key/value
   tuples. Keys and items support equality with sets and each other, but not
@@ -102,7 +110,7 @@ Floating-point behavior and other runtime details are not a promise
 of CPython compatibility. Unicode identifier recognition is approximate, not
 full Unicode identifier validation or normalization.
 
-No `global`/`nonlocal`, keyword arguments to built-ins other than `dict`,
+No `global`/`nonlocal`, keyword arguments to built-ins other than `dict` and `dict.update`,
 import execution, classes, exceptions, generators, async syntax, or pattern matching yet. The lexer
 keeps each f-string or t-string as one token, including same-quote strings and
 multiline replacement fields. `--check` does not validate the expressions
