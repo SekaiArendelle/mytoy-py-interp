@@ -18,6 +18,11 @@ read-only as a syntax reference.
   Slicing a `range` returns another `range` without materializing its elements.
   For example, `range(10)[1:8:3]` returns `range(1, 8, 3)`. The resulting start,
   stop and step must fit in signed 64-bit integers. Slice assignment is not supported.
+- Dictionary displays such as `{}` and `{'x': 1, 'y': 2}`, lookup by key,
+  membership, length, truth testing, and order-independent equality. Iteration
+  yields keys in insertion order. Equal keys replace the value without moving
+  the original key. Lookup currently uses a linear scan. Dictionary mutation,
+  `dict()`, and `**` expansion in displays are not implemented.
 - Arithmetic, bitwise and Boolean operators, chained comparisons, membership,
   identity tests, and conditional expressions. `is` tracks aliases, not equality;
   the interpreter does not emulate CPython literal pooling or small-integer caching.
@@ -31,7 +36,7 @@ read-only as a syntax reference.
 - `assert condition` and `assert condition, message`. The message is evaluated
   only if the condition is false. A failed assertion stops the script.
 - `if`/`elif`/`else`, `while`/`else`, `for`/`else`, `break`, `continue`, and `pass`.
-  For loops support lists, tuples, `range`, and UTF-8 strings (one Unicode code point
+  For loops support lists, tuples, dictionaries, `range`, and UTF-8 strings (one Unicode code point
   per iteration, not one byte or grapheme cluster). A loop can use a bare tuple
   (`for x in 1, 2:`); a comprehension requires parentheses around that tuple.
 - List comprehensions with filters and nested/dependent
