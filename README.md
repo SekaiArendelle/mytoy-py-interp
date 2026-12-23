@@ -56,7 +56,10 @@ full Unicode identifier validation or normalization.
 
 No `global`/`nonlocal`, default or keyword arguments, variadic parameters,
 import execution, classes, exceptions, set/dict
-comprehensions, generators, async syntax, pattern matching, or f-/t-strings yet.
+comprehensions, generators, async syntax, or pattern matching yet. The lexer
+keeps each f-string or t-string as one token, including same-quote strings and
+multiline replacement fields. `--check` does not validate the expressions
+inside those fields, and the interpreter cannot evaluate these literals yet.
 PEP 798 support is limited to lists.
 There is no Python standard
 library, C API, package ecosystem, or interactive REPL. See
