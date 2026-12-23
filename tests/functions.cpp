@@ -30,7 +30,8 @@ void expect_output(std::string_view label, std::string_view source,
     }
 }
 
-void expect_error(std::string_view label, std::string_view source) {
+void expect_error(std::string_view label, std::string_view source,
+                  std::string_view diagnostic = {}) {
     std::ostringstream output;
     try {
         mytoy::run(source, output);
@@ -40,6 +41,10 @@ void expect_error(std::string_view label, std::string_view source) {
         if (std::string_view{error.what()}.empty()) {
             ++failures;
             std::cerr << label << ": empty diagnostic\n";
+        } else if (std::string_view{error.what()}.find(diagnostic) == std::string_view::npos) {
+            ++failures;
+            std::cerr << label << ": expected diagnostic containing " << diagnostic
+                      << ", got: " << error.what() << '\n';
         }
     } catch (std::exception const& error) {
         ++failures;
@@ -299,6 +304,68 @@ def choose():
     return combine
 choose()(mark(1), c=mark(value=mark(3)), b=mark(2))
 )", "callee\n1\n3\n3\n2\n1 2 3\n");
+
+    expect_output("call unpacking accepts supported iterables and multiple stars", R"(def capture(*args):
+    print(args)
+capture(*[])
+capture(*[1, 2], 3, *(4, 5), *[], 6)
+capture(*"ab", *range(2))
+)", "()\n(1, 2, 3, 4, 5, 6)\n('a', 'b', 0, 1)\n");
+
+    expect_output("builtins accept unpacked positional arguments", R"(print(*[1, 2], *(3, 4))
+print(len(*[[1, 2, 3]]))
+print(*range(*[1, 6, 2]))
+print(*[])
+)", "1 2 3 4\n3\n1 3 5\n\n");
+
+    expect_output("star expressions precede keywords regardless of textual order", R"(def mark(label, value):
+    print(label)
+    return value
+def capture(*args, first, second):
+    print(args, first, second)
+def choose():
+    print("callee")
+    return capture
+choose()(first=mark("keyword one", 10), *mark("star one", [1]), second=mark("keyword two", 20), *mark("star two", [2, 3]))
+)", "callee\nstar one\nstar two\nkeyword one\nkeyword two\n(1, 2, 3) 10 20\n");
+
+    expect_output("unpacking preserves callable and mutable argument aliases", R"(def capture(value, *rest):
+    value += [7]
+    print(value is rest[0])
+alias = capture
+shared = []
+alias(*[shared], *(shared,))
+print(shared)
+emit = print
+emit(*[8, 9])
+)", "True\n[7]\n8 9\n");
+
+    expect_output("sole star is consumed after keyword side effects", R"(def mutate(xs):
+    xs += [2]
+def capture(*args, flag):
+    print(args)
+xs = [1]
+capture(*xs, flag=mutate(xs))
+capture(*xs, *[], flag=mutate(xs))
+print(xs)
+)", "(1, 2)\n(1, 2)\n[1, 2, 2]\n");
+    expect_error("sole star checks iterability after keyword evaluation",
+                 "print(*42, flag=1/0)\n", "division by zero");
+    expect_error("aggregate call unpacking limit", "print(*[0], *range(1000000))\n",
+                 "too many unpacked arguments");
+    expect_error("builtin keyword before empty expansion", "print(x=1, *[])\n",
+                 "keyword arguments are not supported for built-ins");
+    expect_error("noniterable starred argument", "print(*42)\n", "value is not iterable");
+    expect_error("noniterable star after valid unpacking",
+                 "print(*[1], *None)\n", "value is not iterable");
+    expect_error("unpacking duplicates a keyword value",
+                 "def capture(value):\n    pass\ncapture(*[1], value=2)\n",
+                 "multiple values");
+    expect_error("keyword before star still duplicates positional value",
+                 "def capture(value):\n    pass\ncapture(value=2, *[1])\n",
+                 "multiple values");
+    expect_error("multiple stars exceed fixed positional arity",
+                 "def capture(value):\n    pass\ncapture(*[1], *[2])\n");
 
     expect_error("vararg name is not a keyword parameter",
                  "def capture(*args):\n    return args\ncapture(args=1)\n");

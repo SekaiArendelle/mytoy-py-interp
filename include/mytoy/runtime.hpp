@@ -944,9 +944,10 @@ class Interpreter {
     fail(token, "undefined name '" + token.text + "'");
   }
 
+  using Keywords = std::vector<std::pair<Token const *, Value>>;
+
   Value call(Function const &function, std::vector<Value> &args,
-             Node const &site) {
-    auto const &token = site.token;
+             Keywords &keywords, Token const &token) {
     auto const &params = function.definition.children.at(1).children;
     auto star = std::find_if(params.begin(), params.end(), [](Node const &param) {
       return param.kind == "vararg" || param.kind == "kwonly";
@@ -960,26 +961,24 @@ class Interpreter {
     auto frame = std::make_unique<Environment>();
     frame->parent = function.closure;
     for (std::size_t i = 0; i < args.size(); ++i) {
-      auto const &arg = site.children.at(i + 1);
-      if (arg.kind != "keyword") {
-        if (i < positional)
-          frame->values.emplace(params[i].token.text, std::move(args[i]));
-        else if (extra)
-          extra->push_back(std::move(args[i]));
-        else
-          fail(token, "too many positional arguments");
-        continue;
-      }
-      auto const &name = arg.token.text;
+      if (i < positional)
+        frame->values.emplace(params[i].token.text, std::move(args[i]));
+      else if (extra)
+        extra->push_back(std::move(args[i]));
+      else
+        fail(token, "too many positional arguments");
+    }
+    for (auto &[key, value] : keywords) {
+      auto const &name = key->text;
       auto param = std::find_if(params.begin(), params.end(), [&](Node const &p) {
         return p.token.text == name;
       });
       if (param == params.end() || param->kind == "vararg")
-        fail(arg.token, "unexpected keyword argument '" + name + "'");
+        fail(*key, "unexpected keyword argument '" + name + "'");
       if (param->kind == "posonly")
-        fail(arg.token, "positional-only argument '" + name + "' passed by keyword");
-      if (!frame->values.emplace(name, std::move(args[i])).second)
-        fail(arg.token, "multiple values for argument '" + name + "'");
+        fail(*key, "positional-only argument '" + name + "' passed by keyword");
+      if (!frame->values.emplace(name, std::move(value)).second)
+        fail(*key, "multiple values for argument '" + name + "'");
     }
     if (extra)
       frame->values.emplace(star->token.text, sequence_result(std::move(extra), true));
@@ -1015,6 +1014,44 @@ class Interpreter {
     auto flow = exec(function.definition.children.at(2));
     return flow == Flow::return_function ? returned_ : Value{};
   }
+
+  struct Cursor {
+    Value source;
+    std::uint64_t index = 0;
+
+    Cursor(Value value, Token const &token) : source(std::move(value)) {
+      if (!sequence_items(source) &&
+          !std::holds_alternative<Range>(source.data) &&
+          !std::holds_alternative<std::string>(source.data))
+        fail(token, "value is not iterable");
+    }
+
+    bool next(Value &value) {
+      if (auto items = sequence_items(source)) {
+        if (index >= items->size())
+          return false;
+        value = (*items)[static_cast<std::size_t>(index++)];
+        return true;
+      }
+      if (auto range = std::get_if<Range>(&source.data)) {
+        if (index >= range->size())
+          return false;
+        auto bits = static_cast<std::uint64_t>(range->start) +
+                    index++ * static_cast<std::uint64_t>(range->step);
+        value = Value(std::bit_cast<std::int64_t>(bits));
+        return true;
+      }
+      auto const &text = std::get<std::string>(source.data);
+      if (index >= text.size())
+        return false;
+      auto begin = static_cast<std::size_t>(index++);
+      while (index < text.size() &&
+             (static_cast<unsigned char>(text[static_cast<std::size_t>(index)]) & 0xc0) == 0x80)
+        ++index;
+      value = Value(text.substr(begin, static_cast<std::size_t>(index) - begin));
+      return true;
+    }
+  };
 
   std::vector<Value> iterable(Value const &value, Token const &token) {
     if (auto items = sequence_items(value))
@@ -1077,43 +1114,6 @@ class Interpreter {
       if (children.size() < 2 || (children[0].kind == "unpack" &&
                                   children[0].children.size() != 1))
         fail(token, "malformed list comprehension");
-      struct Cursor {
-        Value source;
-        std::uint64_t index = 0;
-
-        Cursor(Value value, Token const &token) : source(std::move(value)) {
-          if (!sequence_items(source) &&
-              !std::holds_alternative<Range>(source.data) &&
-              !std::holds_alternative<std::string>(source.data))
-            fail(token, "value is not iterable");
-        }
-
-        bool next(Value &value) {
-          if (auto items = sequence_items(source)) {
-            if (index >= items->size())
-              return false;
-            value = (*items)[static_cast<std::size_t>(index++)];
-            return true;
-          }
-          if (auto range = std::get_if<Range>(&source.data)) {
-            if (index >= range->size())
-              return false;
-            auto bits = static_cast<std::uint64_t>(range->start) +
-                        index++ * static_cast<std::uint64_t>(range->step);
-            value = Value(std::bit_cast<std::int64_t>(bits));
-            return true;
-          }
-          auto const &text = std::get<std::string>(source.data);
-          if (index >= text.size())
-            return false;
-          auto begin = static_cast<std::size_t>(index++);
-          while (index < text.size() &&
-                 (static_cast<unsigned char>(text[static_cast<std::size_t>(index)]) & 0xc0) == 0x80)
-            ++index;
-          value = Value(text.substr(begin, static_cast<std::size_t>(index) - begin));
-          return true;
-        }
-      };
       Environment local;
       local.parent = scope_;
       for (std::size_t i = 1; i < children.size(); ++i) {
@@ -1291,17 +1291,53 @@ class Interpreter {
     if (kind == "call") {
       auto callee = eval(children.at(0));
       std::vector<Value> args;
-      // Finish evaluating arguments in source order before checking bindings.
+      Keywords keywords;
+      auto eval_keywords = [&] {
+        for (std::size_t i = 1; i < children.size(); ++i) {
+          auto const &arg = children[i];
+          if (arg.kind == "keyword")
+            keywords.emplace_back(&arg.token, eval(arg.children.at(0)));
+        }
+      };
+      // Starred positional expressions precede even textually earlier keywords.
+      auto keyword_count = static_cast<std::size_t>(std::count_if(
+          children.begin() + 1, children.end(),
+          [](Node const &arg) { return arg.kind == "keyword"; }));
+      constexpr std::size_t max_unpacked = 1'000'000;
+      std::size_t unpacked = 0;
       for (std::size_t i = 1; i < children.size(); ++i) {
         auto const &arg = children[i];
-        args.push_back(eval(arg.kind == "keyword" ? arg.children.at(0) : arg));
+        if (arg.kind == "keyword")
+          continue;
+        if (arg.kind != "unpack") {
+          args.push_back(eval(arg));
+          continue;
+        }
+        auto value = eval(arg.children.at(0));
+        // With a sole star, keyword side effects can change the iterable
+        // between evaluating the expression and consuming its items.
+        if (keyword_count && children.size() == keyword_count + 2)
+          eval_keywords();
+        if (auto range = std::get_if<Range>(&value.data);
+            range && range->size() > max_unpacked - unpacked)
+          fail(arg.token, "too many unpacked arguments");
+        Cursor cursor(std::move(value), arg.token);
+        Value item;
+        while (cursor.next(item)) {
+          if (unpacked == max_unpacked)
+            fail(arg.token, "too many unpacked arguments");
+          ++unpacked;
+          args.push_back(std::move(item));
+        }
       }
+      if (keyword_count && keywords.empty())
+        eval_keywords();
       if (auto function = std::get_if<std::shared_ptr<Function>>(&callee.data))
-        return call(**function, args, node);
+        return call(**function, args, keywords, token);
       auto builtin = std::get_if<Builtin>(&callee.data);
       if (!builtin)
         fail(token, "value is not callable");
-      if (children.back().kind == "keyword")
+      if (!keywords.empty())
         fail(token, "keyword arguments are not supported for built-ins");
       if (*builtin == Builtin::print) {
         for (std::size_t i = 0; i < args.size(); ++i) {
