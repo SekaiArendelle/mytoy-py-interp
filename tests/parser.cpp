@@ -157,6 +157,45 @@ void statements() {
           return_node.children[0].kind == "number", "return value contract");
 }
 
+void nesting_limits() {
+    auto rejects_nesting = [](std::string_view source) {
+        try {
+            (void)mytoy::parse(source);
+        } catch (std::runtime_error const& error) {
+            std::string const message = error.what();
+            check(message.find("line ") != std::string::npos &&
+                  message.find("column ") != std::string::npos &&
+                  message.find("nesting limit exceeded") != std::string::npos,
+                  "nesting failure has a located diagnostic");
+            return;
+        }
+        throw std::runtime_error("unexpectedly accepted excessive AST depth");
+    };
+    for (auto suffix : {" + 1", " - 1", " * 1", " / 1", " // 1", " % 1", " @ 1",
+                        " << 1", " >> 1", " & 1", " ^ 1", " | 1", " and x", " or x",
+                        "()", "[0]", "()[0]"}) {
+        std::string source = "x";
+        for (int i = 0; i < 40; ++i) source += suffix;
+        (void)expression(source);
+        for (int i = 0; i < 4000; ++i) source += suffix;
+        rejects_nesting(source);
+    }
+
+    // Each recursive descent is shallow, but its iterative pieces add up in the AST.
+    std::string mixed = "x";
+    for (int i = 0; i < 40; ++i) {
+        mixed = "(" + mixed + " + 1 + 1 + 1 + 1 + 1 + 1)[0]()";
+        if (i == 9) (void)expression(mixed);
+    }
+    rejects_nesting(mixed);
+
+    // Breadth does not consume the depth budget.
+    std::string wide = "f(";
+    for (int i = 0; i < 1000; ++i) wide += "1,";
+    wide += ")";
+    check(expression(wide).children.size() == 1001, "wide calls remain accepted");
+}
+
 void errors() {
     for (auto source : {
              "break", "continue", "if True: break", "while True: pass\nelse: break",
@@ -199,6 +238,7 @@ int main() {
     try {
         expressions();
         statements();
+        nesting_limits();
         errors();
         std::cout << "parser tests passed\n";
         return EXIT_SUCCESS;

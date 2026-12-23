@@ -15,6 +15,8 @@ struct Node {
     std::string kind;
     Token token;
     std::vector<Node> children;
+    // Cached by the parser so iterative syntax cannot build arbitrarily deep trees.
+    std::size_t depth = 1;
 };
 
 namespace parser_detail {
@@ -69,8 +71,16 @@ class Parser {
         }
         return false;
     }
-    [[nodiscard]] static Node operation(Token token, Node left, Node right) {
-        return {"binary", std::move(token), {std::move(left), std::move(right)}};
+    [[nodiscard]] Node checked(Node node) const {
+        node.depth = 1;
+        for (auto const& child : node.children) {
+            if (child.depth >= 256) fail("AST nesting limit exceeded");
+            if (node.depth <= child.depth) node.depth = child.depth + 1;
+        }
+        return node;
+    }
+    [[nodiscard]] Node operation(Token token, Node left, Node right) const {
+        return checked({"binary", std::move(token), {std::move(left), std::move(right)}});
     }
     [[nodiscard]] Node identifier(std::string_view description) {
         if (!kind("name") || reserved(current().text) || current().text == "__debug__")
@@ -105,8 +115,8 @@ class Parser {
             auto condition = disjunction();
             (void)expect("else");
             auto alternative = expression();
-            return {"conditional", std::move(token),
-                    {std::move(result), std::move(condition), std::move(alternative)}};
+            return checked({"conditional", std::move(token),
+                            {std::move(result), std::move(condition), std::move(alternative)}});
         }
         return result;
     }
@@ -117,7 +127,7 @@ class Parser {
         DepthGuard guard(recursion_depth_);
         if (at("not")) {
             auto token = take();
-            return {"unary", std::move(token), {inversion()}};
+            return checked({"unary", std::move(token), {inversion()}});
         }
         return comparison();
     }
@@ -139,7 +149,7 @@ class Parser {
             children.push_back(bit_or());
         }
         if (children.empty()) return first;
-        return {"compare", std::move(start), std::move(children)};
+        return checked({"compare", std::move(start), std::move(children)});
     }
     [[nodiscard]] Node bit_or() { return binary(&Parser::bit_xor, {"|"}); }
     [[nodiscard]] Node bit_xor() { return binary(&Parser::bit_and, {"^"}); }
@@ -152,7 +162,7 @@ class Parser {
         DepthGuard guard(recursion_depth_);
         if (at("+") || at("-") || at("~")) {
             auto token = take();
-            return {"unary", std::move(token), {factor()}};
+            return checked({"unary", std::move(token), {factor()}});
         }
         return power();
     }
@@ -179,11 +189,11 @@ class Parser {
                     } while (!at(")"));
                 }
                 (void)expect(")");
-                result = {"call", std::move(token), std::move(children)};
+                result = checked({"call", std::move(token), std::move(children)});
             } else {
                 auto index = expression();
                 (void)expect("]");
-                result = {"index", std::move(token), {std::move(result), std::move(index)}};
+                result = checked({"index", std::move(token), {std::move(result), std::move(index)}});
             }
         }
         return result;
@@ -212,7 +222,7 @@ class Parser {
                 } while (!at("]"));
             }
             (void)expect("]");
-            return {"list", std::move(token), std::move(children)};
+            return checked({"list", std::move(token), std::move(children)});
         }
         fail("expected expression (unsupported syntax or missing operand)");
     }
@@ -229,7 +239,7 @@ class Parser {
             if (function_depth_ == 0) fail("return outside a function");
             if (kind("newline") || kind("eof") || at(";"))
                 return {"return", std::move(token), {}};
-            return {"return", std::move(token), {expression()}};
+            return checked({"return", std::move(token), {expression()}});
         }
         auto value = expression();
         if (at("=")) {
@@ -237,7 +247,7 @@ class Parser {
             if (value.kind != "name" || reserved(value.token.text) || value.token.text == "__debug__")
                 fail("assignment target must be a writable name");
             auto right = expression();
-            return {"assign", std::move(token), {std::move(value), std::move(right)}};
+            return checked({"assign", std::move(token), {std::move(value), std::move(right)}});
         }
         if (kind("op") && (current().text == "+=" || current().text == "-=" ||
                             current().text == "*=" || current().text == "/=" ||
@@ -249,10 +259,10 @@ class Parser {
             auto token = take();
             if (value.kind != "name" || reserved(value.token.text) || value.token.text == "__debug__")
                 fail("assignment target must be a writable name");
-            return {"augassign", std::move(token), {std::move(value), expression()}};
+            return checked({"augassign", std::move(token), {std::move(value), expression()}});
         }
         auto token = value.token;
-        return {"expr", std::move(token), {std::move(value)}};
+        return checked({"expr", std::move(token), {std::move(value)}});
     }
     void simple_line(std::vector<Node>& statements) {
         statements.push_back(simple_statement());
@@ -271,7 +281,7 @@ class Parser {
         Node result{"block", std::move(token), {}};
         if (!kind("newline")) {
             simple_line(result.children);
-            return result;
+            return checked(std::move(result));
         }
         (void)take();
         while (kind("newline")) (void)take();
@@ -285,7 +295,7 @@ class Parser {
         }
         if (result.children.empty()) fail("expected at least one statement in suite");
         expect_kind("dedent");
-        return result;
+        return checked(std::move(result));
     }
     [[nodiscard]] Node if_statement() {
         check_depth();
@@ -299,7 +309,7 @@ class Parser {
         } else if (accept("else")) {
             result.children.push_back(suite());
         }
-        return result;
+        return checked(std::move(result));
     }
     [[nodiscard]] Node while_statement() {
         auto token = take();
@@ -311,7 +321,7 @@ class Parser {
         }
         Node result{"while", std::move(token), {std::move(condition), std::move(body)}};
         if (accept("else")) result.children.push_back(suite());
-        return result;
+        return checked(std::move(result));
     }
     [[nodiscard]] Node def_statement() {
         auto token = expect("def");
@@ -336,7 +346,8 @@ class Parser {
         body = suite();
         --function_depth_;
         loop_depth_ = saved_loop_depth;
-        return {"def", std::move(token), {std::move(name), std::move(params), std::move(body)}};
+        return checked({"def", std::move(token),
+                        {std::move(name), checked(std::move(params)), std::move(body)}});
     }
     [[nodiscard]] Node for_statement() {
         auto token = expect("for");
@@ -350,7 +361,7 @@ class Parser {
         }
         Node result{"for", std::move(token), {std::move(target), std::move(iterable), std::move(body)}};
         if (accept("else")) result.children.push_back(suite());
-        return result;
+        return checked(std::move(result));
     }
     void statement(std::vector<Node>& statements) {
         check_depth();
@@ -380,7 +391,7 @@ public:
                 statement(result.children);
             }
         }
-        return result;
+        return checked(std::move(result));
     }
 };
 
