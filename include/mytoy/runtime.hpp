@@ -1,0 +1,604 @@
+#pragma once
+
+#include "parser.hpp"
+
+#include <charconv>
+#include <cmath>
+#include <cstdint>
+#include <iomanip>
+#include <limits>
+#include <memory>
+#include <ostream>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <utility>
+#include <variant>
+#include <vector>
+
+namespace mytoy {
+namespace runtime_detail {
+
+struct Value;
+using List = std::shared_ptr<std::vector<Value>>;
+enum class Builtin { print, len };
+struct Value {
+    using Data = std::variant<std::monostate, bool, std::int64_t, double, std::string, List, Builtin>;
+    Data data;
+    Value() = default;
+    template<class T> explicit Value(T value) : data(std::move(value)) {}
+};
+
+[[noreturn]] inline void fail(Token const& token, std::string const& message) {
+    throw std::runtime_error(std::to_string(token.line) + ":" +
+                             std::to_string(token.column) + ": " + message);
+}
+
+inline bool truth(Value const& value) {
+    switch (value.data.index()) {
+    case 0: return false;
+    case 1: return std::get<bool>(value.data);
+    case 2: return std::get<std::int64_t>(value.data) != 0;
+    case 3: return std::get<double>(value.data) != 0.0;
+    case 4: return !std::get<std::string>(value.data).empty();
+    case 5: return !std::get<List>(value.data)->empty();
+    default: return true;
+    }
+}
+
+inline bool numeric(Value const& value) {
+    return value.data.index() >= 1 && value.data.index() <= 3;
+}
+inline bool integral(Value const& value) {
+    return value.data.index() == 1 || value.data.index() == 2;
+}
+inline std::int64_t integer(Value const& value, Token const& token) {
+    if (auto p = std::get_if<std::int64_t>(&value.data)) return *p;
+    if (auto p = std::get_if<bool>(&value.data)) return *p ? 1 : 0;
+    fail(token, "expected an integer");
+}
+inline double real(Value const& value, Token const& token) {
+    if (auto p = std::get_if<double>(&value.data)) return *p;
+    return static_cast<double>(integer(value, token));
+}
+
+inline std::string display(Value const& value, bool repr = false);
+inline std::string quote(std::string const& text) {
+    std::string result{"'"};
+    for (char c : text) {
+        switch (c) {
+        case '\\': result += "\\\\"; break;
+        case '\'': result += "\\'"; break;
+        case '\n': result += "\\n"; break;
+        case '\r': result += "\\r"; break;
+        case '\t': result += "\\t"; break;
+        default: result += c; break;
+        }
+    }
+    return result + "'";
+}
+inline std::string display(Value const& value, bool repr) {
+    switch (value.data.index()) {
+    case 0: return "None";
+    case 1: return std::get<bool>(value.data) ? "True" : "False";
+    case 2: return std::to_string(std::get<std::int64_t>(value.data));
+    case 3: {
+        char buffer[128];
+        auto result = std::to_chars(buffer, buffer + sizeof(buffer), std::get<double>(value.data),
+                                    std::chars_format::scientific);
+        std::string text(buffer, result.ptr);
+        auto exponent_at = text.find('e');
+        if (exponent_at == std::string::npos) return text;
+        int exponent{};
+        auto exponent_start = text.data() + exponent_at + 1;
+        if (*exponent_start == '+') ++exponent_start;
+        std::from_chars(exponent_start, text.data() + text.size(), exponent);
+        if (exponent < -4 || exponent >= 16) return text;
+        bool negative = text.front() == '-';
+        std::string digits;
+        for (std::size_t i = negative ? 1 : 0; i < exponent_at; ++i)
+            if (text[i] != '.') digits += text[i];
+        std::string formatted = negative ? "-" : "";
+        if (exponent < 0) {
+            formatted += "0.";
+            formatted.append(static_cast<std::size_t>(-exponent - 1), '0');
+            return formatted + digits;
+        }
+        auto whole_digits = static_cast<std::size_t>(exponent + 1);
+        if (digits.size() <= whole_digits) {
+            formatted += digits;
+            formatted.append(whole_digits - digits.size(), '0');
+            return formatted + ".0";
+        }
+        return formatted + digits.substr(0, whole_digits) + "." + digits.substr(whole_digits);
+    }
+    case 4: return repr ? quote(std::get<std::string>(value.data)) : std::get<std::string>(value.data);
+    case 5: {
+        std::string text = "[";
+        bool first = true;
+        for (auto const& item : *std::get<List>(value.data)) {
+            if (!first) text += ", ";
+            first = false;
+            text += display(item, true);
+        }
+        return text + "]";
+    }
+    default: return std::get<Builtin>(value.data) == Builtin::print
+                        ? "<built-in function print>" : "<built-in function len>";
+    }
+}
+
+inline std::int64_t add(std::int64_t a, std::int64_t b, Token const& token) {
+    constexpr auto lo = std::numeric_limits<std::int64_t>::min();
+    constexpr auto hi = std::numeric_limits<std::int64_t>::max();
+    if ((b > 0 && a > hi - b) || (b < 0 && a < lo - b)) fail(token, "integer overflow");
+    return a + b;
+}
+inline std::int64_t subtract(std::int64_t a, std::int64_t b, Token const& token) {
+    constexpr auto lo = std::numeric_limits<std::int64_t>::min();
+    constexpr auto hi = std::numeric_limits<std::int64_t>::max();
+    if ((b < 0 && a > hi + b) || (b > 0 && a < lo + b)) fail(token, "integer overflow");
+    return a - b;
+}
+inline std::int64_t multiply(std::int64_t a, std::int64_t b, Token const& token) {
+    constexpr auto lo = std::numeric_limits<std::int64_t>::min();
+    constexpr auto hi = std::numeric_limits<std::int64_t>::max();
+    if (a > 0 ? (b > 0 ? a > hi / b : b < lo / a)
+              : (a < 0 && (b > 0 ? a < lo / b : b < 0 && a < hi / b))) {
+        fail(token, "integer overflow");
+    }
+    return a * b;
+}
+
+// Compare without first rounding a 64-bit integer to double.
+inline int compare_int_real(std::int64_t a, double b) {
+    constexpr double boundary = 9223372036854775808.0;
+    if (b >= boundary) return -1;
+    if (b < -boundary) return 1;
+    if (std::isnan(b)) return 2;
+    auto truncated = static_cast<std::int64_t>(b);
+    if (a < truncated) return -1;
+    if (a > truncated) return 1;
+    double whole = std::trunc(b);
+    return whole < b ? -1 : whole > b ? 1 : 0;
+}
+inline int numeric_compare(Value const& a, Value const& b, Token const& token) {
+    if (integral(a) && integral(b)) {
+        auto x = integer(a, token), y = integer(b, token);
+        return x < y ? -1 : x > y ? 1 : 0;
+    }
+    if (integral(a)) return compare_int_real(integer(a, token), real(b, token));
+    if (integral(b)) {
+        int result = compare_int_real(integer(b, token), real(a, token));
+        return result == 2 ? 2 : -result;
+    }
+    double x = real(a, token), y = real(b, token);
+    return std::isnan(x) || std::isnan(y) ? 2 : x < y ? -1 : x > y ? 1 : 0;
+}
+inline bool equal(Value const& a, Value const& b, Token const& token) {
+    if (numeric(a) && numeric(b)) return numeric_compare(a, b, token) == 0;
+    if (a.data.index() != b.data.index()) return false;
+    if (auto x = std::get_if<List>(&a.data)) {
+        auto const& y = *std::get<List>(b.data);
+        if ((*x)->size() != y.size()) return false;
+        for (std::size_t i = 0; i < y.size(); ++i) {
+            if (!equal((**x)[i], y[i], token)) return false;
+        }
+        return true;
+    }
+    return a.data == b.data;
+}
+inline int order(Value const& a, Value const& b, Token const& token) {
+    if (numeric(a) && numeric(b)) return numeric_compare(a, b, token);
+    if (auto x = std::get_if<std::string>(&a.data)) {
+        if (auto y = std::get_if<std::string>(&b.data)) return *x < *y ? -1 : *x > *y ? 1 : 0;
+    }
+    if (auto x = std::get_if<List>(&a.data)) {
+        if (auto y = std::get_if<List>(&b.data)) {
+            for (std::size_t i = 0; i < (*x)->size() && i < (*y)->size(); ++i) {
+                if (!equal((**x)[i], (**y)[i], token)) return order((**x)[i], (**y)[i], token);
+            }
+            return (*x)->size() < (*y)->size() ? -1 : (*x)->size() > (*y)->size() ? 1 : 0;
+        }
+    }
+    fail(token, "values cannot be ordered");
+}
+inline bool comparison(std::string const& op, Value const& a, Value const& b, Token const& token) {
+    if (op == "==") return equal(a, b, token);
+    if (op == "!=") return !equal(a, b, token);
+    if (op == "is" || op == "is not") {
+        bool same = a.data.index() == b.data.index() && a.data == b.data;
+        return op == "is" ? same : !same;
+    }
+    if (op == "in" || op == "not in") {
+        bool found = false;
+        if (auto list = std::get_if<List>(&b.data)) {
+            for (auto const& item : **list) if (equal(a, item, token)) { found = true; break; }
+        } else if (auto text = std::get_if<std::string>(&b.data)) {
+            auto needle = std::get_if<std::string>(&a.data);
+            if (!needle) fail(token, "string membership requires a string");
+            found = text->find(*needle) != std::string::npos;
+        } else {
+            fail(token, "value is not a container");
+        }
+        return op == "in" ? found : !found;
+    }
+    int result = order(a, b, token);
+    if (result == 2) return false;
+    if (op == "<") return result < 0;
+    if (op == "<=") return result <= 0;
+    if (op == ">") return result > 0;
+    if (op == ">=") return result >= 0;
+    fail(token, "unsupported comparison '" + op + "'");
+}
+
+inline Value repeat(Value const& sequence, std::int64_t count, Token const& token) {
+    if (count < 0) count = 0;
+    if (auto text = std::get_if<std::string>(&sequence.data)) {
+        std::string result;
+        if (!text->empty() && static_cast<std::uint64_t>(count) > result.max_size() / text->size())
+            fail(token, "repeated string is too large");
+        if (text->empty()) return Value(std::string{});
+        result.reserve(text->size() * static_cast<std::size_t>(count));
+        for (std::int64_t i = 0; i < count; ++i) result += *text;
+        return Value(std::move(result));
+    }
+    if (auto list = std::get_if<List>(&sequence.data)) {
+        auto result = std::make_shared<std::vector<Value>>();
+        if (!(*list)->empty() && static_cast<std::uint64_t>(count) > result->max_size() / (*list)->size())
+            fail(token, "repeated list is too large");
+        if ((*list)->empty()) return Value(result);
+        result->reserve((*list)->size() * static_cast<std::size_t>(count));
+        for (std::int64_t i = 0; i < count; ++i) result->insert(result->end(), (*list)->begin(), (*list)->end());
+        return Value(result);
+    }
+    fail(token, "invalid operands for repetition");
+}
+inline Value binary(std::string const& op, Value const& a, Value const& b, Token const& token) {
+    if (op == "+") {
+        if (auto x = std::get_if<std::string>(&a.data)) {
+            if (auto y = std::get_if<std::string>(&b.data)) return Value(*x + *y);
+        }
+        if (auto x = std::get_if<List>(&a.data)) {
+            if (auto y = std::get_if<List>(&b.data)) {
+                auto result = std::make_shared<std::vector<Value>>(**x);
+                result->insert(result->end(), (*y)->begin(), (*y)->end());
+                return Value(result);
+            }
+        }
+    }
+    if (op == "*") {
+        if ((a.data.index() == 4 || a.data.index() == 5) && integral(b)) return repeat(a, integer(b, token), token);
+        if ((b.data.index() == 4 || b.data.index() == 5) && integral(a)) return repeat(b, integer(a, token), token);
+    }
+    if (!numeric(a) || !numeric(b)) fail(token, "invalid operands for '" + op + "'");
+    if (op == "&" || op == "|" || op == "^" || op == "<<" || op == ">>") {
+        auto x = integer(a, token), y = integer(b, token);
+        if (op == "&") return Value(x & y);
+        if (op == "|") return Value(x | y);
+        if (op == "^") return Value(x ^ y);
+        if (y < 0) fail(token, "negative shift count");
+        if (op == ">>") return Value(y >= 63 ? (x < 0 ? std::int64_t{-1} : std::int64_t{0}) : x >> y);
+        if (x == 0) return Value(std::int64_t{0});
+        if (y > 63) fail(token, "integer overflow");
+        for (std::int64_t i = 0; i < y; ++i) x = multiply(x, 2, token);
+        return Value(x);
+    }
+    if (integral(a) && integral(b) && op != "/") {
+        auto x = integer(a, token), y = integer(b, token);
+        if (op == "+") return Value(add(x, y, token));
+        if (op == "-") return Value(subtract(x, y, token));
+        if (op == "*") return Value(multiply(x, y, token));
+        if (op == "//" || op == "%") {
+            if (y == 0) fail(token, "division by zero");
+            if (x == std::numeric_limits<std::int64_t>::min() && y == -1) {
+                if (op == "%") return Value(std::int64_t{0});
+                fail(token, "integer overflow");
+            }
+            auto q = x / y, r = x % y;
+            if (r != 0 && ((r < 0) != (y < 0))) { --q; r += y; }
+            return Value(op == "//" ? q : r);
+        }
+        if (op == "**" && y >= 0) {
+            std::int64_t result = 1;
+            while (y != 0) {
+                if (y & 1) result = multiply(result, x, token);
+                y >>= 1;
+                if (y) x = multiply(x, x, token);
+            }
+            return Value(result);
+        }
+    }
+    double x = real(a, token), y = real(b, token);
+    if (op == "+") return Value(x + y);
+    if (op == "-") return Value(x - y);
+    if (op == "*") return Value(x * y);
+    if (op == "/" || op == "//" || op == "%") {
+        if (y == 0) fail(token, "division by zero");
+        if (op == "/") return Value(x / y);
+        double remainder = std::fmod(x, y);
+        double quotient = (x - remainder) / y;
+        if (remainder != 0 && ((remainder < 0) != (y < 0))) { remainder += y; quotient -= 1; }
+        if (op == "%") return Value(remainder == 0 ? std::copysign(0.0, y) : remainder);
+        double floored = std::floor(quotient);
+        if (quotient - floored > 0.5) floored += 1;
+        return Value(quotient == 0 ? std::copysign(0.0, x / y) : floored);
+    }
+    if (op == "**") {
+        if (x == 0 && y < 0) fail(token, "zero cannot be raised to a negative power");
+        if (x < 0 && std::floor(y) != y) fail(token, "complex numbers are not supported");
+        double result = std::pow(x, y);
+        if (!std::isfinite(result) && std::isfinite(x) && std::isfinite(y)) fail(token, "floating-point overflow");
+        return Value(result);
+    }
+    fail(token, "unsupported operator '" + op + "'");
+}
+
+inline Value number(Token const& token, bool negative = false) {
+    std::string text;
+    for (char c : token.text) if (c != '_') text += c;
+    int base = 10;
+    std::size_t start = 0;
+    if (text.size() > 2 && text[0] == '0') {
+        if (text[1] == 'x' || text[1] == 'X') { base = 16; start = 2; }
+        if (text[1] == 'o' || text[1] == 'O') { base = 8; start = 2; }
+        if (text[1] == 'b' || text[1] == 'B') { base = 2; start = 2; }
+    }
+    if (base == 10 && text.find_first_of(".eE") != std::string::npos) {
+        double value{};
+        auto result = std::from_chars(text.data(), text.data() + text.size(), value);
+        if (result.ec != std::errc{} || result.ptr != text.data() + text.size()) fail(token, "invalid or overflowing number");
+        return Value(negative ? -value : value);
+    }
+    std::uint64_t magnitude{};
+    auto result = std::from_chars(text.data() + start, text.data() + text.size(), magnitude, base);
+    constexpr auto maximum = static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max());
+    if (result.ec != std::errc{} || result.ptr != text.data() + text.size() ||
+        magnitude > maximum + (negative ? 1u : 0u)) fail(token, "invalid or overflowing integer");
+    if (negative && magnitude == maximum + 1) return Value(std::numeric_limits<std::int64_t>::min());
+    auto value = static_cast<std::int64_t>(magnitude);
+    return Value(negative ? -value : value);
+}
+
+inline void append_utf8(std::string& result, std::uint32_t code, Token const& token) {
+    if (code > 0x10ffff) fail(token, "invalid Unicode escape");
+    if (code <= 0x7f) result += static_cast<char>(code);
+    else if (code <= 0x7ff) {
+        result += static_cast<char>(0xc0 | (code >> 6));
+        result += static_cast<char>(0x80 | (code & 0x3f));
+    } else if (code <= 0xffff) {
+        result += static_cast<char>(0xe0 | (code >> 12));
+        result += static_cast<char>(0x80 | ((code >> 6) & 0x3f));
+        result += static_cast<char>(0x80 | (code & 0x3f));
+    } else {
+        result += static_cast<char>(0xf0 | (code >> 18));
+        result += static_cast<char>(0x80 | ((code >> 12) & 0x3f));
+        result += static_cast<char>(0x80 | ((code >> 6) & 0x3f));
+        result += static_cast<char>(0x80 | (code & 0x3f));
+    }
+}
+inline Value string_literal(Token const& token) {
+    auto const& text = token.text;
+    std::size_t quote_at = text.find_first_of("\"'");
+    if (quote_at == std::string::npos) fail(token, "invalid string literal");
+    bool raw = false;
+    for (std::size_t i = 0; i < quote_at; ++i) {
+        if (text[i] == 'r' || text[i] == 'R') raw = true;
+        else if (text[i] != 'u' && text[i] != 'U') fail(token, "unsupported string prefix");
+    }
+    std::size_t width = text.substr(quote_at, 3) == std::string(3, text[quote_at]) ? 3 : 1;
+    if (text.size() < quote_at + width * 2) fail(token, "invalid string literal");
+    auto body = std::string_view(text).substr(quote_at + width, text.size() - quote_at - width * 2);
+    if (raw) return Value(std::string(body));
+    std::string result;
+    for (std::size_t i = 0; i < body.size(); ++i) {
+        char c = body[i];
+        if (c != '\\') { result += c; continue; }
+        if (++i == body.size()) fail(token, "incomplete escape sequence");
+        c = body[i];
+        switch (c) {
+        case '\n': break;
+        case '\r': if (i + 1 < body.size() && body[i + 1] == '\n') ++i; break;
+        case 'n': result += '\n'; break;
+        case 'r': result += '\r'; break;
+        case 't': result += '\t'; break;
+        case 'a': result += '\a'; break;
+        case 'b': result += '\b'; break;
+        case 'f': result += '\f'; break;
+        case 'v': result += '\v'; break;
+        case '\\': case '\'': case '"': result += c; break;
+        case 'x': case 'u': case 'U': {
+            std::size_t count = c == 'x' ? 2 : c == 'u' ? 4 : 8;
+            std::uint32_t code = 0;
+            if (body.size() - i - 1 < count) fail(token, "incomplete hexadecimal escape");
+            for (std::size_t j = 0; j < count; ++j) {
+                char digit = body[++i];
+                int value = digit >= '0' && digit <= '9' ? digit - '0' :
+                            digit >= 'a' && digit <= 'f' ? digit - 'a' + 10 :
+                            digit >= 'A' && digit <= 'F' ? digit - 'A' + 10 : -1;
+                if (value < 0) fail(token, "invalid hexadecimal escape");
+                code = code * 16 + static_cast<std::uint32_t>(value);
+            }
+            append_utf8(result, code, token);
+            break;
+        }
+        default:
+            if (c >= '0' && c <= '7') {
+                std::uint32_t code = static_cast<std::uint32_t>(c - '0');
+                for (int j = 1; j < 3 && i + 1 < body.size() && body[i + 1] >= '0' && body[i + 1] <= '7'; ++j)
+                    code = code * 8 + static_cast<std::uint32_t>(body[++i] - '0');
+                append_utf8(result, code, token);
+            } else { result += '\\'; result += c; }
+        }
+    }
+    return Value(std::move(result));
+}
+
+// Strings are stored as UTF-8; Python indexing and len count code points, not bytes.
+inline std::vector<std::size_t> string_offsets(std::string const& text) {
+    std::vector<std::size_t> offsets;
+    for (std::size_t i = 0; i < text.size(); ++i)
+        if ((static_cast<unsigned char>(text[i]) & 0xc0) != 0x80) offsets.push_back(i);
+    offsets.push_back(text.size());
+    return offsets;
+}
+
+enum class Flow { normal, break_loop, continue_loop };
+class Interpreter {
+    std::unordered_map<std::string, Value> globals_;
+    std::ostream& out_;
+
+    Value eval(Node const& node) {
+        auto const& token = node.token;
+        auto const& children = node.children;
+        auto const& kind = node.kind;
+        if (kind == "name") {
+            if (token.text == "None") return Value{};
+            if (token.text == "True") return Value(true);
+            if (token.text == "False") return Value(false);
+            if (auto it = globals_.find(token.text); it != globals_.end()) return it->second;
+            if (token.text == "print") return Value(Builtin::print);
+            if (token.text == "len") return Value(Builtin::len);
+            fail(token, "undefined name '" + token.text + "'");
+        }
+        if (kind == "number") return number(token);
+        if (kind == "string") return string_literal(token);
+        if (kind == "list") {
+            auto result = std::make_shared<std::vector<Value>>();
+            for (auto const& item : children) result->push_back(eval(item));
+            return Value(result);
+        }
+        if (kind == "unary") {
+            if (token.text == "-" && children.at(0).kind == "number")
+                return number(children[0].token, true);
+            auto value = eval(children.at(0));
+            if (token.text == "not") return Value(!truth(value));
+            if (token.text == "~") return Value(~integer(value, token));
+            if (!numeric(value)) fail(token, "invalid unary operand");
+            if (token.text == "+") return integral(value) ? Value(integer(value, token)) : value;
+            if (token.text == "-") {
+                if (integral(value)) return Value(subtract(0, integer(value, token), token));
+                return Value(-real(value, token));
+            }
+            fail(token, "unsupported unary operator");
+        }
+        if (kind == "binary") {
+            auto left = eval(children.at(0));
+            if (token.text == "and") return truth(left) ? eval(children.at(1)) : left;
+            if (token.text == "or") return truth(left) ? left : eval(children.at(1));
+            auto right = eval(children.at(1));
+            return binary(token.text, left, right, token);
+        }
+        if (kind == "compare") {
+            auto left = eval(children.at(0));
+            for (std::size_t i = 1; i + 1 < children.size(); i += 2) {
+                auto const& op = children[i].token;
+                auto right = eval(children[i + 1]);
+                if (!comparison(op.text, left, right, op)) return Value(false);
+                left = std::move(right);
+            }
+            return Value(true);
+        }
+        if (kind == "conditional") return truth(eval(children.at(1))) ? eval(children.at(0)) : eval(children.at(2));
+        if (kind == "index") {
+            auto object = eval(children.at(0));
+            auto index = integer(eval(children.at(1)), token);
+            if (auto list = std::get_if<List>(&object.data)) {
+                auto size = (*list)->size();
+                if (index < 0) {
+                    if (static_cast<std::uint64_t>(-(index + 1)) >= size) fail(token, "index out of range");
+                    return (**list)[size - static_cast<std::size_t>(-(index + 1)) - 1];
+                }
+                if (static_cast<std::uint64_t>(index) >= size) fail(token, "index out of range");
+                return (**list)[static_cast<std::size_t>(index)];
+            }
+            if (auto text = std::get_if<std::string>(&object.data)) {
+                auto offsets = string_offsets(*text);
+                auto size = offsets.size() - 1;
+                std::size_t position;
+                if (index < 0) {
+                    if (static_cast<std::uint64_t>(-(index + 1)) >= size) fail(token, "index out of range");
+                    position = size - static_cast<std::size_t>(-(index + 1)) - 1;
+                } else {
+                    if (static_cast<std::uint64_t>(index) >= size) fail(token, "index out of range");
+                    position = static_cast<std::size_t>(index);
+                }
+                return Value(text->substr(offsets[position], offsets[position + 1] - offsets[position]));
+            }
+            fail(token, "value cannot be indexed");
+        }
+        if (kind == "call") {
+            auto callee = eval(children.at(0));
+            std::vector<Value> args;
+            for (std::size_t i = 1; i < children.size(); ++i) args.push_back(eval(children[i]));
+            auto builtin = std::get_if<Builtin>(&callee.data);
+            if (!builtin) fail(token, "value is not callable");
+            if (*builtin == Builtin::print) {
+                for (std::size_t i = 0; i < args.size(); ++i) {
+                    if (i) out_ << ' ';
+                    out_ << display(args[i]);
+                }
+                out_ << '\n';
+                return Value{};
+            }
+            if (args.size() != 1) fail(token, "len expects exactly one argument");
+            std::size_t size;
+            if (auto list = std::get_if<List>(&args[0].data)) size = (*list)->size();
+            else if (auto text = std::get_if<std::string>(&args[0].data)) size = string_offsets(*text).size() - 1;
+            else fail(token, "value has no length");
+            if (size > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())) fail(token, "length overflows integer");
+            return Value(static_cast<std::int64_t>(size));
+        }
+        fail(token, "unsupported expression '" + kind + "'");
+    }
+
+    Flow exec(Node const& node, bool in_loop = false) {
+        auto const& children = node.children;
+        auto const& token = node.token;
+        if (node.kind == "block") {
+            for (auto const& child : children) {
+                auto flow = exec(child, in_loop);
+                if (flow != Flow::normal) return flow;
+            }
+        } else if (node.kind == "assign") {
+            auto const& target = children.at(0);
+            if (target.kind != "name" || target.token.text == "True" || target.token.text == "False" || target.token.text == "None")
+                fail(target.token, "invalid assignment target");
+            auto value = eval(children.at(1));
+            globals_.insert_or_assign(target.token.text, std::move(value));
+        } else if (node.kind == "expr") {
+            eval(children.at(0));
+        } else if (node.kind == "if") {
+            if (truth(eval(children.at(0)))) return exec(children.at(1), in_loop);
+            if (children.size() > 2) return exec(children[2], in_loop);
+        } else if (node.kind == "while") {
+            bool broken = false;
+            while (truth(eval(children.at(0)))) {
+                auto flow = exec(children.at(1), true);
+                if (flow == Flow::break_loop) { broken = true; break; }
+            }
+            if (!broken && children.size() > 2) return exec(children[2], in_loop);
+        } else if (node.kind == "break" || node.kind == "continue") {
+            if (!in_loop) fail(token, node.kind + " outside loop");
+            return node.kind == "break" ? Flow::break_loop : Flow::continue_loop;
+        } else if (node.kind != "pass") {
+            fail(token, "unsupported statement '" + node.kind + "'");
+        }
+        return Flow::normal;
+    }
+
+public:
+    explicit Interpreter(std::ostream& out) : out_(out) {}
+    void execute(Node const& root) { exec(root); }
+};
+
+} // namespace runtime_detail
+
+inline void run(std::string_view source, std::ostream& out) {
+    auto tree = parse(source);
+    runtime_detail::Interpreter(out).execute(tree);
+}
+
+} // namespace mytoy
