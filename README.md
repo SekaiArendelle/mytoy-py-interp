@@ -39,8 +39,9 @@ read-only as a syntax reference.
 - Python 3.15 PEP 798 starred list comprehensions (`[*xs for xs in groups]`)
   and ordinary list unpacking displays (`[0, *items, *range(3)]`).
 - `def`, positional arguments, recursion, nested functions, and `return` with or
-  without a value. Parameters are plain names; calls accept positional arguments
-  only.
+  without a value. Trailing parameters can have defaults, as in
+  `def scale(x, factor=2): return x * factor`. Defaults are evaluated left to right
+  when the definition runs, so calls that omit a mutable default share it.
 - Syntax checking of `import`, `from ... import`, and Python 3.15
   `lazy import` / `lazy from ... import` via `--check` only. This does not load
   modules or implement lazy-import execution.
@@ -54,7 +55,7 @@ is an error. Floating-point behavior and other runtime details are not a promise
 of CPython compatibility. Unicode identifier recognition is approximate, not
 full Unicode identifier validation or normalization.
 
-No `global`/`nonlocal`, default or keyword arguments, variadic parameters,
+No `global`/`nonlocal`, keyword arguments, variadic parameters,
 import execution, classes, exceptions, set/dict
 comprehensions, generators, async syntax, or pattern matching yet. The lexer
 keeps each f-string or t-string as one token, including same-quote strings and
