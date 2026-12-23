@@ -26,7 +26,8 @@ read-only as a syntax reference.
   Changing set size during iteration raises an error on the next step.
   `frozenset` is not implemented.
 - Bound methods: `append(value)`, `extend(iterable)` and `pop([index])` on lists,
-  `get(key[, default])` on dictionaries and `add(value)` on sets. List extension
+  `get(key[, default])`, `keys()`, `values()` and `items()` on dictionaries,
+  and `add(value)` on sets. List extension
   with `extend` or `+=` accepts ranges of up to 1,000,000 items. Without an
   index, `pop()` removes and returns the last item.
   Methods accept positional arguments only. Saving a method, e.g.
@@ -41,6 +42,10 @@ read-only as a syntax reference.
   of keys raises an error on the next iteration. `dict()` accepts an optional
   dictionary or iterable of pairs, then applies keyword entries in order.
   For example, `dict([('x', 1)], x=2, y=3)` returns `{'x': 2, 'y': 3}`.
+- Dictionary views stay linked to the original dictionary. They support length,
+  truth testing, membership and iteration in insertion order. Items are key/value
+  tuples. Keys and items support equality with sets and each other, but not
+  ordering or set algebra yet. Values views compare by identity.
 - Arithmetic, bitwise and Boolean operators, chained comparisons, membership,
   identity tests, and conditional expressions. `is` tracks aliases, not equality;
   the interpreter does not emulate CPython literal pooling or small-integer caching.

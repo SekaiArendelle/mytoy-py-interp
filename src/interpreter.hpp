@@ -25,13 +25,19 @@ struct BoundMethod;
 using Method = std::shared_ptr<BoundMethod const>;
 using Set = std::shared_ptr<SetStorage>;
 using Dict = std::shared_ptr<Dictionary>;
+enum class ViewKind { keys, values, items };
+struct DictionaryView {
+    Dict owner;
+    ViewKind kind;
+};
+using View = std::shared_ptr<DictionaryView const>;
 using List = std::shared_ptr<std::vector<Value>>;
 using Tuple = std::shared_ptr<std::vector<Value> const>;
 enum class Builtin { print, len, range, list, tuple, dict, set, count };
 struct Value {
     using Data =
         std::variant<std::monostate, bool, std::int64_t, double, std::string, List, Builtin,
-                     std::shared_ptr<Function>, Range, Tuple, Dict, Set, Method>;
+                     std::shared_ptr<Function>, Range, Tuple, Dict, Set, Method, View>;
     Data data;
     // Copies preserve identity, even for objects stored inline (including NaNs).
     // Only None, bool and the built-ins are canonical singletons.

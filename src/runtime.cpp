@@ -6,6 +6,7 @@
 #include <charconv>
 #include <cmath>
 #include <functional>
+#include <initializer_list>
 #include <iterator>
 #include <limits>
 #include <ostream>
@@ -33,6 +34,15 @@ std::vector<Value> const *iteration_items(Value const &value) {
     if (auto set = std::get_if<Set>(&value.data))
         return &(*set)->items;
     return sequence_items(value);
+}
+
+// Keep views live: read the owner's current entry only when it is consumed.
+Value view_item(DictionaryView const &view, std::size_t i) {
+    auto const &dict = *view.owner;
+    if (view.kind == ViewKind::keys) return dict.keys[i];
+    if (view.kind == ViewKind::values) return dict.values[i];
+    return Value(std::make_shared<std::vector<Value> const>(
+        std::initializer_list<Value>{dict.keys[i], dict.values[i]}));
 }
 
 // Freeze newly built tuple storage without retaining a mutable alias.
@@ -64,6 +74,8 @@ bool truth(Value const &value) {
     case 10:
     case 11:
         return !iteration_items(value)->empty();
+    case 13:
+        return !std::get<View>(value.data)->owner->keys.empty();
     case 8: {
         auto const &range = std::get<Range>(value.data);
         return range.size() != 0;
@@ -221,6 +233,16 @@ std::string display(Value const &value, bool repr) {
             if (range->step != 1) text += ", " + std::to_string(range->step);
             return text + ")";
         }
+        if (auto view = std::get_if<View>(&value.data)) {
+            auto kind = (*view)->kind;
+            std::string text = kind == ViewKind::keys ? "dict_keys([" :
+                               kind == ViewKind::values ? "dict_values([" : "dict_items([";
+            for (std::size_t i = 0; i < (*view)->owner->keys.size(); ++i) {
+                if (i) text += ", ";
+                text += display(view_item(**view, i), true);
+            }
+            return text + "])";
+        }
         if (auto method = std::get_if<Method>(&value.data))
             return "<built-in method " + (*method)->name + ">";
         return "<function>";
@@ -288,9 +310,13 @@ bool equal(Value const &a, Value const &b, Token const &token);
 bool same_item(Value const &a, Value const &b, Token const &token) {
     return a.identity == b.identity || equal(a, b, token);
 }
+bool set_view(Value const &value) {
+    auto view = std::get_if<View>(&value.data);
+    return view && (*view)->kind != ViewKind::values;
+}
 void validate_key(Value const &key, Token const &token) {
     if (std::holds_alternative<List>(key.data) || std::holds_alternative<Dict>(key.data) ||
-        std::holds_alternative<Set>(key.data))
+        std::holds_alternative<Set>(key.data) || set_view(key))
         fail(token, "unhashable key or set element");
     if (auto tuple = std::get_if<Tuple>(&key.data))
         for (auto const &item : **tuple)
@@ -351,6 +377,37 @@ std::size_t key_index(Dictionary const &dict, Value const &key, Token const &tok
     return dict.keys.size();
 }
 
+bool view_contains(DictionaryView const &view, Value const &item, Token const &token) {
+    auto const &dict = *view.owner;
+    if (view.kind == ViewKind::keys)
+        return key_index(dict, item, token) != dict.keys.size();
+    if (view.kind == ViewKind::items) {
+        auto pair = std::get_if<Tuple>(&item.data);
+        if (!pair || (*pair)->size() != 2) return false;
+        auto i = key_index(dict, (**pair)[0], token);
+        return i != dict.keys.size() && same_item(dict.values[i], (**pair)[1], token);
+    }
+    for (auto const &value : dict.values)
+        if (same_item(value, item, token)) return true;
+    return false;
+}
+
+bool view_equal(DictionaryView const &view, Value const &other, Token const &token) {
+    auto n = view.owner->keys.size();
+    if (auto set = std::get_if<Set>(&other.data)) {
+        if (n != (*set)->items.size()) return false;
+        for (auto const &item : (*set)->items)
+            if (!view_contains(view, item, token)) return false;
+        return true;
+    }
+    if (!set_view(other)) return false;
+    auto const &rhs = *std::get<View>(other.data);
+    if (n != rhs.owner->keys.size()) return false;
+    for (std::size_t i = 0; i < n; ++i)
+        if (!view_contains(rhs, view_item(view, i), token)) return false;
+    return true;
+}
+
 void set_entry(Dictionary &dict, Value key, Value value, Token const &token) {
     auto i = key_index(dict, key, token);
     if (i == dict.keys.size()) {
@@ -364,6 +421,8 @@ void set_entry(Dictionary &dict, Value key, Value value, Token const &token) {
 bool equal(Value const &a, Value const &b, Token const &token) {
     if (numeric(a) && numeric(b))
         return numeric_compare(a, b, token) == 0;
+    if (set_view(a)) return view_equal(*std::get<View>(a.data), b, token);
+    if (set_view(b)) return view_equal(*std::get<View>(b.data), a, token);
     if (a.data.index() != b.data.index())
         return false;
     if (auto x = sequence_items(a)) {
@@ -433,7 +492,9 @@ bool comparison(std::string const &op, Value const &a, Value const &b, Token con
     }
     if (op == "in" || op == "not in") {
         bool found = false;
-        if (auto dict = std::get_if<Dict>(&b.data)) {
+        if (auto view = std::get_if<View>(&b.data)) {
+            found = view_contains(**view, a, token);
+        } else if (auto dict = std::get_if<Dict>(&b.data)) {
             found = key_index(**dict, a, token) != (*dict)->keys.size();
         } else if (auto set = std::get_if<Set>(&b.data)) {
             // A set probe is treated as a frozenset, which we cannot yet store.
@@ -978,6 +1039,9 @@ void reject_cycle(Value const &object, std::vector<Value> const &values, Token c
         pending.push_back(nested);
         if (auto dict = std::get_if<Dict>(&value.data))
           pending.push_back(&(*dict)->values);
+      } else if (auto view = std::get_if<View>(&value.data)) {
+        pending.push_back(&(*view)->owner->keys);
+        pending.push_back(&(*view)->owner->values);
       } else if (auto fn = std::get_if<std::shared_ptr<Function>>(&value.data))
         pending.push_back(std::addressof((*fn)->defaults));
     }
@@ -987,8 +1051,9 @@ void reject_cycle(Value const &object, std::vector<Value> const &values, Token c
 Value attribute(Value receiver, Token const &token) {
   auto const &name = token.text;
   bool list_method = name == "append" || name == "extend" || name == "pop";
+  bool dict_method = name == "get" || name == "keys" || name == "values" || name == "items";
   if ((list_method && std::holds_alternative<List>(receiver.data)) ||
-      (name == "get" && std::holds_alternative<Dict>(receiver.data)) ||
+      (dict_method && std::holds_alternative<Dict>(receiver.data)) ||
       (name == "add" && std::holds_alternative<Set>(receiver.data)))
     return Value(std::make_shared<BoundMethod const>(std::move(receiver), name));
   fail(token, "value has no attribute '" + name + "'");
@@ -997,6 +1062,13 @@ Value attribute(Value receiver, Token const &token) {
 std::vector<Value> iterable(Value const &value, Token const &token) {
   if (auto items = iteration_items(value))
     return *items;
+  if (auto view = std::get_if<View>(&value.data)) {
+    std::vector<Value> result;
+    auto n = (*view)->owner->keys.size();
+    result.reserve(n);
+    for (std::size_t i = 0; i < n; ++i) result.push_back(view_item(**view, i));
+    return result;
+  }
   if (auto text = std::get_if<std::string>(&value.data)) {
     std::vector<Value> result;
     auto offsets = string_offsets(*text);
@@ -1041,6 +1113,12 @@ Value call_method(BoundMethod const &method, std::vector<Value> &args, Token con
     auto i = key_index(dict, args[0], token);
     if (i != dict.keys.size()) return dict.values[i];
     return args.size() == 2 ? args[1] : Value{};
+  }
+  if (auto dict = std::get_if<Dict>(&receiver.data)) {
+    if (!args.empty()) fail(token, method.name + " expects no arguments");
+    auto kind = method.name == "keys" ? ViewKind::keys :
+                method.name == "values" ? ViewKind::values : ViewKind::items;
+    return Value(std::make_shared<DictionaryView const>(*dict, kind));
   }
   if (method.name == "pop") {
     if (args.size() > 1)
@@ -1093,13 +1171,21 @@ struct Interpreter::Cursor {
   Cursor(Value value, Token const &token) : source(std::move(value)), origin(token) {
     if (auto items = iteration_items(source))
       initial_size = items->size();
-    if (!iteration_items(source) &&
-        !std::holds_alternative<Range>(source.data) &&
+    else if (auto view = std::get_if<View>(&source.data))
+      initial_size = (*view)->owner->keys.size();
+    else if (!std::holds_alternative<Range>(source.data) &&
         !std::holds_alternative<std::string>(source.data))
       fail(token, "value is not iterable");
   }
 
   bool next(Value &value) {
+    if (auto view = std::get_if<View>(&source.data)) {
+      if ((*view)->owner->keys.size() != initial_size)
+        fail(origin, "dictionary changed size during iteration");
+      if (index >= initial_size) return false;
+      value = view_item(**view, static_cast<std::size_t>(index++));
+      return true;
+    }
     if (auto items = iteration_items(source)) {
       if (items->size() != initial_size) {
         if (std::holds_alternative<Dict>(source.data))
@@ -1184,12 +1270,15 @@ void Interpreter::assign_target(Node const &target, Value const &value) {
     if (targets[i].kind == "unpack")
       star = i;
   auto items = iteration_items(value);
+  auto view = std::get_if<View>(&value.data);
   auto text = std::get_if<std::string>(&value.data);
   auto range = std::get_if<Range>(&value.data);
   std::vector<std::size_t> offsets;
   std::uint64_t count;
   if (items)
     count = items->size();
+  else if (view)
+    count = (*view)->owner->keys.size();
   else if (text) {
     offsets = string_offsets(*text);
     count = offsets.size() - 1;
@@ -1217,6 +1306,8 @@ void Interpreter::assign_target(Node const &target, Value const &value) {
     auto i = index++;
     if (items)
       return (*items)[i];
+    if (view)
+      return view_item(**view, static_cast<std::size_t>(i));
     if (text)
       return Value(text->substr(offsets[i], offsets[i + 1] - offsets[i]));
     auto bits = static_cast<std::uint64_t>(range->start) +
@@ -1790,6 +1881,8 @@ Value Interpreter::eval(Node const &node) {
     std::size_t size;
     if (auto items = iteration_items(args[0]))
       size = items->size();
+    else if (auto view = std::get_if<View>(&args[0].data))
+      size = (*view)->owner->keys.size();
     else if (auto text = std::get_if<std::string>(&args[0].data))
       size = string_offsets(*text).size() - 1;
     else
