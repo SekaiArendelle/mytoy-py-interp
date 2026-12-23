@@ -1139,6 +1139,7 @@ Value attribute(Value receiver, Token const &token) {
                     is_set_relation(name) || !set_operator(name).empty();
   if ((list_method && std::holds_alternative<List>(receiver.data)) ||
       (dict_method && std::holds_alternative<Dict>(receiver.data)) ||
+      (name == "isdisjoint" && set_view(receiver)) ||
       (set_method && std::holds_alternative<Set>(receiver.data)))
     return Value(std::make_shared<BoundMethod const>(std::move(receiver), name));
   fail(token, "value has no attribute '" + name + "'");
@@ -1674,8 +1675,24 @@ void Interpreter::extend_set(SetStorage &set, Value source, Token const &token) 
 bool Interpreter::set_relation(BoundMethod const &method, std::vector<Value> &args,
                                Token const &token) {
   if (args.size() != 1) fail(token, method.name + " expects exactly one argument");
-  auto const &set = *std::get<Set>(method.receiver.data);
   auto &other = args[0];
+  if (set_view(method.receiver)) {
+    // Only isdisjoint is exposed on views. On ties, probe the receiver:
+    // an items view can compare pairs that a set cannot hash.
+    auto const &view = method.receiver;
+    auto n = set_like_size(view);
+    if (view.identity == other.identity) return n == 0;
+    auto range = std::get_if<Range>(&other.data);
+    bool scan_view = (set_like(other) && n < set_like_size(other)) ||
+                     (range && n < range->size());
+    auto const &target = scan_view ? other : view;
+    Cursor cursor(scan_view ? Value(view) : std::move(other), token);
+    Value item;
+    while (cursor.next(item))
+      if (comparison("in", item, target, token)) return false;
+    return true;
+  }
+  auto const &set = *std::get<Set>(method.receiver.data);
   bool disjoint = method.name == "isdisjoint";
   if (auto rhs = std::get_if<Set>(&other.data)) {
     if (method.name == "issubset") return subset(set, **rhs, token);

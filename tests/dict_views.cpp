@@ -193,6 +193,76 @@ print(k < {1, 2}, k >= {1, 2})
         expect_error("items probing set requires hashable pairs",
                      std::string{"i = {'x': []}.items()\ns = {('x', 0)}\n"} + expr + "\n", "unhashable");
 
+    expect_output("view isdisjoint empty and iterable operands", R"(k = {'a': 1, 'b': 2}.keys()
+i = {'a': 1, 'b': 2}.items()
+print({}.keys().isdisjoint([]), {}.items().isdisjoint(()))
+print(k.isdisjoint([]), i.isdisjoint([]))
+print(k.isdisjoint(['c', 'c']), k.isdisjoint(('c', 'a')))
+print(k.isdisjoint('cd'), k.isdisjoint('ba'), k.isdisjoint({'a': 9}))
+print(i.isdisjoint([('c', 3)]), i.isdisjoint((('a', 1),)))
+print(i.isdisjoint({('a', 9)}), i.isdisjoint({('b', 2)}))
+print(i.isdisjoint(['a', ('a',), ('a', 1, 2), ['a', 1], 42]))
+)", "True True\nTrue True\nTrue False\nTrue False False\nTrue False\nTrue False\nTrue\n");
+
+    expect_output("view isdisjoint accepts views and self", R"(d = {'a': 1, 'b': 2}
+k = d.keys()
+i = d.items()
+print(k.isdisjoint({'c': 3}.keys()), k.isdisjoint({'b': 9}.keys()))
+print(i.isdisjoint({'a': 9}.items()), i.isdisjoint({'b': 2}.items()))
+print(k.isdisjoint({'x': 'a'}.values()), i.isdisjoint({'x': ('a', 1)}.values()))
+print(k.isdisjoint(i), {('a', 1): 0}.keys().isdisjoint(i))
+print(k.isdisjoint(k), i.isdisjoint(i))
+e = {}.keys()
+f = {}.items()
+print(e.isdisjoint(e), f.isdisjoint(f), e.isdisjoint(i), k.isdisjoint(f))
+)", "True False\nTrue False\nFalse False\nTrue False\nFalse False\nTrue True True True\n");
+
+    expect_output("saved view isdisjoint methods retain live dictionaries", R"(d = {'a': 1}
+keys_disjoint = d.keys().isdisjoint
+items_disjoint = d.items().isdisjoint
+print(keys_disjoint(['b']), items_disjoint([('a', 2)]))
+d['b'] = 3
+d['a'] = 2
+print(keys_disjoint(['b']), items_disjoint([('a', 2)]))
+d = {}
+print(keys_disjoint(*(['a'],), **{}), items_disjoint([('b', 3)]))
+)", "True True\nFalse False\nFalse False\n");
+
+    expect_output("items isdisjoint supports unhashable values", R"(i = {'a': [1], 'b': {'x': 2}}.items()
+print(i.isdisjoint([('a', [1])]), i.isdisjoint([('a', [2])]))
+print(i.isdisjoint([('b', {'x': 2})]), i.isdisjoint([('b', {'x': 3})]))
+print(i.isdisjoint({'a': [1]}.items()), i.isdisjoint({'a': [2]}.items()))
+print(i.isdisjoint(i), i.isdisjoint([]))
+)", "False True\nFalse True\nFalse True\nFalse True\n");
+
+    expect_output("view isdisjoint short circuits before invalid keys", R"(print({'a': 1}.keys().isdisjoint(['a', []]))
+print({'a': [1]}.items().isdisjoint([('a', [1]), ([], 0)]))
+)", "False\nFalse\n");
+
+    for (auto const view : {"{}.keys()", "{}.items()"}) {
+        auto const method = std::string{view} + ".isdisjoint";
+        expect_error("view isdisjoint requires an operand", method + "()\n");
+        expect_error("view isdisjoint rejects extra operands", method + "([], [])\n");
+        expect_error("view isdisjoint rejects keyword operand", method + "(other=[])\n");
+        expect_error("view isdisjoint rejects noniterable operand", method + "(42)\n");
+        expect_error("saved view isdisjoint checks arity", "f = " + method + "\nf()\n");
+    }
+    expect_error("keys isdisjoint rejects unhashable candidate",
+                 "{'a': 1}.keys().isdisjoint(['b', []])\n", "unhashable");
+    expect_error("items isdisjoint rejects unhashable candidate key",
+                 "{'a': 1}.items().isdisjoint([('a', 2), ([], 0)])\n", "unhashable");
+
+    expect_output("view isdisjoint chooses the smaller input", R"(d = {1: [2]}
+r = range(9223372036854775807)
+print(d.keys().isdisjoint(r), d.items().isdisjoint(r))
+print(d.items().isdisjoint({(1, 2)}))
+)", "False True\nTrue\n");
+    expect_error("smaller items view probes set",
+                 "{1: []}.items().isdisjoint({1, 2})\n", "unhashable");
+    expect_error("values view has no isdisjoint", "{}.values().isdisjoint([])\n", "attribute");
+    expect_error("saved view method cannot create cycle",
+                 "d = {}\nd[0] = d.keys().isdisjoint\n", "cyclic dictionaries");
+
     expect_output("items equality permits unhashable values", R"(a = {'x': [1], 'y': {'z': 2}}
 b = {'y': {'z': 2}, 'x': [1]}
 print(a.items() == b.items(), a.items() != b.items())
