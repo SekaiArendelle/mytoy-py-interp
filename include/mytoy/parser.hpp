@@ -31,6 +31,7 @@ class Parser {
     std::size_t suite_depth_ = 0;
     bool future_allowed_ = true;
     bool seen_module_statement_ = false;
+    bool barry_as_flufl_ = false;
 
     struct DepthGuard {
         std::size_t& depth;
@@ -141,7 +142,16 @@ class Parser {
         Token start = first.token;
         while (at("<") || at(">") || at("==") || at(">=") || at("<=") || at("!=") ||
                at("in") || at("is") || at("not")) {
+            if (barry_as_flufl_ && at("!="))
+                fail("with Barry as BDFL, use '<>' instead of '!='");
             auto token = take();
+            // The lexer deliberately leaves '<>' as two tokens. Only adjacent
+            // tokens on the same physical line form Barry's comparison.
+            if (barry_as_flufl_ && token.text == "<" && at(">") &&
+                current().line == token.line && current().column == token.column + 1) {
+                (void)take();
+                token.text = "!=";
+            }
             if (token.text == "not") {
                 (void)expect("in");
                 token.text = "not in";
@@ -262,9 +272,12 @@ class Parser {
              (tokens_[position_ + 1].text == "import" ||
               tokens_[position_ + 1].text == "from"))) {
             auto node = parse_import<Node>(tokens_, position_, function_depth_ != 0);
-            if (node.kind == "from_import" && node.children[0].token.text == "__future__" &&
-                (suite_depth_ != 0 || !future_allowed_))
-                fail("future imports must occur at the beginning of the module");
+            if (node.kind == "from_import" && node.children[0].token.text == "__future__") {
+                if (suite_depth_ != 0 || !future_allowed_)
+                    fail("future imports must occur at the beginning of the module");
+                for (std::size_t i = 1; i < node.children.size(); ++i)
+                    if (node.children[i].token.text == "barry_as_FLUFL") barry_as_flufl_ = true;
+            }
             return checked(std::move(node));
         }
         if (at("pass") || at("break") || at("continue")) {

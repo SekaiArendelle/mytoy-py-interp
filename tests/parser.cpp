@@ -274,6 +274,48 @@ void import_statements() {
     }
 }
 
+void barry_comparisons() {
+    std::string const future = "from __future__ import barry_as_FLUFL";
+    for (auto separator : {"; ", "\n"}) {
+        auto root = mytoy::parse(future + separator + "a <> b <> c\n");
+        auto const& comparison = root.children[1].children[0];
+        check(comparison.kind == "compare" && comparison.children.size() == 5,
+              "Barry comparison chain shape");
+        check(comparison.children[1].token.text == "!=" &&
+              comparison.children[3].token.text == "!=", "Barry operators normalize to !=");
+        check(comparison.children[1].token.line == (separator[0] == ';' ? 1u : 2u),
+              "Barry operator retains source line");
+        rejects(future + separator + "a != b");
+    }
+    for (auto source : {
+             "from __future__ import barry_as_FLUFL as feature; a <> b",
+             "from __future__ import (annotations, barry_as_FLUFL,); a <> b\na <> c",
+             "'doc'; from __future__ import barry_as_FLUFL\na <> b",
+             "from __future__ import barry_as_FLUFL\ndef f(): return a <> b",
+             "from __future__ import barry_as_FLUFL\nif a <> b: pass",
+             "from __future__ import barry_as_FLUFL\na < b <= c <> d >= e > f == g",
+             "from __future__ import barry_as_FLUFL\n[a <> b for a in xs if a <> c]"})
+        (void)mytoy::parse(source);
+    for (auto suffix : {"a < > b", "(a <\n> b)", "a <\\\n> b", "a <> b != c",
+                        "def f(): return a != b", "a <>", "a <>> b"})
+        rejects(future + "\n" + suffix);
+
+    // Neither ordinary imports nor relative modules enable future features;
+    // an alias spelling must not be mistaken for the imported feature name.
+    for (auto prefix : {"", "import __future__; ",
+                        "from .__future__ import barry_as_FLUFL; ",
+                        "from ..__future__ import barry_as_FLUFL; ",
+                        "from __future__.other import barry_as_FLUFL; ",
+                        "from __future__ import annotations as barry_as_FLUFL; "}) {
+        (void)mytoy::parse(std::string(prefix) + "a != b");
+        rejects(std::string(prefix) + "a <> b");
+    }
+    // Feature flags belong to a single parse, not a process-wide setting.
+    (void)mytoy::parse(future + "; a <> b");
+    (void)expression("a != b");
+    rejects("a <> b");
+}
+
 void nesting_limits() {
     auto rejects_nesting = [](std::string_view source) {
         try {
@@ -373,6 +415,7 @@ int main() {
         list_comprehensions();
         statements();
         import_statements();
+        barry_comparisons();
         nesting_limits();
         errors();
         std::cout << "parser tests passed\n";
