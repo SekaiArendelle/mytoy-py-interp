@@ -156,8 +156,8 @@ print(a, rest)
     expect_error("for literal target", "for a, 1 in []:\n    pass\n");
     expect_error("for expression target", "for [a + b] in []:\n    pass\n");
     expect_error("for attribute target", "for a.b in []:\n    pass\n");
-    expect_error("for index target", "a = [0]\nfor [a[0]] in []:\n    pass\n");
-    expect_error("for starred index target", "a = [0]\nfor *a[0], in []:\n    pass\n");
+    expect_output("for index target", "a = [0]\nfor [a[0]] in [[1],[2]]:\n    print(a)\n", "[1]\n[2]\n");
+    expect_output("for starred index target", "a = [0]\nfor *a[0], in [(1,2)]:\n    print(a)\n", "[[1, 2]]\n");
 
     if (failures != 0)
         std::cerr << failures << " iteration test(s) failed\n";

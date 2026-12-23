@@ -814,13 +814,87 @@ SlicePlan slice_plan(std::size_t length, Value const &start,
     return {static_cast<std::size_t>(position), count, stride, reverse};
 }
 
+std::size_t position(std::int64_t index, std::size_t size, Token const &token) {
+  auto offset = static_cast<std::uint64_t>(index < 0 ? -(index + 1) : index);
+  if (offset >= size)
+    fail(token, "index out of range");
+  auto i = static_cast<std::size_t>(offset);
+  return index < 0 ? size - 1 - i : i;
+}
+
+Value read_item(Value const &object, Value const &key, Token const &token) {
+  if (auto dict = std::get_if<Dict>(&object.data)) {
+    auto i = key_index(**dict, key, token);
+    if (i == (*dict)->keys.size())
+      fail(token, "dictionary key not found: " + display(key, true));
+    return (*dict)->values[i];
+  }
+  auto index = integer(key, token);
+  if (auto items = sequence_items(object))
+    return (*items)[position(index, items->size(), token)];
+  if (auto text = std::get_if<std::string>(&object.data)) {
+    auto offsets = string_offsets(*text);
+    auto i = position(index, offsets.size() - 1, token);
+    return Value(text->substr(offsets[i], offsets[i + 1] - offsets[i]));
+  }
+  if (auto range = std::get_if<Range>(&object.data)) {
+    if (auto value = range->at(index))
+      return Value(*value);
+    fail(token, "index out of range");
+  }
+  fail(token, "value cannot be indexed");
+}
+
+void reject_cycle(Value const &object, std::vector<Value> const &values, Token const &token) {
+  auto list = std::get_if<List>(&object.data);
+  auto target = list ? list->get() : &std::get<Dict>(object.data)->values;
+  std::vector<std::vector<Value> const *> pending{std::addressof(values)};
+  std::unordered_set<std::vector<Value> const *> visited;
+  while (!pending.empty()) {
+    auto current = pending.back();
+    pending.pop_back();
+    if (current == target)
+      fail(token, list ? "cyclic lists are not supported" : "cyclic dictionaries are not supported");
+    if (!visited.insert(current).second)
+      continue;
+    for (auto const &value : *current) {
+      if (auto nested = sequence_items(value))
+        pending.push_back(nested);
+      else if (auto dict = std::get_if<Dict>(&value.data)) {
+        pending.push_back(&(*dict)->keys);
+        pending.push_back(&(*dict)->values);
+      } else if (auto fn = std::get_if<std::shared_ptr<Function>>(&value.data))
+        pending.push_back(std::addressof((*fn)->defaults));
+    }
+  }
+}
+
+void write_item(Value const &object, Value const &key, Value const &value, Token const &token) {
+  if (auto list = std::get_if<List>(&object.data)) {
+    auto i = position(integer(key, token), (*list)->size(), token);
+    reject_cycle(object, {value}, token);
+    (**list)[i] = value;
+  } else if (auto dict = std::get_if<Dict>(&object.data)) {
+    validate_key(key, token);
+    reject_cycle(object, {key, value}, token);
+    set_entry(**dict, key, value, token);
+  } else {
+    fail(token, "value does not support item assignment");
+  }
+}
+
 } // namespace
 
 struct Interpreter::Cursor {
   Value source;
   std::uint64_t index = 0;
 
-  Cursor(Value value, Token const &token) : source(std::move(value)) {
+  Token const &origin;
+  std::size_t initial_size = 0;
+
+  Cursor(Value value, Token const &token) : source(std::move(value)), origin(token) {
+    if (auto dict = std::get_if<Dict>(&source.data))
+      initial_size = (*dict)->keys.size();
     if (!iteration_items(source) &&
         !std::holds_alternative<Range>(source.data) &&
         !std::holds_alternative<std::string>(source.data))
@@ -829,6 +903,8 @@ struct Interpreter::Cursor {
 
   bool next(Value &value) {
     if (auto items = iteration_items(source)) {
+      if (std::holds_alternative<Dict>(source.data) && items->size() != initial_size)
+        fail(origin, "dictionary changed size during iteration");
       if (index >= items->size())
         return false;
       value = (*items)[static_cast<std::size_t>(index++)];
@@ -866,6 +942,8 @@ void Interpreter::collect_target_locals(Node const &target, Environment &frame) 
 }
 
 void Interpreter::validate_assignment_target(Node const &target) {
+  if (target.kind == "index" && target.children.size() == 2)
+    return;
   if (target.kind == "name" && target.children.empty() &&
       target.token.text != "True" && target.token.text != "False" &&
       target.token.text != "None")
@@ -890,6 +968,12 @@ void Interpreter::validate_assignment_target(Node const &target) {
 void Interpreter::assign_target(Node const &target, Value const &value) {
   if (target.kind == "name") {
     scope_->values.insert_or_assign(target.token.text, value);
+    return;
+  }
+  if (target.kind == "index") {
+    auto object = eval(target.children.at(0));
+    auto key = eval(target.children.at(1));
+    write_item(object, key, value, target.token);
     return;
   }
   auto const &targets = target.children;
@@ -1355,46 +1439,7 @@ Value Interpreter::eval(Node const &node) {
   if (kind == "index") {
     auto object = eval(children.at(0));
     auto key = eval(children.at(1));
-    if (auto dict = std::get_if<Dict>(&object.data)) {
-      auto i = key_index(**dict, key, token);
-      if (i == (*dict)->keys.size())
-        fail(token, "dictionary key not found: " + display(key, true));
-      return (*dict)->values[i];
-    }
-    auto index = integer(key, token);
-    if (auto items = sequence_items(object)) {
-      auto size = items->size();
-      if (index < 0) {
-        if (static_cast<std::uint64_t>(-(index + 1)) >= size)
-          fail(token, "index out of range");
-        return (*items)[size - static_cast<std::size_t>(-(index + 1)) - 1];
-      }
-      if (static_cast<std::uint64_t>(index) >= size)
-        fail(token, "index out of range");
-      return (*items)[static_cast<std::size_t>(index)];
-    }
-    if (auto text = std::get_if<std::string>(&object.data)) {
-      auto offsets = string_offsets(*text);
-      auto size = offsets.size() - 1;
-      std::size_t position;
-      if (index < 0) {
-        if (static_cast<std::uint64_t>(-(index + 1)) >= size)
-          fail(token, "index out of range");
-        position = size - static_cast<std::size_t>(-(index + 1)) - 1;
-      } else {
-        if (static_cast<std::uint64_t>(index) >= size)
-          fail(token, "index out of range");
-        position = static_cast<std::size_t>(index);
-      }
-      return Value(text->substr(offsets[position],
-                                offsets[position + 1] - offsets[position]));
-    }
-    if (auto range = std::get_if<Range>(&object.data)) {
-      if (auto value = range->at(index))
-        return Value(*value);
-      fail(token, "index out of range");
-    }
-    fail(token, "value cannot be indexed");
+    return read_item(object, key, token);
   }
   if (kind == "call") {
     auto callee = eval(children.at(0));
@@ -1513,34 +1558,23 @@ Flow Interpreter::exec(Node const &node, bool in_loop) {
     }
   } else if (node.kind == "augassign") {
     auto const &target = children.at(0);
-    if (target.kind != "name")
-      fail(target.token, "augmented assignment requires a name target");
     validate_assignment_target(target);
-    auto left = lookup(target.token);
+    Value object, key, left;
+    if (target.kind == "index") {
+      // Keep the operands, not a slot: the RHS may resize the container.
+      object = eval(target.children.at(0));
+      key = eval(target.children.at(1));
+      left = read_item(object, key, target.token);
+    } else if (target.kind == "name") {
+      left = lookup(target.token);
+    } else {
+      fail(target.token, "invalid augmented assignment target");
+    }
     auto right = eval(children.at(1));
     auto op = token.text.substr(0, token.text.size() - 1);
     if (auto list = std::get_if<List>(&left.data); list && op == "+") {
       auto values = iterable(right, token);
-      // Reject direct and indirect cycles before modifying the shared list.
-      std::vector<std::vector<Value> const *> pending{std::addressof(values)};
-      std::unordered_set<std::vector<Value> const *> visited;
-      while (!pending.empty()) {
-        auto current = pending.back();
-        pending.pop_back();
-        if (current == list->get())
-          fail(token, "cyclic lists are not supported");
-        if (!visited.insert(current).second)
-          continue;
-        for (auto const &value : *current) {
-          if (auto nested = sequence_items(value))
-            pending.push_back(nested);
-          else if (auto dict = std::get_if<Dict>(&value.data)) {
-            pending.push_back(&(*dict)->keys);
-            pending.push_back(&(*dict)->values);
-          } else if (auto fn = std::get_if<std::shared_ptr<Function>>(&value.data))
-            pending.push_back(std::addressof((*fn)->defaults));
-        }
-      }
+      reject_cycle(left, values, token);
       if (values.size() > (*list)->max_size() - (*list)->size())
         fail(token, "extended list is too large");
       (*list)->insert((*list)->end(), values.begin(), values.end());
@@ -1555,7 +1589,10 @@ Flow Interpreter::exec(Node const &node, bool in_loop) {
     } else {
       left = binary(op, left, right, token);
     }
-    scope_->values.insert_or_assign(target.token.text, std::move(left));
+    if (target.kind == "index")
+      write_item(object, key, left, target.token);
+    else
+      scope_->values.insert_or_assign(target.token.text, std::move(left));
   } else if (node.kind == "def") {
     // Evaluate defaults in the defining scope before rebinding the function name.
     std::vector<Value> defaults;
@@ -1593,47 +1630,18 @@ Flow Interpreter::exec(Node const &node, bool in_loop) {
   } else if (node.kind == "for") {
     auto const &target = children.at(0);
     validate_assignment_target(target);
-    auto iterable = eval(children.at(1));
+    Cursor cursor(eval(children.at(1)), token);
     bool broken = false;
-    if (auto items = iteration_items(iterable)) {
-      for (std::size_t i = 0; i < items->size(); ++i) {
-        assign_target(target, (*items)[i]);
-        auto flow = exec(children.at(2), true);
-        if (flow == Flow::return_function) return flow;
-        if (flow == Flow::break_loop) { broken = true; break; }
+    Value value;
+    while (cursor.next(value)) {
+      assign_target(target, value);
+      auto flow = exec(children.at(2), true);
+      if (flow == Flow::return_function)
+        return flow;
+      if (flow == Flow::break_loop) {
+        broken = true;
+        break;
       }
-    } else if (auto text = std::get_if<std::string>(&iterable.data)) {
-      auto offsets = string_offsets(*text);
-      for (std::size_t i = 0; i + 1 < offsets.size(); ++i) {
-        Value value(text->substr(offsets[i], offsets[i + 1] - offsets[i]));
-        assign_target(target, value);
-        auto flow = exec(children.at(2), true);
-        if (flow == Flow::return_function) return flow;
-        if (flow == Flow::break_loop) { broken = true; break; }
-      }
-    } else if (auto range = std::get_if<Range>(&iterable.data)) {
-      auto value = range->start;
-      while (range->step > 0 ? value < range->stop : value > range->stop) {
-        assign_target(target, Value(value));
-        auto flow = exec(children.at(2), true);
-        if (flow == Flow::return_function)
-          return flow;
-        if (flow == Flow::break_loop) {
-          broken = true;
-          break;
-        }
-        // Overflow means the next mathematical value is beyond any int64
-        // stop.
-        if ((range->step > 0 &&
-             value >
-                 std::numeric_limits<std::int64_t>::max() - range->step) ||
-            (range->step < 0 &&
-             value < std::numeric_limits<std::int64_t>::min() - range->step))
-          break;
-        value += range->step;
-      }
-    } else {
-      fail(token, "value is not iterable");
     }
     if (!broken && children.size() > 3)
       return exec(children[3], in_loop);

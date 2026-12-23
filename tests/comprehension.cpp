@@ -194,8 +194,8 @@ print(collect())
     expect_error("literal comprehension target", "print([a for a, 1 in []])\n");
     expect_error("expression comprehension target", "print([a for [a + b] in []])\n");
     expect_error("attribute comprehension target", "print([a for a.b in []])\n");
-    expect_error("index comprehension target", "a = [0]\nprint([a for [a[0]] in []])\n");
-    expect_error("starred index comprehension target", "a = [0]\nprint([a for *a[0], in []])\n");
+    expect_output("index comprehension target", "a = [0]\nprint([a[0] for [a[0]] in [[1],[2]]])\n", "[1, 2]\n");
+    expect_output("starred index comprehension target", "a = [0]\nprint([a[0] for *a[0], in [(1,2)]])\n", "[[1, 2]]\n");
 
     std::string deep_comprehension = "print([x";
     for (int clause = 0; clause < 4000; ++clause) {
