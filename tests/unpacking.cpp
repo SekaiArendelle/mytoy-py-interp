@@ -1,4 +1,5 @@
 #include "mytoy/runtime.hpp"
+#include "../src/interpreter.hpp"
 
 #include <exception>
 #include <iostream>

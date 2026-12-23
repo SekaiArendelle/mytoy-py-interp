@@ -1,3 +1,4 @@
+#include "mytoy/parser.hpp"
 #include "mytoy/runtime.hpp"
 
 #include <exception>

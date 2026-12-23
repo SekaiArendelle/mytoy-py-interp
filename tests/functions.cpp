@@ -1,8 +1,4 @@
-#if __has_include("mytoy/runtime.hpp")
 #include "mytoy/runtime.hpp"
-#else
-#include "runtime.hpp"
-#endif
 
 #include <exception>
 #include <iostream>

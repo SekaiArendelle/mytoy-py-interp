@@ -1,7 +1,6 @@
 #include "mytoy/runtime.hpp"
 
 #include <iostream>
-#include <limits>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -96,15 +95,8 @@ int main() {
   error("a = []\na += 1\n", "not iterable");
   error("a = []\na *= 2.0\n", "invalid operands");
 
-  // Also cover nonfinite doubles, which need not have a source literal.
-  using namespace mytoy::runtime_detail;
-  mytoy::Token token{};
-  Value range(Range{-3, 4, 1});
-  for (double number : {std::numeric_limits<double>::infinity(),
-                        -std::numeric_limits<double>::infinity(),
-                        std::numeric_limits<double>::quiet_NaN()}) {
-    if (comparison("in", Value(number), range, token))
-      ++failures;
-  }
+  output("inf = 1e999\nr = range(-3, 4)\n"
+         "print(inf in r, -inf in r, (inf - inf) in r)\n",
+         "False False False\n");
   return failures == 0 ? 0 : 1;
 }

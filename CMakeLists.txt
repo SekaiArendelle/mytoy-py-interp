@@ -6,9 +6,9 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 
-add_library(mytoy INTERFACE)
-target_include_directories(mytoy INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/include")
-target_compile_features(mytoy INTERFACE cxx_std_23)
+add_library(mytoy STATIC src/lexer.cpp src/parser.cpp src/runtime.cpp)
+target_include_directories(mytoy PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_compile_features(mytoy PUBLIC cxx_std_23)
 
 option(MYTOY_BUILD_CLI "Build the interpreter command line" ON)
 option(BUILD_TESTING "Build standalone tests" ON)

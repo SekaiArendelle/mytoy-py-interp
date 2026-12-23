@@ -1,0 +1,102 @@
+#pragma once
+
+#include "mytoy/parser.hpp"
+#include "mytoy/range.hpp"
+
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <iosfwd>
+#include <memory>
+#include <string>
+#include <unordered_map>
+#include <utility>
+#include <variant>
+#include <vector>
+
+namespace mytoy::runtime_detail {
+
+struct Value;
+struct Environment;
+struct Function;
+struct Dictionary;
+using Dict = std::shared_ptr<Dictionary>;
+using List = std::shared_ptr<std::vector<Value>>;
+using Tuple = std::shared_ptr<std::vector<Value> const>;
+enum class Builtin { print, len, range };
+struct Value {
+    using Data =
+        std::variant<std::monostate, bool, std::int64_t, double, std::string, List, Builtin,
+                     std::shared_ptr<Function>, Range, Tuple, Dict>;
+    Data data;
+    // Copies preserve identity, even for objects stored inline (including NaNs).
+    // Only None, bool and the built-ins are canonical singletons.
+    std::uint64_t identity = 0;
+    Value() = default;
+    explicit Value(bool value) : data(value), identity(value ? 1 : 2) {}
+    explicit Value(Builtin value) : data(value), identity(3 + static_cast<unsigned>(value)) {}
+    template <class T> explicit Value(T value) : data(std::move(value)), identity(next_id()) {}
+
+  private:
+    static std::uint64_t next_id() {
+        static std::atomic<std::uint64_t> next{4 + static_cast<unsigned>(Builtin::range)};
+        return next.fetch_add(1, std::memory_order_relaxed);
+    }
+};
+
+// Matching indices keep values aligned with keys in first-insertion order.
+struct Dictionary {
+    std::vector<Value> keys;
+    std::vector<Value> values;
+};
+
+struct Environment {
+  Environment *parent = nullptr;
+  std::unordered_map<std::string, Value> values;
+  std::unordered_map<std::string, bool> locals;
+};
+struct Function {
+  Node definition;
+  Environment *closure;
+  std::vector<Value> defaults;
+};
+
+enum class Flow { normal, break_loop, continue_loop, return_function };
+class Interpreter {
+  // Frames are interpreter-owned; function closures are non-owning, avoiding
+  // cycles while keeping escaped closures alive until execution ends.
+  Environment globals_;
+  Environment *scope_ = &globals_;
+  std::vector<std::unique_ptr<Environment>> frames_;
+  std::size_t call_depth_ = 0;
+  Value returned_;
+  std::ostream &out_;
+
+  struct Keyword {
+    Token const *origin;
+    Value key;
+    Value value;
+  };
+  using Keywords = std::vector<Keyword>;
+  static constexpr std::size_t max_unpacked = 1'000'000;
+  struct Cursor;
+
+  static void collect_target_locals(Node const &target, Environment &frame);
+  static void validate_assignment_target(Node const &target);
+  void assign_target(Node const &target, Value const &value);
+  static void collect_locals(Node const &node, Environment &frame);
+  Value lookup(Token const &token);
+  static bool is_keyword(Node const &arg);
+  Keywords eval_keywords(std::vector<Node> const &children, std::size_t &unpacked);
+  Value call(Function const &function, std::vector<Value> &args,
+             Keywords &keywords, Token const &token);
+  std::vector<Value> iterable(Value const &value, Token const &token);
+  Value eval(Node const &node);
+  Flow exec(Node const &node, bool in_loop = false);
+
+public:
+  explicit Interpreter(std::ostream &out) : out_(out) {}
+  void execute(Node const &root) { exec(root); }
+};
+
+} // namespace mytoy::runtime_detail
