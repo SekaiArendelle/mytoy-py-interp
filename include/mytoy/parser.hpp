@@ -230,6 +230,22 @@ class Parser {
         }
         return expression();
     }
+    [[nodiscard]] Node tuple_expression(std::string_view closing = {}, Token const* opening = nullptr) {
+        auto first = list_item();
+        if (!at(",")) {
+            if (first.kind == "unpack") fail("unpacking requires a comma-separated display");
+            return first;
+        }
+        auto token = take();
+        if (opening) token = *opening;
+        std::vector<Node> children;
+        children.push_back(std::move(first));
+        while (!(closing.empty() ? (kind("newline") || kind("eof") || at(";")) : at(closing))) {
+            children.push_back(list_item());
+            if (!accept(",")) break;
+        }
+        return checked({"tuple", std::move(token), std::move(children)});
+    }
     [[nodiscard]] Node comprehension_for() {
         auto token = expect("for");
         std::vector<Node> children;
@@ -249,8 +265,10 @@ class Parser {
         if (kind("name") && (!reserved(current().text) || at("True") || at("False") || at("None"))) {
             return {"name", take(), {}};
         }
-        if (accept("(")) {
-            auto result = expression();
+        if (at("(")) {
+            auto token = take();
+            if (accept(")")) return {"tuple", std::move(token), {}};
+            auto result = tuple_expression(")", &token);
             (void)expect(")");
             return result;
         }
@@ -300,7 +318,7 @@ class Parser {
             if (function_depth_ == 0) fail("return outside a function");
             if (kind("newline") || kind("eof") || at(";"))
                 return {"return", std::move(token), {}};
-            return checked({"return", std::move(token), {expression()}});
+            return checked({"return", std::move(token), {tuple_expression()}});
         }
         if (at("assert")) {
             auto token = take();
@@ -309,7 +327,7 @@ class Parser {
             if (accept(",")) children.push_back(expression());
             return checked({"assert", std::move(token), std::move(children)});
         }
-        auto value = expression();
+        auto value = tuple_expression();
         if (at("=")) {
             auto token = current();
             std::vector<Node> children;
@@ -318,7 +336,7 @@ class Parser {
                     fail("assignment target must be a writable name");
                 (void)take();
                 children.push_back(std::move(value));
-                value = expression();
+                value = tuple_expression();
             } while (at("="));
             children.push_back(std::move(value));
             return checked({"assign", std::move(token), std::move(children)});
@@ -333,7 +351,7 @@ class Parser {
             auto token = take();
             if (value.kind != "name" || reserved(value.token.text) || value.token.text == "__debug__")
                 fail("assignment target must be a writable name");
-            return checked({"augassign", std::move(token), {std::move(value), expression()}});
+            return checked({"augassign", std::move(token), {std::move(value), tuple_expression()}});
         }
         auto token = value.token;
         return checked({"expr", std::move(token), {std::move(value)}});

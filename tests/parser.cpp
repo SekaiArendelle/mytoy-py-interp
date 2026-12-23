@@ -92,6 +92,86 @@ void expressions() {
         (void)expression(source);
 }
 
+void tuples() {
+    auto node = expression("()");
+    check(node.kind == "tuple" && node.children.empty() && node.token.text == "(",
+          "empty tuple display");
+    node = expression("(x,)");
+    check(node.kind == "tuple" && node.children.size() == 1 &&
+          node.children[0].token.text == "x" && node.token.column == 1,
+          "singleton tuple display");
+    node = expression("x, y,");
+    check(node.kind == "tuple" && node.children.size() == 2 &&
+          node.token.text == "," && node.token.column == 2,
+          "bare tuple uses first comma location");
+    node = expression("(x, y)");
+    check(node.kind == "tuple" && node.children.size() == 2 && node.token.text == "(",
+          "parenthesized tuple uses opening location");
+    node = expression("((x,))");
+    check(node.kind == "tuple" && node.token.column == 2,
+          "grouping preserves inner tuple location");
+    check(expression("((x))").kind == "name", "grouping remains transparent");
+    node = expression("(*items, 1, *more,)");
+    check(node.kind == "tuple" && node.children.size() == 3 &&
+          node.children[0].kind == "unpack" && node.children[0].token.text == "*" &&
+          node.children[0].children[0].token.text == "items" &&
+          node.children[1].kind == "number" && node.children[2].kind == "unpack",
+          "tuple unpack children match list unpack contract");
+    node = expression("a + b, c if flag else d");
+    check(node.children[0].kind == "binary" && node.children[1].kind == "conditional",
+          "commas bind below expressions");
+    node = expression("f((a, b), c, (), (d,),)");
+    check(node.kind == "call" && node.children.size() == 5 &&
+          node.children[1].kind == "tuple" && node.children[1].children.size() == 2 &&
+          node.children[2].kind == "name" && node.children[3].children.empty() &&
+          node.children[4].children.size() == 1, "tuple displays preserve argument separators");
+    node = expression("[(a, b), c, (*xs,)]");
+    check(node.kind == "list" && node.children.size() == 3 &&
+          node.children[0].kind == "tuple" && node.children[1].kind == "name" &&
+          node.children[2].kind == "tuple", "list separators remain distinct");
+    node = expression("a[(1, 2)]");
+    check(node.kind == "index" && node.children[1].kind == "tuple",
+          "explicit tuple index expression");
+
+    auto root = mytoy::parse("a = b = 1, *xs,; x,; pass");
+    check(root.children.size() == 3 && root.children[0].children.size() == 3 &&
+          root.children[0].children[2].kind == "tuple" &&
+          root.children[0].children[2].children.size() == 2 &&
+          root.children[1].children[0].kind == "tuple", "bare tuples in assignments and statements");
+    root = mytoy::parse("def f(): return x, *xs,; pass");
+    auto const& returned = root.children[0].children[2].children[0];
+    check(returned.kind == "return" && returned.children.size() == 1 &&
+          returned.children[0].kind == "tuple" && returned.children[0].children.size() == 2,
+          "return wraps one tuple expression");
+    root = mytoy::parse("x += 1, 2");
+    check(root.children[0].children[1].kind == "tuple", "augmented assignment tuple rhs");
+    root = mytoy::parse("assert (a, b), (c, d)");
+    check(root.children[0].children.size() == 2 &&
+          root.children[0].children[0].kind == "tuple" &&
+          root.children[0].children[1].kind == "tuple", "assert comma remains a separator");
+    for (auto source : {"(*items,)", "*items,", "x, *items", "(\n x,\n y,\n)",
+                        "(a, (b, c), ())", "(a,)[0]", "(f,)[0](1)",
+                        "*(a if flag else b),", "(*xs | ys,)",
+                        "(a, b) if flag else (c, d)", "[(x, y) for x in xs]"})
+        (void)expression(source);
+    for (auto source : {",", "(,)", "(x,,)", "x,,y", "x, ,", "(x y)", "(x,;)",
+                        "(*)", "(*items)", "*items", "x, *items if flag else ys",
+                        "(**items,)", "(**items)", "x, **items", "(*items if flag else ys,)",
+                        "(a, b) = xs", "a, b = xs", "a, = xs", "a = b, c = xs",
+                        "(*items,) = xs", "a, b += xs", "a = (*items)",
+                        "def f(): return *items", "def f(): return x,,",
+                        "(x, y for y in ys)", "(x,", "'doc',; from __future__ import annotations"})
+        rejects(source);
+
+    std::string wide = "(";
+    for (int i = 0; i < 1000; ++i) wide += "1,";
+    wide += ")";
+    check(expression(wide).children.size() == 1000, "wide tuple remains shallow");
+    std::string deep = "x";
+    for (int i = 0; i < 300; ++i) deep = "(" + deep + ",)";
+    rejects(deep);
+}
+
 void slicing() {
     struct Case {
         std::string_view source;
@@ -506,7 +586,7 @@ void errors() {
              "x +=", "x += 1 = 2", "def f(): global x", "def f(): nonlocal x",
              "try: pass", "raise x", "del x",
              "lambda: 1", "await f()", "yield 1", "async def f(): pass",
-             "()", "(1, 2)", "1, 2", "{}", "{1, 2}", "a.b", "a[1:2,3]", "a[]",
+             "{}", "{1, 2}", "a.b", "a[1:2,3]", "a[]",
              "f(x=1)", "f(*xs)", "f(**xs)", "x := 1",
              "[1,,2]", "f(,)", "1 +", "not", "a not b", "a is not", "a if b",
              "a if else c", "a if b else", "if: pass", ";", "x;;y", "'a' 'b'"}) {
@@ -524,6 +604,7 @@ void errors() {
 int main() {
     try {
         expressions();
+        tuples();
         slicing();
         list_comprehensions();
         statements();
