@@ -9,9 +9,13 @@ read-only as a syntax reference.
 ## Current subset
 
 - Indentation-based blocks, comments, numeric and string literals, booleans,
-  `None`, names, lists, grouping, calls, and indexing.
-- One-dimensional list and string slices, including `items[1::2]` and `text[::-1]`.
-  List slices are shallow copies; string slices count Unicode code points.
+  `None`, names, lists, tuples, grouping, calls, and indexing.
+- Tuple displays such as `()`, `(x,)`, `(*items, last)` and `pair = x, y`.
+  `(x)` is grouping, not a singleton tuple. Tuple assignment targets and the
+  `tuple()` constructor are not supported.
+- One-dimensional list, tuple and string slices, including `items[1::2]` and
+  `text[::-1]`. List and tuple slices retain their type and share their elements;
+  string slices count Unicode code points.
   Range slicing and slice assignment are not supported.
 - Arithmetic, bitwise and Boolean operators, chained comparisons, membership,
   identity tests, and conditional expressions.
@@ -20,7 +24,7 @@ read-only as a syntax reference.
 - `assert condition` and `assert condition, message`. The message is evaluated
   only if the condition is false. A failed assertion stops the script.
 - `if`/`elif`/`else`, `while`/`else`, `for`/`else`, `break`, `continue`, and `pass`.
-  For loops support lists, `range`, and UTF-8 strings (one Unicode code point
+  For loops support lists, tuples, `range`, and UTF-8 strings (one Unicode code point
   per iteration, not one byte or grapheme cluster).
 - List comprehensions with single-name targets, filters, and nested/dependent
   `for` clauses: `[x + y for x in range(3) for y in range(x) if y > 0]`.
