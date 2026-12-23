@@ -854,7 +854,7 @@ class Interpreter {
       for (std::size_t i = 0; i + 1 < node.children.size(); ++i)
         collect_target_locals(node.children[i], frame);
     } else if (node.kind == "augassign" || node.kind == "for")
-      frame.locals[node.children.at(0).token.text] = true;
+      collect_target_locals(node.children.at(0), frame);
     for (auto const &child : node.children)
       collect_locals(child, frame);
   }
@@ -1008,10 +1008,10 @@ class Interpreter {
       local.parent = scope_;
       for (std::size_t i = 1; i < children.size(); ++i) {
         auto const &generator = children[i];
-        if (generator.kind != "compfor" || generator.children.size() < 2 ||
-            generator.children[0].kind != "name")
+        if (generator.kind != "compfor" || generator.children.size() < 2)
           fail(generator.token, "malformed comprehension clause");
-        local.locals[generator.children[0].token.text] = true;
+        validate_assignment_target(generator.children[0]);
+        collect_target_locals(generator.children[0], local);
       }
       std::vector<Cursor> cursors;
       cursors.reserve(children.size() - 1);
@@ -1032,7 +1032,7 @@ class Interpreter {
           cursors.pop_back();
           continue;
         }
-        local.values.insert_or_assign(generator.children[0].token.text, std::move(value));
+        assign_target(generator.children[0], value);
         bool accepted = true;
         for (std::size_t i = 2; i < generator.children.size(); ++i) {
           if (!truth(eval(generator.children[i]))) {
@@ -1323,11 +1323,13 @@ class Interpreter {
       if (!broken && children.size() > 2)
         return exec(children[2], in_loop);
     } else if (node.kind == "for") {
+      auto const &target = children.at(0);
+      validate_assignment_target(target);
       auto iterable = eval(children.at(1));
       bool broken = false;
       if (auto items = sequence_items(iterable)) {
         for (std::size_t i = 0; i < items->size(); ++i) {
-          scope_->values.insert_or_assign(children.at(0).token.text, (*items)[i]);
+          assign_target(target, (*items)[i]);
           auto flow = exec(children.at(2), true);
           if (flow == Flow::return_function) return flow;
           if (flow == Flow::break_loop) { broken = true; break; }
@@ -1336,7 +1338,7 @@ class Interpreter {
         auto offsets = string_offsets(*text);
         for (std::size_t i = 0; i + 1 < offsets.size(); ++i) {
           Value value(text->substr(offsets[i], offsets[i + 1] - offsets[i]));
-          scope_->values.insert_or_assign(children.at(0).token.text, value);
+          assign_target(target, value);
           auto flow = exec(children.at(2), true);
           if (flow == Flow::return_function) return flow;
           if (flow == Flow::break_loop) { broken = true; break; }
@@ -1344,8 +1346,7 @@ class Interpreter {
       } else if (auto range = std::get_if<Range>(&iterable.data)) {
         auto value = range->start;
         while (range->step > 0 ? value < range->stop : value > range->stop) {
-          scope_->values.insert_or_assign(children.at(0).token.text,
-                                          Value(value));
+          assign_target(target, Value(value));
           auto flow = exec(children.at(2), true);
           if (flow == Flow::return_function)
             return flow;
