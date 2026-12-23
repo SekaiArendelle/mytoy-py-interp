@@ -32,7 +32,7 @@ read-only as a syntax reference.
 - Tuple and list unpacking in assignments, including swaps (`a, b = b, a`) and
   nested targets (`[key, (first, *rest)] = record`). Each level accepts at most
   one starred target, which receives a new list (at most 1,000,000 items).
-  The same targets work in `for` loops and list comprehensions, for example
+  The same targets work in `for` loops and comprehensions, for example
   `for key, *values in rows:` and `[x + y for x, y in pairs]`.
 - `assert condition` and `assert condition, message`. The message is evaluated
   only if the condition is false. A failed assertion stops the script.
@@ -40,11 +40,13 @@ read-only as a syntax reference.
   For loops support lists, tuples, dictionaries, `range`, and UTF-8 strings (one Unicode code point
   per iteration, not one byte or grapheme cluster). A loop can use a bare tuple
   (`for x in 1, 2:`); a comprehension requires parentheses around that tuple.
-- List comprehensions with filters and nested/dependent
+- List and dictionary comprehensions with filters and nested/dependent
   `for` clauses: `[x + y for x in range(3) for y in range(x) if y > 0]`.
-  Comprehension targets do not leak into the enclosing scope.
+  Dictionary comprehensions such as `{k: v for k, v in pairs if v}` evaluate the
+  key before the value. Comprehension targets do not leak into the enclosing scope.
 - Python 3.15 PEP 798 starred list comprehensions (`[*xs for xs in groups]`)
-  and ordinary list unpacking displays (`[0, *items, *range(3)]`).
+  and dictionary unpacking comprehensions (`{**d for d in mappings}`),
+  plus ordinary list unpacking displays (`[0, *items, *range(3)]`).
 - `def`, recursion, nested functions, and `return` with or without a value.
   User-defined functions accept positional and explicit keyword arguments.
   Calls can unpack iterables into positional arguments, e.g. `print(*xs, *range(3))`.
@@ -74,7 +76,7 @@ of CPython compatibility. Unicode identifier recognition is approximate, not
 full Unicode identifier validation or normalization.
 
 No `global`/`nonlocal`, keyword arguments to built-ins,
-import execution, classes, exceptions, set/dict
+import execution, classes, exceptions, set
 comprehensions, generators, async syntax, or pattern matching yet. The lexer
 keeps each f-string or t-string as one token, including same-quote strings and
 multiline replacement fields. `--check` does not validate the expressions
