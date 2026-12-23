@@ -31,16 +31,18 @@ void expect_output(std::string_view label, std::string_view source,
     }
 }
 
-void expect_error(std::string_view label, std::string_view source) {
+void expect_error(std::string_view label, std::string_view source,
+                  std::string_view diagnostic = {}) {
     std::ostringstream output;
     try {
         mytoy::run(source, output);
         ++failures;
         std::cerr << label << ": expected std::runtime_error\n";
     } catch (std::runtime_error const& error) {
-        if (std::string_view{error.what()}.empty()) {
+        auto message = std::string_view{error.what()};
+        if (message.empty() || message.find(diagnostic) == std::string_view::npos) {
             ++failures;
-            std::cerr << label << ": empty diagnostic\n";
+            std::cerr << label << ": unexpected diagnostic: " << message << '\n';
         }
     } catch (std::exception const& error) {
         ++failures;
@@ -107,6 +109,97 @@ xs = [9]
 print([*xs for xs in [[1], [2, 3]]])
 print(xs)
 )", "[1, 0, 2, 0]\n[]\n[1, 2, 3]\n[9]\n");
+
+    expect_output("unpacking target spellings", R"(print([a + b for a, b in [(1, 2), [3, 4]]])
+print([a + b for (a, b,) in [[5, 6]]])
+print([a + b for [a, b,] in [(7, 8)]])
+print([a for a, in [[9], [10]]])
+print([a for ((a)) in [11]])
+print([a for a, [a] in [(1, [2])]])
+print([1 for (), [] in [((), [])]])
+)", "[3, 7]\n[11]\n[15]\n[9, 10]\n[11]\n[2]\n[1]\n");
+
+    expect_output("nested starred targets and filters", R"(rows = [(1, [2, 3, 4], 5), (6, [7]), (8, [9, 10], 11, 12)]
+print([(a, b, c, d) for a, [b, *c], *d in rows if c if a < 8])
+print([(a, b, c, d, e) for [(a, *b), *c, (d, *e)] in [[(1, 2), 3, 4, (5, 6)]]])
+print([(a, b) for *[a, b], in [(7, 8)]])
+print([(a, b) for *(a, b), in [(9, 10)]])
+print([(head, last) for *head, last in [(1, 2), (3,)]])
+print([(a, middle, b) for a, *middle, b in [(1, 2), (3, 4, 5)]])
+print([rest for a, *rest in ['a\u03bbz', 'b']])
+)", "[(1, 2, [3, 4], [5])]\n[(1, [2], [3, 4], 5, [6])]\n"
+    "[(7, 8)]\n[(9, 10)]\n[([1], 2), ([], 3)]\n[(1, [], 2), (3, [4], 5)]\n"
+    "[['\xce\xbb', 'z'], []]\n");
+
+    expect_output("PEP 798 result unpacking with target unpacking", R"(print([*rest for tag, *rest in [(0, 1, 2), (1,), (2, 3)]])
+print([*rest for tag, [first, *rest] in [(1, [2, 3, 4]), (0, [5, 6])] if tag])
+print([*rest for a, *rows in [(1, [2, 3], [4]), (5, [6, 7])] for b, *rest in rows if a < b])
+print([*missing for a, [b] in [(1, [2])] if False])
+)", "[1, 2, 3]\n[3, 4]\n[3, 7]\n[]\n");
+
+    expect_output("dependent unpacking clauses preserve order", R"(print([(a, b, rest) for a, rows in [(1, [(2, 3), (4,)]), (5, [(6, 7, 8)])] for b, *rest in rows if b > a])
+print([a + b + c for a, [b] in [(1, [2]), (3, [4])] if a < 3 for c, in [(b,), (b + 1,)]])
+print([missing for a, b in [(1, 2)] if False for c, [d] in missing])
+)", "[(1, 2, [3]), (1, 4, []), (5, 6, [7, 8])]\n[5, 6]\n[]\n");
+
+    expect_output("all nested comprehension bindings are isolated", R"(a = 90
+b = 80
+rest = [70]
+print([(a, b, rest) for a, [b, *rest] in [(1, [2, 3])]])
+print(a, b, rest)
+print([a for a, [b, *rest] in []])
+print(a, b, rest)
+rows = [(4, 5)]
+print([rows + b for rows, b in rows])
+print(rows)
+def collect(rows):
+    a = 60
+    result = [(a, rest) for a, *rest in rows]
+    print(a)
+    return result
+print(collect([(6, 7, 8)]))
+)", "[(1, 2, [3])]\n90 80 [70]\n[]\n90 80 [70]\n[9]\n[(4, 5)]\n60\n[(6, [7, 8])]\n");
+
+    expect_output("comprehension target does not make enclosing function local", R"(x = 9
+def collect():
+    print(x)
+    result = [x for a, [x] in [(1, [2])]]
+    print(x)
+    return result
+print(collect())
+)", "9\n9\n[2]\n");
+
+    expect_error("later nested comprehension target is unbound local",
+                 "y = 9\nprint([y for a, b in [(1, 2)] if y for c, [y] in [(3, [4])]])\n", "unbound");
+    expect_error("later starred comprehension target is unbound local",
+                 "rest = [9]\nprint([rest for a, in [(1,)] if rest for b, *rest in [(2, 3)]])\n", "unbound");
+    expect_error("nested local unbound in later iterable",
+                 "y = [(2,)]\nprint([y for a, in [(1,)] for [y] in y])\n", "unbound");
+    expect_error("nested target does not leak",
+                 "result = [a for a, [b] in [(1, [2])]]\nprint(b)\n");
+    expect_error("starred target does not leak",
+                 "result = [a for a, *rest in [(1, 2)]]\nprint(rest)\n");
+    expect_error("comprehension too few", "print([a for a, b in [[1]]])\n");
+    expect_error("comprehension too many", "print([a for a, b in [(1, 2, 3)]])\n");
+    expect_error("singleton target empty value", "print([a for a, in [[]]])\n");
+    expect_error("empty target nonempty value", "print([1 for [] in [[1]]])\n");
+    expect_error("comprehension star minimum", "print([a for a, *b, c in [[1]]])\n");
+    expect_error("nested target too few", "print([a for a, [b, c] in [(1, [2])]])\n");
+    expect_error("nested target too many", "print([a for a, [b] in [(1, [2, 3])]])\n");
+    expect_error("nested star minimum", "print([a for a, [b, *c, d] in [(1, [])]])\n");
+    expect_error("noniterable target value", "print([a for a, b in [1]])\n");
+    expect_error("nested noniterable target value", "print([a for a, [b] in [(1, 2)]])\n");
+    expect_error("unpacking precedes filter", "print([a for a, b in [[1]] if False])\n");
+    expect_error("later generator wrong count", "print([a for a, in [(1,)] for b, c in [[2]]])\n");
+    expect_error("bare starred comprehension target", "print([a for *a in []])\n");
+    expect_error("parenthesized bare star target", "print([a for (*a) in []])\n");
+    expect_error("duplicate tuple stars", "print([a for *a, *b in []])\n");
+    expect_error("duplicate nested stars", "print([a for a, [*b, *c] in []])\n");
+    expect_error("literal comprehension target", "print([a for a, 1 in []])\n");
+    expect_error("expression comprehension target", "print([a for [a + b] in []])\n");
+    expect_error("attribute comprehension target", "print([a for a.b in []])\n");
+    expect_error("index comprehension target", "a = [0]\nprint([a for [a[0]] in []])\n");
+    expect_error("starred index comprehension target", "a = [0]\nprint([a for *a[0], in []])\n");
 
     std::string deep_comprehension = "print([x";
     for (int clause = 0; clause < 4000; ++clause) {
