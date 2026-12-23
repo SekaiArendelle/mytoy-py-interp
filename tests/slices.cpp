@@ -1,0 +1,135 @@
+#include "mytoy/runtime.hpp"
+
+#include <exception>
+#include <iostream>
+#include <sstream>
+#include <stdexcept>
+#include <string_view>
+
+namespace {
+int failures = 0;
+
+void output(std::string_view source, std::string_view expected) {
+    std::ostringstream out;
+    try {
+        mytoy::run(source, out);
+        if (out.str() == expected)
+            return;
+        std::cerr << "Slice output mismatch:\n" << source
+                  << "Expected: " << expected << "Actual: " << out.str() << '\n';
+    } catch (std::exception const& ex) {
+        std::cerr << "Unexpected slice exception: " << ex.what() << '\n' << source;
+    }
+    ++failures;
+}
+
+void error(std::string_view source, std::string_view message = {}) {
+    std::ostringstream out;
+    try {
+        mytoy::run(source, out);
+    } catch (std::runtime_error const& ex) {
+        if (std::string_view(ex.what()).find(message) != std::string_view::npos)
+            return;
+        std::cerr << "Unexpected slice diagnostic: " << ex.what() << '\n';
+    } catch (std::exception const& ex) {
+        std::cerr << "Wrong slice exception type: " << ex.what() << '\n';
+    }
+    std::cerr << "Expected slice error: " << message << '\n' << source;
+    ++failures;
+}
+} // namespace
+
+int main() {
+    // All optional-field combinations, plus unchanged single-index behavior.
+    output("a = [0, 1, 2, 3, 4, 5]\n"
+           "print(a[:], a[2:], a[:3], a[1:4])\n"
+           "print(a[::2], a[1::2], a[:5:2], a[1:5:2])\n"
+           "print(a[::], a[2:4:], a[-1], 'abc'[1])\n"
+           "print(a[1:][::2], a[:][2])\n",
+           "[0, 1, 2, 3, 4, 5] [2, 3, 4, 5] [0, 1, 2] [1, 2, 3]\n"
+           "[0, 2, 4] [1, 3, 5] [0, 2, 4] [1, 3]\n"
+           "[0, 1, 2, 3, 4, 5] [2, 3] 5 b\n"
+           "[1, 3, 5] 2\n");
+
+    // Explicit None and a variable containing None have the omitted-field meaning.
+    output("a = [0, 1, 2, 3, 4]\nn = None\n"
+           "print(a[None:None:None], a[n:n:n], a[None:3], a[2:None])\n"
+           "print(a[None:None:-1], a[n:n:-2], 'abc'[n:n:n])\n"
+           "print(a[False:True], a[True::True])\n",
+           "[0, 1, 2, 3, 4] [0, 1, 2, 3, 4] [0, 1, 2] [2, 3, 4]\n"
+           "[4, 3, 2, 1, 0] [4, 2, 0] abc\n"
+           "[0] [1, 2, 3, 4]\n");
+
+    // Negative stop -1 is not the sentinel used by an omitted reverse stop.
+    output("a = [0, 1, 2, 3, 4, 5]\n"
+           "print(a[::-1], a[4:1:-1], a[-2::-2], a[:1:-2])\n"
+           "print(a[:-1:-1], a[5:-1:-1], a[-1:None:-1])\n"
+           "print(a[-5:-1], a[4:1], a[1:4:-1], a[2:2:-1])\n",
+           "[5, 4, 3, 2, 1, 0] [4, 3, 2] [4, 2, 0] [5, 3]\n"
+           "[] [] [5, 4, 3, 2, 1, 0]\n"
+           "[1, 2, 3, 4] [] [] []\n");
+
+    output("a = [0, 1, 2, 3, 4]\n"
+           "print(a[-100:100], a[100:], a[:-100], a[100:200])\n"
+           "print(a[100:-100:-1], a[-100:100:-1], a[-100::-1])\n"
+           "print([][:], [][::-1], [][100:-100:-2])\n"
+           "print(''[:] == '', ''[::-1] == '')\n",
+           "[0, 1, 2, 3, 4] [] [] []\n"
+           "[4, 3, 2, 1, 0] [] []\n"
+           "[] [] []\nTrue True\n");
+
+    // Copies own their outer list, but retain references to nested elements.
+    output("a = [1, 2]\nb = a[:]\nprint(a is b, b)\n"
+           "a += [3]\nprint(a, b)\nb += [4]\nprint(a, b)\n"
+           "e = []\nprint(e is e[:])\n"
+           "child = [7]\na = [child]\nb = a[::-1]\n"
+           "print(a is b, a[0] is b[0])\nchild += [8]\nprint(a, b)\n",
+           "False [1, 2]\n[1, 2, 3] [1, 2]\n[1, 2, 3] [1, 2, 4]\n"
+           "False\nFalse True\n[[7, 8]] [[7, 8]]\n");
+
+    // Slice by Unicode code points, not UTF-8 bytes or grapheme clusters.
+    output("s = 'A\\u00e9\\U0001f600e\\u0301Z'\n"
+           "print(len(s), s[1:3], s[::-1], s[::2])\n"
+           "print(s[-5:-3], s[100:-100:-2], s[2:3][0])\n"
+           "print(s[:None], s[None:None:-1])\n"
+           "print('a\\x00b'[::-1] == 'b\\x00a')\n",
+           "6 \xc3\xa9\xf0\x9f\x98\x80 Z\xcc\x81" "e\xf0\x9f\x98\x80\xc3\xa9" "A A\xf0\x9f\x98\x80\xcc\x81\n"
+           "\xc3\xa9\xf0\x9f\x98\x80 Z" "e\xc3\xa9 \xf0\x9f\x98\x80\n"
+           "A\xc3\xa9\xf0\x9f\x98\x80" "e\xcc\x81Z Z\xcc\x81" "e\xf0\x9f\x98\x80\xc3\xa9" "A\n"
+           "True\n");
+
+    // Avoid negating INT64_MIN or overflowing an index after the first element.
+    output("a = [0, 1, 2, 3, 4]\n"
+           "lo = -9223372036854775808\nhi = 9223372036854775807\n"
+           "print(a[::hi], a[::lo], a[1::hi], a[3::lo])\n"
+           "print(a[lo:hi], a[hi:lo:-1], a[lo:hi:-1], a[hi:lo])\n"
+           "print(a[hi:lo:lo], a[lo:hi:hi], [][::lo])\n"
+           "print('abc'[::hi], 'abc'[::lo], 'abc'[hi:lo:lo])\n",
+           "[0] [4] [1] [3]\n"
+           "[0, 1, 2, 3, 4] [4, 3, 2, 1, 0] [] []\n"
+           "[4] [0] []\na c c\n");
+
+    // Each expression is evaluated exactly once, from base through step.
+    output("def mark(label, value):\n    print(label)\n    return value\n"
+           "print(mark('base', [0, 1, 2, 3])[mark('start', 1):"
+           "mark('stop', 4):mark('step', 2)])\n",
+           "base\nstart\nstop\nstep\n[1, 3]\n");
+
+    error("print([1, 2][::0])\n", "zero");
+    error("print('abc'[::0])\n", "zero");
+    error("print([][::0])\n", "zero");
+    error("print(''[::False])\n", "zero");
+    error("print([1][1.0:])\n");
+    error("print([1][:1.0])\n");
+    error("print([1][::1.0])\n");
+    error("print('abc'['1':])\n");
+    error("print('abc'[:[]])\n");
+    error("print('abc'[::'1'])\n");
+    error("print(1[:])\n");
+    error("print([1][None])\n");
+    error("print([1][1:2:3:4])\n");
+
+    if (failures)
+        std::cerr << failures << " slice checks failed\n";
+    return failures ? 1 : 0;
+}
