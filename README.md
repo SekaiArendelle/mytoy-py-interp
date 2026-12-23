@@ -1,0 +1,102 @@
+# mytoy-py-interp
+
+An independently written toy interpreter targeting Python 3.15 syntax, built with
+C++23 and the standard library only. **This is a small executable subset, not a
+full Python 3.15 implementation.** No Python C API, third-party libraries, Python
+invocation, or copied CPython implementation is used. CPython may be consulted
+read-only as a syntax reference.
+
+## Current subset
+
+- Indentation-based blocks, comments, numeric and string literals, booleans,
+  `None`, names, lists, grouping, calls, and indexing.
+- Arithmetic, bitwise and Boolean operators, chained comparisons, membership,
+  identity tests, and conditional expressions.
+- Single-name assignment and augmented name assignment such as `total += item`.
+- `if`/`elif`/`else`, `while`/`else`, `for`/`else`, `break`, `continue`, and `pass`.
+  For loops support lists and `range`.
+- `def`, positional arguments, recursion, nested functions, and `return` with or
+  without a value. Parameters are plain names; calls accept positional arguments
+  only.
+- Built-ins: `print`, `len`, and `range(stop)`, `range(start, stop)`,
+  `range(start, stop, step)`.
+
+### Limitations
+
+Integers are signed 64-bit (`int64`), not arbitrary precision; integer overflow
+is an error. Floating-point behavior and other runtime details are not a promise
+of CPython compatibility. Unicode identifier recognition is approximate, not
+full Unicode identifier validation or normalization.
+
+No `global`/`nonlocal`, default or keyword arguments, variadic parameters,
+unpacking assignment, imports, classes, exceptions, comprehensions, generators,
+async syntax, pattern matching, or f-/t-strings yet. There is no Python standard
+library, C API, package ecosystem, or interactive REPL. See
+[the syntax checklist](docs/grammar.md) for the broader target; unchecked items
+are planning targets, not supported features.
+
+## Build and test
+
+Install a local C++23-capable GCC (`g++`), CMake 3.25 or newer, and Ninja, all
+available on `PATH`. Pixi is optional and only orchestrates these host tools;
+`pixi.toml` declares no package dependencies. Python is not required.
+
+From the repository root:
+
+```sh
+cd D:/projects/mytoy-py-interp
+pixi run test
+```
+
+Or use CMake directly with GCC and Ninja:
+
+```sh
+cd D:/projects/mytoy-py-interp
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER=g++
+cmake --build build
+ctest --test-dir build --output-on-failure
+```
+
+## CLI
+
+```sh
+build/cli/mytoy-py --help
+build/cli/mytoy-py examples/fibonacci.py
+build/cli/mytoy-py -c "print(2 ** 10)"
+build/cli/mytoy-py - < examples/fibonacci.py
+```
+
+On Windows, the executable is `build/cli/mytoy-py.exe`. With no arguments, the CLI
+reads standard input to EOF; `-` selects the same mode explicitly. It executes
+one source file or `-c` string, writes program output to standard output, and
+reports errors to standard error with a nonzero exit status. Script arguments
+are not supported.
+
+The [Fibonacci example](examples/fibonacci.py) prints the first ten numbers:
+
+```text
+0
+1
+1
+2
+3
+5
+8
+13
+21
+34
+```
+
+## Layout
+
+| Path | Purpose |
+|------|---------|
+| `include/mytoy/lexer.hpp` | Tokens, source locations, and indentation |
+| `include/mytoy/parser.hpp` | Syntax tree and parser |
+| `include/mytoy/runtime.hpp` | Values, evaluation, and built-ins |
+| `cli/` | Command-line entry point |
+| `tests/` | Standalone C++ tests and CLI checks |
+| `examples/` | Programs within the supported subset |
+| `docs/grammar.md` | Python 3.15 syntax target checklist |
+| `CMakeLists.txt` | C++23 build configuration |
+| `pixi.toml` | Optional host-tool tasks |
