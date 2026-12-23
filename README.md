@@ -42,7 +42,10 @@ read-only as a syntax reference.
 - `def`, recursion, nested functions, and `return` with or without a value.
   User-defined functions accept positional and explicit keyword arguments.
   For `def scale(x, /, factor=2): return x * factor`, `scale(3, factor=4)`
-  works, but `x` must be positional. Defaults are evaluated left to right
+  works, but `x` must be positional. `*args` collects extra positional arguments
+  in a tuple. Parameters following `*args` or a bare `*` are keyword-only,
+  as in `def scale(x, /, *, factor=2): return x * factor`.
+  Defaults are evaluated left to right
   when the definition runs, so calls that omit a mutable default share it.
 - Syntax checking of `import`, `from ... import`, and Python 3.15
   `lazy import` / `lazy from ... import` via `--check` only. This does not load
@@ -58,7 +61,7 @@ Floating-point behavior and other runtime details are not a promise
 of CPython compatibility. Unicode identifier recognition is approximate, not
 full Unicode identifier validation or normalization.
 
-No `global`/`nonlocal`, keyword-only or variadic parameters, argument unpacking
+No `global`/`nonlocal`, `**kwargs` parameters, argument unpacking
 in calls, keyword arguments to built-ins,
 import execution, classes, exceptions, set/dict
 comprehensions, generators, async syntax, or pattern matching yet. The lexer
