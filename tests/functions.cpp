@@ -350,7 +350,7 @@ print(xs)
     expect_error("aggregate call unpacking limit", "print(*[0], *range(1000000))\n",
                  "too many unpacked arguments");
     expect_error("builtin keyword before empty expansion", "print(x=1, *[])\n",
-                 "keyword arguments are not supported for built-ins");
+                 "keyword arguments are not supported for this built-in");
     expect_error("noniterable starred argument", "print(*42)\n", "value is not iterable");
     expect_error("noniterable star after valid unpacking",
                  "print(*[1], *None)\n", "value is not iterable");

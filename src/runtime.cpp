@@ -203,6 +203,7 @@ std::string display(Value const &value, bool repr) {
             if (*builtin == Builtin::len) return "<built-in function len>";
             if (*builtin == Builtin::list) return "<class 'list'>";
             if (*builtin == Builtin::tuple) return "<class 'tuple'>";
+            if (*builtin == Builtin::dict) return "<class 'dict'>";
             return "<class 'range'>";
         }
         if (auto range = std::get_if<Range>(&value.data)) {
@@ -1070,6 +1071,8 @@ Value Interpreter::lookup(Token const &token) {
     return Value(Builtin::list);
   if (token.text == "tuple")
     return Value(Builtin::tuple);
+  if (token.text == "dict")
+    return Value(Builtin::dict);
   fail(token, "undefined name '" + token.text + "'");
 }
 
@@ -1231,6 +1234,32 @@ std::vector<Value> Interpreter::iterable(Value const &value, Token const &token)
     return result;
   }
   fail(token, "value is not iterable");
+}
+
+Value Interpreter::construct_dict(std::vector<Value> const &args, Keywords const &keywords,
+                                  Token const &token) {
+  if (args.size() > 1)
+    fail(token, "dict expects at most one positional argument");
+  auto result = std::make_shared<Dictionary>();
+  if (!args.empty()) {
+    if (auto mapping = std::get_if<Dict>(&args[0].data)) {
+      *result = **mapping;
+    } else {
+      Cursor rows(args[0], token);
+      Value row;
+      while (rows.next(row)) {
+        // Probe only a third element: the row could be a huge lazy range.
+        Cursor pair(std::move(row), token);
+        Value key, value, extra;
+        if (!pair.next(key) || !pair.next(value) || pair.next(extra))
+          fail(token, "dict expects exactly two items per entry");
+        set_entry(*result, std::move(key), std::move(value), token);
+      }
+    }
+  }
+  for (auto const &keyword : keywords)
+    set_entry(*result, keyword.key, keyword.value, *keyword.origin);
+  return Value(std::move(result));
 }
 
 void Interpreter::add_entry(Dictionary &dict, Node const &entry) {
@@ -1489,8 +1518,10 @@ Value Interpreter::eval(Node const &node) {
     auto builtin = std::get_if<Builtin>(&callee.data);
     if (!builtin)
       fail(token, "value is not callable");
+    if (*builtin == Builtin::dict)
+      return construct_dict(args, keywords, token);
     if (!keywords.empty())
-      fail(token, "keyword arguments are not supported for built-ins");
+      fail(token, "keyword arguments are not supported for this built-in");
     if (*builtin == Builtin::print) {
       for (std::size_t i = 0; i < args.size(); ++i) {
         if (i)

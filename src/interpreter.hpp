@@ -23,7 +23,7 @@ struct Dictionary;
 using Dict = std::shared_ptr<Dictionary>;
 using List = std::shared_ptr<std::vector<Value>>;
 using Tuple = std::shared_ptr<std::vector<Value> const>;
-enum class Builtin { print, len, range, list, tuple, count };
+enum class Builtin { print, len, range, list, tuple, dict, count };
 struct Value {
     using Data =
         std::variant<std::monostate, bool, std::int64_t, double, std::string, List, Builtin,
@@ -91,6 +91,8 @@ class Interpreter {
   Value call(Function const &function, std::vector<Value> &args,
              Keywords &keywords, Token const &token);
   std::vector<Value> iterable(Value const &value, Token const &token);
+  static Value construct_dict(std::vector<Value> const &args, Keywords const &keywords,
+                              Token const &token);
   void add_entry(Dictionary &dict, Node const &entry);
   Value comprehension(Node const &node);
   Value eval(Node const &node);
