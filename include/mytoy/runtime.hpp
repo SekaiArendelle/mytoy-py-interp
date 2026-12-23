@@ -4,6 +4,7 @@
 #include "range.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <charconv>
 #include <cmath>
@@ -35,8 +36,19 @@ struct Value {
         std::variant<std::monostate, bool, std::int64_t, double, std::string, List, Builtin,
                      std::shared_ptr<Function>, Range, Tuple>;
     Data data;
+    // Copies preserve identity, even for objects stored inline (including NaNs).
+    // Only None, bool and the built-ins are canonical singletons.
+    std::uint64_t identity = 0;
     Value() = default;
-    template <class T> explicit Value(T value) : data(std::move(value)) {}
+    explicit Value(bool value) : data(value), identity(value ? 1 : 2) {}
+    explicit Value(Builtin value) : data(value), identity(3 + static_cast<unsigned>(value)) {}
+    template <class T> explicit Value(T value) : data(std::move(value)), identity(next_id()) {}
+
+  private:
+    static std::uint64_t next_id() {
+        static std::atomic<std::uint64_t> next{4 + static_cast<unsigned>(Builtin::range)};
+        return next.fetch_add(1, std::memory_order_relaxed);
+    }
 };
 
 // Non-owning, read-only access shared by mutable lists and immutable tuples.
@@ -152,6 +164,8 @@ inline std::string display(Value const &value, bool repr) {
     case 2:
         return std::to_string(std::get<std::int64_t>(value.data));
     case 3: {
+        if (std::isnan(std::get<double>(value.data)))
+            return "nan";
         char buffer[128];
         auto result = std::to_chars(buffer, buffer + sizeof(buffer), std::get<double>(value.data),
                                     std::chars_format::scientific);
@@ -272,6 +286,12 @@ inline int numeric_compare(Value const &a, Value const &b, Token const &token) {
     double x = real(a, token), y = real(b, token);
     return std::isnan(x) || std::isnan(y) ? 2 : x < y ? -1 : x > y ? 1 : 0;
 }
+inline bool equal(Value const &a, Value const &b, Token const &token);
+
+// Sequence comparisons and membership check identity first, even for NaN.
+inline bool same_item(Value const &a, Value const &b, Token const &token) {
+    return a.identity == b.identity || equal(a, b, token);
+}
 inline bool equal(Value const &a, Value const &b, Token const &token) {
     if (numeric(a) && numeric(b))
         return numeric_compare(a, b, token) == 0;
@@ -282,7 +302,7 @@ inline bool equal(Value const &a, Value const &b, Token const &token) {
         if (x->size() != y.size())
             return false;
         for (std::size_t i = 0; i < y.size(); ++i) {
-            if (!equal((*x)[i], y[i], token))
+            if (!same_item((*x)[i], y[i], token))
                 return false;
         }
         return true;
@@ -299,7 +319,7 @@ inline int order(Value const &a, Value const &b, Token const &token) {
     if (auto x = sequence_items(a); x && a.data.index() == b.data.index()) {
         auto y = sequence_items(b);
         for (std::size_t i = 0; i < x->size() && i < y->size(); ++i) {
-            if (!equal((*x)[i], (*y)[i], token))
+            if (!same_item((*x)[i], (*y)[i], token))
                 return order((*x)[i], (*y)[i], token);
         }
         return x->size() < y->size() ? -1 : x->size() > y->size() ? 1 : 0;
@@ -312,14 +332,14 @@ inline bool comparison(std::string const &op, Value const &a, Value const &b, To
     if (op == "!=")
         return !equal(a, b, token);
     if (op == "is" || op == "is not") {
-        bool same = a.data.index() == b.data.index() && a.data == b.data;
+        bool same = a.identity == b.identity;
         return op == "is" ? same : !same;
     }
     if (op == "in" || op == "not in") {
         bool found = false;
         if (auto items = sequence_items(b)) {
             for (auto const &item : *items)
-                if (equal(a, item, token)) {
+                if (same_item(a, item, token)) {
                     found = true;
                     break;
                 }
@@ -506,6 +526,34 @@ inline Value binary(std::string const &op, Value const &a, Value const &b, Token
     fail(token, "unsupported operator '" + op + "'");
 }
 
+// from_chars reports both overflow and underflow as result_out_of_range.
+// Once rounding has failed, only the side of 1.0 matters. Account for the
+// decimal point as well as the exponent, which can have arbitrarily many digits.
+inline double decimal_range_limit(std::string_view text) {
+    auto e = text.find_first_of("eE");
+    auto digits = text.substr(0, e);
+    auto first = digits.find_first_not_of("0.");
+    if (first == std::string_view::npos)
+        return 0.0;
+    auto point = digits.find('.');
+    if (point == std::string_view::npos)
+        point = digits.size();
+    std::int64_t exponent = 0;
+    constexpr double infinity = std::numeric_limits<double>::infinity();
+    if (e != std::string_view::npos) {
+        auto start = text.data() + e + 1;
+        if (*start == '+')
+            ++start;
+        auto parsed = std::from_chars(start, text.data() + text.size(), exponent);
+        if (parsed.ec == std::errc::result_out_of_range)
+            return *start == '-' ? 0.0 : infinity;
+    }
+    auto threshold = static_cast<std::int64_t>(first) - static_cast<std::int64_t>(point);
+    if (first < point)
+        ++threshold;
+    return exponent < threshold ? 0.0 : infinity;
+}
+
 inline Value number(Token const &token, bool negative = false) {
     std::string text;
     for (char c : token.text)
@@ -530,8 +578,12 @@ inline Value number(Token const &token, bool negative = false) {
     if (base == 10 && text.find_first_of(".eE") != std::string::npos) {
         double value{};
         auto result = std::from_chars(text.data(), text.data() + text.size(), value);
-        if (result.ec != std::errc{} || result.ptr != text.data() + text.size())
-            fail(token, "invalid or overflowing number");
+        if (result.ptr != text.data() + text.size())
+            fail(token, "invalid number");
+        if (result.ec == std::errc::result_out_of_range)
+            value = decimal_range_limit(text);
+        else if (result.ec != std::errc{})
+            fail(token, "invalid number");
         return Value(negative ? -value : value);
     }
     std::uint64_t magnitude{};
@@ -1111,7 +1163,7 @@ class Interpreter {
       if (!numeric(value))
         fail(token, "invalid unary operand");
       if (token.text == "+")
-        return integral(value) ? Value(integer(value, token)) : value;
+        return std::holds_alternative<bool>(value.data) ? Value(integer(value, token)) : value;
       if (token.text == "-") {
         if (integral(value))
           return Value(subtract(0, integer(value, token), token));
