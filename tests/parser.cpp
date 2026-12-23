@@ -206,6 +206,55 @@ void statements() {
           return_node.children[0].kind == "number", "return value contract");
 }
 
+void import_statements() {
+    auto root = mytoy::parse("import package.module as mod, other\n"
+                             "from ..package import (item as renamed, other,)\n"
+                             "lazy import slow as deferred\n"
+                             "lazy from .package import item as lazy\n");
+    check(root.children.size() == 4, "import statement count");
+    auto const& plain = root.children[0];
+    check(plain.kind == "import" && plain.children.size() == 2 &&
+          plain.children[0].token.text == "package.module" &&
+          plain.children[0].children[0].token.text == "mod", "import alias shape");
+    auto const& from = root.children[1];
+    check(from.kind == "from_import" && from.children[0].token.text == "..package" &&
+          from.children[1].children[0].token.text == "renamed", "relative import shape");
+    check(root.children[2].kind == "lazy_import" &&
+          root.children[3].kind == "lazy_from_import", "lazy import kinds");
+    check(root.children[2].token.text == "lazy" && root.children[2].token.line == 3,
+          "lazy opening location");
+    for (auto source : {
+             "lazy = 1; lazy; lazy(1)", "def lazy(lazy): return lazy",
+             "import lazy as lazy; from lazy import lazy as lazy",
+             "if True: lazy import package", "while False: lazy from pkg import item",
+             "def f(): import pkg; from .pkg import item",
+             "from ... import item; from package import *",
+             "# comment\n\nfrom __future__ import annotations\nimport pkg",
+             "'doc'; from __future__ import annotations as feature",
+             "('doc')\nfrom __future__ import (division, annotations,)\n",
+             "from __future__ import annotations; from __future__ import division",
+             "import __future__; from .__future__ import unknown"})
+        (void)mytoy::parse(source);
+    for (auto source : {
+             "lazy import", "lazy from pkg import", "lazy from pkg import *",
+             "lazy import pkg,", "lazy lazy import pkg", "lazy from import x",
+             "lazy import pkg as", "lazy from pkg import (x,,y)",
+             "def f(): lazy import pkg", "def f(): lazy from pkg import item",
+             "def f():\n    if True: lazy import pkg\n",
+             "from __future__ import unknown", "from __future__ import braces",
+             "from __future__ import *", "lazy from __future__ import annotations",
+             "pass; from __future__ import annotations",
+             "import pkg\nfrom __future__ import annotations",
+             "'first'; 'second'; from __future__ import annotations",
+             "from __future__ import annotations; 'string'; from __future__ import division",
+             "if True: from __future__ import annotations",
+             "if False: pass\nfrom __future__ import annotations",
+             "def f(): from __future__ import annotations",
+             "def f(): pass\nfrom __future__ import annotations",
+             "from pkg import item as class", "import class", "import pkg as __debug__"})
+        rejects(source);
+}
+
 void nesting_limits() {
     auto rejects_nesting = [](std::string_view source) {
         try {
@@ -282,7 +331,7 @@ void errors() {
              "for x[0] in []: pass", "for x in: pass", "for x in []:",
              "1 += 2", "True += 2", "__debug__ += 2", "f() += 2", "x[0] += 2",
              "x +=", "x += 1 = 2", "def f(): global x", "def f(): nonlocal x",
-             "import sys", "from x import y", "try: pass", "raise x", "del x", "assert x",
+             "try: pass", "raise x", "del x", "assert x",
              "lambda: 1", "await f()", "yield 1", "async def f(): pass",
              "()", "(1, 2)", "1, 2", "{}", "{1, 2}", "a.b", "a[1:2]", "a[]",
              "f(x=1)", "f(*xs)", "f(**xs)", "x := 1",
@@ -304,6 +353,7 @@ int main() {
         expressions();
         list_comprehensions();
         statements();
+        import_statements();
         nesting_limits();
         errors();
         std::cout << "parser tests passed\n";

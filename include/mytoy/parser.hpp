@@ -1,6 +1,7 @@
 #pragma once
 
 #include "lexer.hpp"
+#include "imports.hpp"
 
 #include <initializer_list>
 #include <stdexcept>
@@ -27,6 +28,9 @@ class Parser {
     std::size_t loop_depth_ = 0;
     std::size_t function_depth_ = 0;
     std::size_t recursion_depth_ = 0;
+    std::size_t suite_depth_ = 0;
+    bool future_allowed_ = true;
+    bool seen_module_statement_ = false;
 
     struct DepthGuard {
         std::size_t& depth;
@@ -61,7 +65,7 @@ class Parser {
         ++position_;
     }
     [[nodiscard]] static bool reserved(std::string_view value) {
-        // Soft keywords (match, case, type) remain legal identifiers.
+        // Soft keywords (match, case, type, lazy) remain legal identifiers.
         for (auto word : {"False", "None", "True", "and", "as", "assert", "async", "await",
                           "break", "class", "continue", "def", "del", "elif", "else", "except",
                           "finally", "for", "from", "global", "if", "import", "in", "is",
@@ -252,6 +256,17 @@ class Parser {
     }
 
     [[nodiscard]] Node simple_statement() {
+        if (at("import") || at("from") ||
+            (at("lazy") && position_ + 1 < tokens_.size() &&
+             tokens_[position_ + 1].kind == "name" &&
+             (tokens_[position_ + 1].text == "import" ||
+              tokens_[position_ + 1].text == "from"))) {
+            auto node = parse_import<Node>(tokens_, position_, function_depth_ != 0);
+            if (node.kind == "from_import" && node.children[0].token.text == "__future__" &&
+                (suite_depth_ != 0 || !future_allowed_))
+                fail("future imports must occur at the beginning of the module");
+            return checked(std::move(node));
+        }
         if (at("pass") || at("break") || at("continue")) {
             if (!at("pass") && loop_depth_ == 0) fail("loop control outside a loop");
             auto token = take();
@@ -288,11 +303,23 @@ class Parser {
         auto token = value.token;
         return checked({"expr", std::move(token), {std::move(value)}});
     }
+    void append_simple(std::vector<Node>& statements) {
+        auto node = simple_statement();
+        if (suite_depth_ == 0) {
+            bool const future = node.kind == "from_import" &&
+                                node.children[0].token.text == "__future__";
+            bool const docstring = !seen_module_statement_ && node.kind == "expr" &&
+                                   node.children[0].kind == "string";
+            if (!future && !docstring) future_allowed_ = false;
+            seen_module_statement_ = true;
+        }
+        statements.push_back(std::move(node));
+    }
     void simple_line(std::vector<Node>& statements) {
-        statements.push_back(simple_statement());
+        append_simple(statements);
         while (accept(";")) {
             if (kind("newline") || kind("eof")) break;
-            statements.push_back(simple_statement());
+            append_simple(statements);
         }
         if (kind("newline")) {
             (void)take();
@@ -301,6 +328,7 @@ class Parser {
         }
     }
     [[nodiscard]] Node suite() {
+        DepthGuard suite_guard(suite_depth_);
         auto token = expect(":");
         Node result{"block", std::move(token), {}};
         if (!kind("newline")) {
@@ -390,6 +418,10 @@ class Parser {
     void statement(std::vector<Node>& statements) {
         check_depth();
         DepthGuard guard(recursion_depth_);
+        if (suite_depth_ == 0 && (at("if") || at("while") || at("for") || at("def"))) {
+            future_allowed_ = false;
+            seen_module_statement_ = true;
+        }
         if (at("if")) {
             statements.push_back(if_statement());
         } else if (at("while")) {
