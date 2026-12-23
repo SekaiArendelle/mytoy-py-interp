@@ -222,7 +222,7 @@ print(xs)
 )", "[1, 2, 3]\n[1, 2, 3]\n");
 
     expect_error("later target is local even before its clause",
-                 "y = 9\nprint([y for x in [1] if y for y in [2]])\n");
+                 "y = 9\nprint([y for x in [1] if y for y in [2]])\n", "unbound");
 
     expect_error("new target does not leak",
                  "result = [item for item in [1]]\nprint(item)\n");
