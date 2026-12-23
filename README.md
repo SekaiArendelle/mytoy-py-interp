@@ -48,11 +48,15 @@ read-only as a syntax reference.
 - `def`, recursion, nested functions, and `return` with or without a value.
   User-defined functions accept positional and explicit keyword arguments.
   Calls can unpack iterables into positional arguments, e.g. `print(*xs, *range(3))`.
-  The interpreter limits unpacked arguments to 1,000,000 per call.
+  Calls also unpack dictionaries into keyword arguments, e.g. `scale(3, **options)`.
+  Keys must be strings. Duplicate keywords are errors, not replacements.
+  The interpreter limits unpacked arguments to 1,000,000 per call across `*` and `**`.
   For `def scale(x, /, factor=2): return x * factor`, `scale(3, factor=4)`
   works, but `x` must be positional. `*args` collects extra positional arguments
   in a tuple. Parameters following `*args` or a bare `*` are keyword-only,
   as in `def scale(x, /, *, factor=2): return x * factor`.
+  A final `**kwargs` collects unmatched keywords in a fresh dictionary in call order,
+  including names that match positional-only parameters.
   Defaults are evaluated left to right
   when the definition runs, so calls that omit a mutable default share it.
 - Syntax checking of `import`, `from ... import`, and Python 3.15
@@ -69,8 +73,7 @@ Floating-point behavior and other runtime details are not a promise
 of CPython compatibility. Unicode identifier recognition is approximate, not
 full Unicode identifier validation or normalization.
 
-No `global`/`nonlocal`, `**kwargs` parameters, `**mapping` unpacking
-in calls, keyword arguments to built-ins,
+No `global`/`nonlocal`, keyword arguments to built-ins,
 import execution, classes, exceptions, set/dict
 comprehensions, generators, async syntax, or pattern matching yet. The lexer
 keeps each f-string or t-string as one token, including same-quote strings and
