@@ -648,6 +648,60 @@ inline std::vector<std::size_t> string_offsets(std::string const &text) {
     return offsets;
 }
 
+// Endpoints for reverse slices use index + 1, so the before-first sentinel
+// is zero rather than -1. This also keeps all length arithmetic unsigned.
+struct SlicePlan {
+    std::size_t position;
+    std::size_t count;
+    std::uint64_t stride;
+    bool reverse;
+
+    void advance() {
+        if (reverse)
+            position -= static_cast<std::size_t>(stride);
+        else
+            position += static_cast<std::size_t>(stride);
+    }
+};
+
+inline std::size_t slice_endpoint(Value const &value, std::size_t length,
+                                  bool reverse, std::size_t fallback,
+                                  Token const &token) {
+    if (std::holds_alternative<std::monostate>(value.data))
+        return fallback;
+    auto bound = integer(value, token);
+    if (bound < 0) {
+        auto magnitude = static_cast<std::uint64_t>(-(bound + 1)) + 1;
+        if (magnitude > length)
+            return 0;
+        auto position = length - static_cast<std::size_t>(magnitude);
+        return reverse ? position + 1 : position;
+    }
+    if (static_cast<std::uint64_t>(bound) >= length)
+        return length;
+    auto position = static_cast<std::size_t>(bound);
+    return reverse ? position + 1 : position;
+}
+
+inline SlicePlan slice_plan(std::size_t length, Value const &start,
+                            Value const &stop, Value const &step,
+                            Token const &token) {
+    auto increment = std::holds_alternative<std::monostate>(step.data)
+                         ? std::int64_t{1} : integer(step, token);
+    if (increment == 0)
+        fail(token, "slice step cannot be zero");
+    bool reverse = increment < 0;
+    auto stride = reverse ? static_cast<std::uint64_t>(-(increment + 1)) + 1
+                          : static_cast<std::uint64_t>(increment);
+    auto first = slice_endpoint(start, length, reverse, reverse ? length : 0, token);
+    auto last = slice_endpoint(stop, length, reverse, reverse ? 0 : length, token);
+    auto distance = reverse ? (first > last ? first - last : 0)
+                            : (last > first ? last - first : 0);
+    auto count = distance == 0 ? std::size_t{0}
+                              : static_cast<std::size_t>(1 + (distance - 1) / stride);
+    return {reverse && first != 0 ? first - 1 : first, count, stride, reverse};
+}
+
 struct Environment {
   Environment *parent = nullptr;
   std::unordered_map<std::string, Value> values;
@@ -921,6 +975,39 @@ class Interpreter {
     if (kind == "conditional")
       return truth(eval(children.at(1))) ? eval(children.at(0))
                                          : eval(children.at(2));
+    if (kind == "slice") {
+      auto object = eval(children.at(0));
+      // Evaluate every supplied expression before validating slice components.
+      auto start = children.at(1).kind == "missing" ? Value{} : eval(children[1]);
+      auto stop = children.at(2).kind == "missing" ? Value{} : eval(children[2]);
+      auto step = children.at(3).kind == "missing" ? Value{} : eval(children[3]);
+      if (auto list = std::get_if<List>(&object.data)) {
+        auto plan = slice_plan((*list)->size(), start, stop, step, token);
+        auto result = std::make_shared<std::vector<Value>>();
+        result->reserve(plan.count);
+        for (auto remaining = plan.count; remaining != 0; --remaining) {
+          result->push_back((**list)[plan.position]);
+          // Only advance when another valid position exists; even INT64_MIN
+          // strides cannot overflow or underflow the position this way.
+          if (remaining > 1)
+            plan.advance();
+        }
+        return Value(std::move(result));
+      }
+      if (auto text = std::get_if<std::string>(&object.data)) {
+        auto offsets = string_offsets(*text);
+        auto plan = slice_plan(offsets.size() - 1, start, stop, step, token);
+        std::string result;
+        for (auto remaining = plan.count; remaining != 0; --remaining) {
+          result.append(*text, offsets[plan.position],
+                        offsets[plan.position + 1] - offsets[plan.position]);
+          if (remaining > 1)
+            plan.advance();
+        }
+        return Value(std::move(result));
+      }
+      fail(token, "value cannot be sliced");
+    }
     if (kind == "index") {
       auto object = eval(children.at(0));
       auto index = integer(eval(children.at(1)), token);
