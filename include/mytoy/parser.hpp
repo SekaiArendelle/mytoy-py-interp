@@ -198,6 +198,25 @@ class Parser {
         }
         return result;
     }
+    [[nodiscard]] Node list_item() {
+        check_depth();
+        DepthGuard guard(recursion_depth_);
+        if (at("*")) {
+            auto token = take();
+            return checked({"unpack", std::move(token), {bit_or()}});
+        }
+        return expression();
+    }
+    [[nodiscard]] Node comprehension_for() {
+        auto token = expect("for");
+        std::vector<Node> children;
+        children.push_back(identifier("comprehension variable"));
+        (void)expect("in");
+        // Bare conditionals are excluded here: 'if' begins the next filter.
+        children.push_back(disjunction());
+        while (accept("if")) children.push_back(disjunction());
+        return checked({"compfor", std::move(token), std::move(children)});
+    }
     [[nodiscard]] Node atom() {
         if (kind("number") || kind("string")) {
             auto token = take();
@@ -216,10 +235,15 @@ class Parser {
             auto token = take();
             std::vector<Node> children;
             if (!at("]")) {
-                do {
-                    children.push_back(expression());
-                    if (!accept(",")) break;
-                } while (!at("]"));
+                children.push_back(list_item());
+                if (at("for")) {
+                    do {
+                        children.push_back(comprehension_for());
+                    } while (at("for"));
+                    (void)expect("]");
+                    return checked({"listcomp", std::move(token), std::move(children)});
+                }
+                while (accept(",") && !at("]")) children.push_back(list_item());
             }
             (void)expect("]");
             return checked({"list", std::move(token), std::move(children)});

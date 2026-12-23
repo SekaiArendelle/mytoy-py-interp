@@ -92,6 +92,55 @@ void expressions() {
         (void)expression(source);
 }
 
+void list_comprehensions() {
+    auto node = expression("[x*x for x in range(3) if x]");
+    check(node.kind == "listcomp" && node.children.size() == 2, "list comprehension shape");
+    check(node.token.text == "[" && node.children[0].kind == "binary", "comprehension head");
+    auto const& clause = node.children[1];
+    check(clause.kind == "compfor" && clause.token.text == "for" && clause.children.size() == 3,
+          "comprehension clause shape");
+    check(clause.children[0].kind == "name" && clause.children[0].token.text == "x" &&
+          clause.children[1].kind == "call" && clause.children[2].token.text == "x",
+          "target iterable and filter order");
+
+    node = expression("[*xs for xs in groups]");
+    check(node.children[0].kind == "unpack" && node.children[0].token.text == "*" &&
+          node.children[0].children.size() == 1 &&
+          node.children[0].children[0].token.text == "xs", "PEP 798 unpacked head");
+    check(node.children[1].children.size() == 2, "unfiltered clause");
+    node = expression("[x + y for x in xs if x if x > 1 for y in ys if y]");
+    check(node.children.size() == 3 && node.children[1].children.size() == 4 &&
+          node.children[2].children.size() == 3, "multiple clauses and filters");
+    check(node.children[1].children[3].kind == "compare" &&
+          node.children[2].children[0].token.text == "y", "clause association");
+
+    node = expression("[*xs, 1, *ys,]");
+    check(node.kind == "list" && node.children.size() == 3 &&
+          node.children[0].kind == "unpack" && node.children[1].kind == "number" &&
+          node.children[2].kind == "unpack", "ordinary list unpacking");
+    for (auto source : {
+             "[x for x in xs]", "[x if x else 0 for x in xs]",
+             "[x for x in (xs if flag else ys) if (a if b else c)]",
+             "[*xs + ys for xs in groups if xs or ys]",
+             "[*(xs if flag else ys)]", "[*xs | ys, 1]",
+             "[[y for y in x] for x in xs]", "[x for x in [y for y in ys]]",
+             "[*[y for y in ys] for ys in groups]",
+             "[x for x in xs if x in ys if not x == 2]",
+             "[x\n for x in xs\n if x\n]"})
+        (void)expression(source);
+
+    for (auto source : {
+             "[*]", "[**xs]", "[*xs if flag else ys]", "[x for]", "[x for x]",
+             "[x for x in]", "[x for x in xs if]", "[x for x in xs if if x]",
+             "[x for x in xs,]", "[x, for x in xs]", "[x, y for y in ys]",
+             "[x for x in xs, y]", "[x for x in xs if y else z]",
+             "[x for x in xs if y,]", "[x for x in xs for]",
+             "[x for True in xs]", "[x for __debug__ in xs]",
+             "[x for x, y in xs]", "[x for (x) in xs]", "[x for x[0] in xs]",
+             "[x for *x in xs]", "[x async for x in xs]"})
+        rejects(source);
+}
+
 void statements() {
     check(mytoy::parse("").children.empty(), "empty module");
     check(mytoy::parse("\n# comment\n").children.empty(), "blank module");
@@ -194,6 +243,22 @@ void nesting_limits() {
     for (int i = 0; i < 1000; ++i) wide += "1,";
     wide += ")";
     check(expression(wide).children.size() == 1001, "wide calls remain accepted");
+
+    std::string comprehension = "x";
+    for (int i = 0; i < 300; ++i) {
+        comprehension = "[*" + comprehension + " for x in xs]";
+        if (i == 9) (void)expression(comprehension);
+    }
+    rejects_nesting(comprehension);
+    std::string deep_iterable = "x";
+    for (int i = 0; i < 300; ++i) deep_iterable += "()";
+    rejects_nesting("[x for x in " + deep_iterable + "]");
+    rejects_nesting("[x for x in xs if " + deep_iterable + "]");
+
+    std::string clauses = "[x";
+    for (int i = 0; i < 1000; ++i) clauses += " for x in xs if x";
+    clauses += "]";
+    check(expression(clauses).children.size() == 1001, "wide comprehensions remain accepted");
 }
 
 void errors() {
@@ -220,7 +285,7 @@ void errors() {
              "import sys", "from x import y", "try: pass", "raise x", "del x", "assert x",
              "lambda: 1", "await f()", "yield 1", "async def f(): pass",
              "()", "(1, 2)", "1, 2", "{}", "{1, 2}", "a.b", "a[1:2]", "a[]",
-             "f(x=1)", "f(*xs)", "f(**xs)", "[x for x in xs]", "x := 1",
+             "f(x=1)", "f(*xs)", "f(**xs)", "x := 1",
              "[1,,2]", "f(,)", "1 +", "not", "a not b", "a is not", "a if b",
              "a if else c", "a if b else", "if: pass", ";", "x;;y", "'a' 'b'"}) {
         rejects(source);
@@ -237,6 +302,7 @@ void errors() {
 int main() {
     try {
         expressions();
+        list_comprehensions();
         statements();
         nesting_limits();
         errors();
