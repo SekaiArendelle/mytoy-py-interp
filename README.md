@@ -149,11 +149,19 @@ The [Fibonacci example](examples/fibonacci.py) prints the first ten numbers:
 
 ## Layout
 
+The CMake target `mytoy` is a static library. Link it with
+`target_link_libraries(your_target PRIVATE mytoy)` to inherit the include path
+and C++23 requirement. Include the header for each entry point you use:
+`mytoy/lexer.hpp` for `lex`, `mytoy/parser.hpp` for `parse`, or `mytoy/runtime.hpp`
+for `run`. The CLI and tests link the same compiled implementation.
+
 | Path | Purpose |
 |------|---------|
-| `include/mytoy/lexer.hpp` | Tokens, source locations, and indentation |
-| `include/mytoy/parser.hpp` | Syntax tree and parser |
-| `include/mytoy/runtime.hpp` | Values, evaluation, and built-ins |
+| `include/mytoy/` | Entry points, token and syntax tree types, import and range helpers |
+| `src/lexer.cpp` | Tokenization, source locations, and indentation |
+| `src/parser.cpp` | Parsing and syntax validation |
+| `src/interpreter.hpp` | Private value types and interpreter state |
+| `src/runtime.cpp` | Evaluation, operators, and built-ins |
 | `cli/` | Command-line entry point |
 | `tests/` | Standalone C++ tests and CLI checks |
 | `examples/` | Programs within the supported subset |
