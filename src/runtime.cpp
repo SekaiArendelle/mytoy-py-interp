@@ -1094,6 +1094,14 @@ void reject_cycle(Value const &object, std::vector<Value> const &values, Token c
   }
 }
 
+std::string_view set_operator(std::string_view name) {
+  if (name == "union" || name == "update") return "|";
+  if (name == "intersection" || name == "intersection_update") return "&";
+  if (name == "difference" || name == "difference_update") return "-";
+  if (name == "symmetric_difference" || name == "symmetric_difference_update") return "^";
+  return {};
+}
+
 bool is_set_relation(std::string_view name) {
   return name == "issubset" || name == "issuperset" || name == "isdisjoint";
 }
@@ -1111,7 +1119,8 @@ Value attribute(Value receiver, Token const &token) {
                      name == "pop" || name == "setdefault" || name == "update" ||
                      name == "clear" || name == "copy" || name == "popitem";
   bool set_method = name == "add" || name == "remove" || name == "discard" ||
-                    name == "pop" || name == "clear" || name == "copy" || is_set_relation(name);
+                    name == "pop" || name == "clear" || name == "copy" ||
+                    is_set_relation(name) || !set_operator(name).empty();
   if ((list_method && std::holds_alternative<List>(receiver.data)) ||
       (dict_method && std::holds_alternative<Dict>(receiver.data)) ||
       (set_method && std::holds_alternative<Set>(receiver.data)))
@@ -1690,6 +1699,80 @@ bool Interpreter::set_relation(BoundMethod const &method, std::vector<Value> &ar
   return true;
 }
 
+Value Interpreter::set_algebra(BoundMethod const &method, std::vector<Value> &args,
+                               Token const &token) {
+  auto op = set_operator(method.name);
+  if (op == "^" && args.size() != 1)
+    fail(token, method.name + " expects exactly one argument");
+  bool mutate = method.name.ends_with("update");
+  auto const &original = std::get<Set>(method.receiver.data);
+  auto result = original;
+  if (!mutate && (args.empty() || op == "|" || op == "-"))
+    result = std::make_shared<SetStorage>(*original);
+  for (auto &source : args) {
+    auto rhs = std::get_if<Set>(&source.data);
+    if (op == "|" || op == "^") {
+      if (op == "|" && !mutate) {
+        extend_set(*result, std::move(source), token);
+        continue;
+      }
+      SetStorage unique;
+      if (!rhs) extend_set(unique, std::move(source), token);
+      auto const &operand = rhs ? **rhs : unique;
+      if (op == "^") {
+        result = set_operation(op, *result, operand, token);
+      } else if (!rhs || *rhs != result) {
+        reject_cycle(method.receiver, operand.items, token);
+        for (auto const &item : operand.items) insert_item(*result, item, token);
+      }
+      continue;
+    }
+    // Probe the smaller side without enumerating a potentially enormous range.
+    if (auto range = std::get_if<Range>(&source.data); range && range->size() > result->items.size()) {
+      auto filtered = std::make_shared<SetStorage>();
+      for (auto const &item : result->items) {
+        bool present = comparison("in", item, source, token);
+        if (op == "-" && !present) insert_item(*filtered, item, token);
+        if (op == "&" && present) {
+          // Iterable intersection keeps the matching element from the iterable.
+          auto n = integral(item) ? integer(item, token)
+                                  : static_cast<std::int64_t>(std::get<double>(item.data));
+          insert_item(*filtered, Value(n), token);
+        }
+      }
+      if (op == "-") *result = std::move(*filtered);
+      else result = std::move(filtered);
+    } else if (op == "&" && rhs) {
+      result = set_operation(op, *result, **rhs, token);
+    } else if (op == "-" && rhs && *rhs == result) {
+      *result = SetStorage{};
+    } else {
+      Cursor cursor(std::move(source), token);
+      Value item;
+      if (op == "&") {
+        auto matches = std::make_shared<SetStorage>();
+        while (cursor.next(item)) {
+          if (!set_contains(*result, item, item_hash(item, token), token)) continue;
+          insert_item(*matches, std::move(item), token);
+          if (matches->items.size() == result->items.size()) break;
+        }
+        result = std::move(matches);
+      } else {
+        while (cursor.next(item)) {
+          validate_key(item, token);
+          erase_item(*result, item, true, token);
+        }
+      }
+    }
+  }
+  if (!mutate) return Value(std::move(result));
+  if (result != original) {
+    reject_cycle(method.receiver, result->items, token);
+    *original = std::move(*result);
+  }
+  return Value{};
+}
+
 void Interpreter::add_set_item(SetStorage &set, Node const &item) {
   if (item.kind == "unpack")
     extend_set(set, eval(item.children.at(0)), item.token);
@@ -1990,13 +2073,14 @@ Value Interpreter::eval(Node const &node) {
     if (auto function = std::get_if<std::shared_ptr<Function>>(&callee.data))
       return call(**function, args, keywords, token);
     if (auto method = std::get_if<Method>(&callee.data)) {
-      if ((*method)->name == "update") {
+      if ((*method)->name == "update" && std::holds_alternative<Dict>((*method)->receiver.data)) {
         apply_entries((*method)->receiver, args, keywords, token);
         return Value{};
       }
       if (!keywords.empty())
         fail(token, "keyword arguments are not supported for this method");
       if (is_set_relation((*method)->name)) return Value(set_relation(**method, args, token));
+      if (!set_operator((*method)->name).empty()) return set_algebra(**method, args, token);
       if ((*method)->name == "fromkeys") return from_keys(args, token);
       return call_method(**method, args, token);
     }

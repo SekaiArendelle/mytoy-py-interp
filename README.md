@@ -23,6 +23,11 @@ read-only as a syntax reference.
   A range passed to `set` or unpacked directly into a set is limited to 1,000,000
   items. Sets support union (`|`), intersection (`&`), difference (`-`), symmetric
   difference (`^`), their in-place forms, and subset/superset comparisons.
+  `union`, `intersection` and `difference` accept zero or more iterables;
+  `symmetric_difference` takes exactly one. These return new sets. Their
+  in-place counterparts `update`, `intersection_update`, `difference_update` and
+  `symmetric_difference_update` return `None`. Union and symmetric difference
+  (including updates) limit each range input to 1,000,000 items.
   `remove(value)` fails on a missing element; `discard(value)` ignores it.
   `pop()` removes and returns an arbitrary element or fails if the set is empty.
   `clear()` empties the set in place and `copy()` returns a shallow copy.
