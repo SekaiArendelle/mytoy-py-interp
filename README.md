@@ -23,12 +23,16 @@ read-only as a syntax reference.
   yields keys in insertion order. Equal keys replace the value without moving
   the original key. Displays can unpack dictionaries from left to right:
   `{**defaults, **options, 'verbose': True}`. Lookup currently uses a linear
-  scan. Dictionary mutation and `dict()` are not implemented.
+  scan. Updating values during iteration is allowed, but changing the number
+  of keys raises an error on the next iteration. No `dict()` constructor yet.
 - Arithmetic, bitwise and Boolean operators, chained comparisons, membership,
   identity tests, and conditional expressions. `is` tracks aliases, not equality;
   the interpreter does not emulate CPython literal pooling or small-integer caching.
-- Assignment to names, including chained assignment (`a = b = []`) and augmented
-  assignment (`total += item`). Chained assignment evaluates the right side once.
+- Assignment to names, list elements and dictionary entries, including chained
+  assignment (`a = b = []`) and augmented assignment (`counts[key] += 1`).
+  Chained assignment evaluates the right side once. Augmented assignment
+  evaluates the container and key once, before the right side. Mutations that
+  create cyclic lists or dictionaries are rejected.
 - Tuple and list unpacking in assignments, including swaps (`a, b = b, a`) and
   nested targets (`[key, (first, *rest)] = record`). Each level accepts at most
   one starred target, which receives a new list (at most 1,000,000 items).
