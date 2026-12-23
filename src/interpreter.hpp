@@ -91,6 +91,8 @@ class Interpreter {
   Value call(Function const &function, std::vector<Value> &args,
              Keywords &keywords, Token const &token);
   std::vector<Value> iterable(Value const &value, Token const &token);
+  void add_entry(Dictionary &dict, Node const &entry);
+  Value comprehension(Node const &node);
   Value eval(Node const &node);
   Flow exec(Node const &node, bool in_loop = false);
 

@@ -1143,6 +1143,93 @@ std::vector<Value> Interpreter::iterable(Value const &value, Token const &token)
   fail(token, "value is not iterable");
 }
 
+void Interpreter::add_entry(Dictionary &dict, Node const &entry) {
+  auto first = eval(entry.children.at(0));
+  if (entry.kind == "pair") {
+    auto value = eval(entry.children.at(1));
+    set_entry(dict, std::move(first), std::move(value), entry.token);
+    return;
+  }
+  auto mapping = std::get_if<Dict>(&first.data);
+  if (!mapping)
+    fail(entry.token, "dictionary unpacking requires a mapping");
+  auto const &source = **mapping;
+  if (dict.keys.empty()) {
+    dict = source;
+    return;
+  }
+  for (std::size_t i = 0; i < source.keys.size(); ++i)
+    set_entry(dict, source.keys[i], source.values[i], entry.token);
+}
+
+Value Interpreter::comprehension(Node const &node) {
+  auto const &children = node.children;
+  auto const &token = node.token;
+  if (children.size() < 2 || (children[0].kind == "unpack" &&
+                              children[0].children.size() != 1))
+    fail(token, "malformed comprehension");
+  Environment local;
+  local.parent = scope_;
+  for (std::size_t i = 1; i < children.size(); ++i) {
+    auto const &generator = children[i];
+    if (generator.kind != "compfor" || generator.children.size() < 2)
+      fail(generator.token, "malformed comprehension clause");
+    validate_assignment_target(generator.children[0]);
+    collect_target_locals(generator.children[0], local);
+  }
+  std::vector<Cursor> cursors;
+  cursors.reserve(children.size() - 1);
+  // Only the outermost iterable is evaluated in the enclosing scope.
+  cursors.emplace_back(eval(children[1].children[1]), children[1].token);
+  auto *previous = scope_;
+  scope_ = &local;
+  struct ScopeGuard {
+    Interpreter &self;
+    Environment *previous;
+    ~ScopeGuard() { self.scope_ = previous; }
+  } guard{*this, previous};
+  List result;
+  Dict dict;
+  if (node.kind == "dictcomp")
+    dict = std::make_shared<Dictionary>();
+  else
+    result = std::make_shared<std::vector<Value>>();
+  while (!cursors.empty()) {
+    auto const &generator = children[cursors.size()];
+    Value value;
+    if (!cursors.back().next(value)) {
+      cursors.pop_back();
+      continue;
+    }
+    assign_target(generator.children[0], value);
+    bool accepted = true;
+    for (std::size_t i = 2; i < generator.children.size(); ++i) {
+      if (!truth(eval(generator.children[i]))) {
+        accepted = false;
+        break;
+      }
+    }
+    if (!accepted)
+      continue;
+    if (cursors.size() + 1 < children.size()) {
+      auto const &next = children[cursors.size() + 1];
+      cursors.emplace_back(eval(next.children[1]), next.token);
+      continue;
+    }
+    auto const &head = children[0];
+    if (dict) {
+      add_entry(*dict, head);
+    } else if (head.kind == "unpack") {
+      Cursor unpacked(eval(head.children[0]), head.token);
+      while (unpacked.next(value))
+        result->push_back(std::move(value));
+    } else {
+      result->push_back(eval(head));
+    }
+  }
+  return dict ? Value(std::move(dict)) : Value(std::move(result));
+}
+
 Value Interpreter::eval(Node const &node) {
   auto const &token = node.token;
   auto const &children = node.children;
@@ -1162,24 +1249,8 @@ Value Interpreter::eval(Node const &node) {
     return string_literal(token);
   if (kind == "dict") {
     auto dict = std::make_shared<Dictionary>();
-    for (auto const &entry : children) {
-      auto first = eval(entry.children.at(0));
-      if (entry.kind == "pair") {
-        auto value = eval(entry.children.at(1));
-        set_entry(*dict, std::move(first), std::move(value), entry.token);
-        continue;
-      }
-      auto mapping = std::get_if<Dict>(&first.data);
-      if (!mapping)
-        fail(entry.token, "dictionary unpacking requires a mapping");
-      auto const &source = **mapping;
-      if (dict->keys.empty()) {
-        *dict = source;
-        continue;
-      }
-      for (std::size_t i = 0; i < source.keys.size(); ++i)
-        set_entry(*dict, source.keys[i], source.values[i], entry.token);
-    }
+    for (auto const &entry : children)
+      add_entry(*dict, entry);
     return Value(std::move(dict));
   }
   if (kind == "list" || kind == "tuple") {
@@ -1196,64 +1267,8 @@ Value Interpreter::eval(Node const &node) {
     }
     return sequence_result(std::move(result), kind == "tuple");
   }
-  if (kind == "listcomp") {
-    if (children.size() < 2 || (children[0].kind == "unpack" &&
-                                children[0].children.size() != 1))
-      fail(token, "malformed list comprehension");
-    Environment local;
-    local.parent = scope_;
-    for (std::size_t i = 1; i < children.size(); ++i) {
-      auto const &generator = children[i];
-      if (generator.kind != "compfor" || generator.children.size() < 2)
-        fail(generator.token, "malformed comprehension clause");
-      validate_assignment_target(generator.children[0]);
-      collect_target_locals(generator.children[0], local);
-    }
-    std::vector<Cursor> cursors;
-    cursors.reserve(children.size() - 1);
-    // Only the outermost iterable is evaluated in the enclosing scope.
-    cursors.emplace_back(eval(children[1].children[1]), children[1].token);
-    auto *previous = scope_;
-    scope_ = &local;
-    struct ScopeGuard {
-      Interpreter &self;
-      Environment *previous;
-      ~ScopeGuard() { self.scope_ = previous; }
-    } guard{*this, previous};
-    auto result = std::make_shared<std::vector<Value>>();
-    while (!cursors.empty()) {
-      auto const &generator = children[cursors.size()];
-      Value value;
-      if (!cursors.back().next(value)) {
-        cursors.pop_back();
-        continue;
-      }
-      assign_target(generator.children[0], value);
-      bool accepted = true;
-      for (std::size_t i = 2; i < generator.children.size(); ++i) {
-        if (!truth(eval(generator.children[i]))) {
-          accepted = false;
-          break;
-        }
-      }
-      if (!accepted)
-        continue;
-      if (cursors.size() + 1 < children.size()) {
-        auto const &next = children[cursors.size() + 1];
-        cursors.emplace_back(eval(next.children[1]), next.token);
-        continue;
-      }
-      auto const &head = children[0];
-      if (head.kind == "unpack") {
-        Cursor unpacked(eval(head.children[0]), head.token);
-        while (unpacked.next(value))
-          result->push_back(std::move(value));
-      } else {
-        result->push_back(eval(head));
-      }
-    }
-    return Value(result);
-  }
+  if (kind == "listcomp" || kind == "dictcomp")
+    return comprehension(node);
   if (kind == "unary") {
     if (token.text == "-" && children.at(0).kind == "number")
       return number(children[0].token, true);
