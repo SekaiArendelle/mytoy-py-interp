@@ -1,0 +1,91 @@
+#include "mytoy/runtime.hpp"
+
+#include <exception>
+#include <iostream>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+
+namespace {
+int failures = 0;
+
+void output(std::string_view label, std::string_view source,
+            std::string_view expected) {
+    std::ostringstream out;
+    try {
+        mytoy::run(source, out);
+        if (out.str() == expected)
+            return;
+        std::cerr << label << ": expected:\n" << expected
+                  << "actual:\n" << out.str();
+    } catch (std::exception const& error) {
+        std::cerr << label << ": unexpected exception: " << error.what() << '\n';
+    }
+    ++failures;
+}
+
+void overflow(std::string_view source) {
+    std::ostringstream out;
+    try {
+        mytoy::run(source, out);
+    } catch (std::runtime_error const& error) {
+        if (std::string_view{error.what()}.find("overflow") != std::string_view::npos)
+            return;
+        std::cerr << "Unexpected diagnostic: " << error.what() << '\n';
+    } catch (std::exception const& error) {
+        std::cerr << "Unexpected exception: " << error.what() << '\n';
+    }
+    ++failures;
+    std::cerr << "Expected integer overflow: " << source;
+}
+} // namespace
+
+int main() {
+    output("decimal exponents",
+           "print(1e0, 1E+2, 125e-2, .5e1, 5.e-1)\n",
+           "1.0 100.0 1.25 5.0 0.5\n");
+    output("underflow preserves sign",
+           "print(1e-324, -1e-324, +1e-9999, -1e-9999)\n"
+           "print(1e-999999999999999999999999999999, "
+           "-1e-999999999999999999999999999999)\n",
+           "0.0 -0.0 0.0 -0.0\n0.0 -0.0\n");
+    output("overflow preserves sign",
+           "print(1e309, -1e309, +1e9999, -1e9999)\n"
+           "print(1e999999999999999999999999999999, "
+           "-1e999999999999999999999999999999)\n",
+           "inf -inf inf -inf\ninf -inf\n");
+    output("subnormal rounding",
+           "print(2.4703282292062327e-324, -2.4703282292062327e-324)\n"
+           "print(2.4703282292062328e-324 == 5e-324, 4e-324 == 5e-324)\n"
+           "print(7e-324 == 5e-324, 8e-324 == 1e-323)\n"
+           "print(-2.4703282292062328e-324 == -5e-324)\n",
+           "0.0 -0.0\nTrue True\nTrue True\nTrue\n");
+    output("finite overflow boundary",
+           "print(1.7976931348623157e308 < 1e309)\n"
+           "print(1.7976931348623159e308, -1.7976931348623159e308)\n",
+           "True\ninf -inf\n");
+    output("zero with huge exponent",
+           "print(0e999999999999999999999999999999, "
+           "-0e999999999999999999999999999999)\n"
+           "print(0.000E-999999999999999999999999999999, "
+           "-0.000E-999999999999999999999999999999)\n",
+           "0.0 -0.0\n0.0 -0.0\n");
+
+    std::string zeros(500, '0');
+    output("significand outweighs exponent",
+           "print(1" + zeros + "e-100, ." + zeros + "1e100)\n", "inf 0.0\n");
+    output("NaN identity differs from numeric equality",
+           "x = 1e400 - 1e400\ny = -x\n"
+           "print(x, x is x, x == x, x is y)\n"
+           "print(x in [x], x in (y,), [x] == [x], (x, 1) < (x, 2))\n",
+           "nan True False False\nTrue False True True\n");
+    output("integer limits unchanged",
+           "print(9223372036854775807, -9223372036854775808)\n",
+           "9223372036854775807 -9223372036854775808\n");
+    overflow("print(9223372036854775808)\n");
+    overflow("print(-9223372036854775809)\n");
+    overflow("print(9223372036854775807 + 1)\n");
+    overflow("print(-9223372036854775808 - 1)\n");
+    return failures == 0 ? 0 : 1;
+}
