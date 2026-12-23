@@ -13,10 +13,11 @@ void output(std::string_view source, std::string_view expected) {
     std::ostringstream out;
     try {
         mytoy::run(source, out);
-        if (out.str() == expected) return;
-        std::cerr << "Output mismatch for:\n" << source << "\nExpected: " << expected
-                  << "Actual: " << out.str() << '\n';
-    } catch (std::exception const& error) {
+        if (out.str() == expected)
+            return;
+        std::cerr << "Output mismatch for:\n"
+                  << source << "\nExpected: " << expected << "Actual: " << out.str() << '\n';
+    } catch (std::exception const &error) {
         std::cerr << "Unexpected exception for:\n" << source << "\n" << error.what() << '\n';
     }
     ++failures;
@@ -27,13 +28,14 @@ void error(std::string_view source, std::string_view message = {}) {
     try {
         mytoy::run(source, out);
         std::cerr << "Expected error for:\n" << source << '\n';
-    } catch (std::runtime_error const& ex) {
+    } catch (std::runtime_error const &ex) {
         std::string_view diagnostic = ex.what();
         // Both parser and runtime diagnostics must contain a source location.
         bool has_line = diagnostic.find_first_of("0123456789") != std::string_view::npos;
-        if (has_line && diagnostic.find(message) != std::string_view::npos) return;
+        if (has_line && diagnostic.find(message) != std::string_view::npos)
+            return;
         std::cerr << "Unhelpful diagnostic: " << diagnostic << '\n';
-    } catch (std::exception const& ex) {
+    } catch (std::exception const &ex) {
         std::cerr << "Wrong exception type: " << ex.what() << '\n';
     }
     ++failures;
@@ -46,41 +48,49 @@ int main() {
            "\nNone True False 1 1.5 hello\n");
     output("x = 7\ny = x * 2 + 1\nprint(x, y)\n", "7 15\n");
     output("print(2 ** 3 ** 2, -2 ** 2, (-2) ** 2, 2 ** -2)\n", "512 -4 4 0.25\n");
-    output("print(-7 // 3, 7 // -3, -7 // -3, -7 % 3, 7 % -3, -7 % -3)\n",
-           "-3 -3 2 2 -2 -1\n");
+    output("print(-7 // 3, 7 // -3, -7 // -3, -7 % 3, 7 % -3, -7 % -3)\n", "-3 -3 2 2 -2 -1\n");
     output("print(-7.0 // 3, 7.0 // -3, -7.0 % 3, 7.0 % -3)\n", "-3.0 -3.0 2.0 -2.0\n");
     output("print(1.0 // 0.1, 1.0 % 0.1, -0.0 // 3, 0.0 % -3)\n",
            "9.0 0.09999999999999995 -0.0 -0.0\n");
     output("print(True + True, True * 4, +True, -False, ~True, ~0)\n", "2 4 1 0 -2 -1\n");
     output("print(5 & 3, 5 | 2, 5 ^ 1, 1 << 4, -3 >> 1, -3 >> 100)\n", "1 7 4 16 -2 -1\n");
     output("print(0 and missing, 3 or missing, [] or 'yes', [1] and 8)\n"
-           "print(not [], not None, not 0.0, not '')\n", "0 3 yes 8\nTrue True True True\n");
+           "print(not [], not None, not 0.0, not '')\n",
+           "0 3 yes 8\nTrue True True True\n");
     output("print(1 < 2 <= 2 != 5, 3 < 2 < missing, False == 0, True == 1.0)\n",
            "True False True True\n");
     output("print(9007199254740993 == 9007199254740992.0)\n"
            "print(9007199254740993 > 9007199254740992.0)\n"
            "print(9223372036854775807 < 9223372036854775808.0)\n"
-           "print(-9223372036854775808 == -9223372036854775808.0)\n", "False\nTrue\nTrue\nTrue\n");
+           "print(-9223372036854775808 == -9223372036854775808.0)\n",
+           "False\nTrue\nTrue\nTrue\n");
     output("print('ab' + 'cd', 'x' * 3, 2 * 'y', 'x' * -1)\n", "abcd xxx yy \n");
     output("a = [1, 'x', [None, True]]\nprint(a, a[-1][-1], len(a), len('abc'))\n"
-           "print([1] + [2], [3] * 2, 2 * [], [] * -1)\n", "[1, 'x', [None, True]] True 3 3\n[1, 2] [3, 3] [] []\n");
+           "print([1] + [2], [3] * 2, 2 * [], [] * -1)\n",
+           "[1, 'x', [None, True]] True 3 3\n[1, 2] [3, 3] [] []\n");
     output("print([1, [2]] == [True, [2.0]], [1] < [1, 0], 'ab' < 'b')\n"
            "a = [1]\nb = a\nprint(a is b, a is [1], None is None, None is not False)\n"
            "print(1 in [True], 3 not in [1, 2], 'bc' in 'abcd', '' in '')\n",
            "True True True\nTrue False True True\nTrue True True True\n");
     output("print(1 if True else missing, missing if False else 2)\n", "1 2\n");
-    output("print('a\\nb', r'a\\nb', '\\x41\\u0042\\U00000043', '\\101')\n",
-           "a\nb a\\nb ABC A\n");
+    output("print('a\\nb', r'a\\nb', '\\x41\\u0042\\U00000043', '\\101')\n", "a\nb a\\nb ABC A\n");
     output("print(len('\\u00e9\\U0001f600'), '\\u00e9x'[0], 'x\\U0001f600'[-1])\n",
            "2 \xc3\xa9 \xf0\x9f\x98\x80\n");
     output("print(0xff, 0b101, 0o77, 1_000, 1e2, .25)\n", "255 5 63 1000 100.0 0.25\n");
+    output("print(1e6, 1e15, 1e16, 1e-4, 1e-5, -0.0)\n",
+           "1000000.0 1000000000000000.0 1e+16 0.0001 1e-05 -0.0\n");
+    output("print(['it\\'s', '\\x00', '\\t'])\n", "[\"it's\", '\\x00', '\\t']\n");
     output("f = print\ng = len\nf(g([1, 2]))\n", "2\n");
     output("i = 0\ntotal = 0\nwhile i < 5:\n    i = i + 1\n    if i == 2:\n        continue\n"
-           "    total = total + i\nelse:\n    print(total)\n", "13\n");
+           "    total = total + i\nelse:\n    print(total)\n",
+           "13\n");
     output("i = 0\nwhile i < 2:\n    i = i + 1\n    while True:\n        break\n"
-           "    else:\n        print('bad')\nelse:\n    print(i)\n", "2\n");
+           "    else:\n        print('bad')\nelse:\n    print(i)\n",
+           "2\n");
     output("while True:\n    break\nelse:\n    print('bad')\n"
-           "if False:\n    print('bad')\nelif True:\n    pass\n    print('ok')\nelse:\n    print('bad')\n", "ok\n");
+           "if False:\n    print('bad')\nelif True:\n    pass\n    print('ok')\nelse:\n    "
+           "print('bad')\n",
+           "ok\n");
     output("print(-9223372036854775808, -0x8000000000000000)\n"
            "print(-9223372036854775808 % -1, -1 << 63, -9223372036854775808 >> 63)\n",
            "-9223372036854775808 -9223372036854775808\n0 -9223372036854775808 -1\n");
@@ -128,7 +138,9 @@ int main() {
     // Every run owns a fresh global namespace.
     output("x = 1\n", "");
     error("print(x)\n", "undefined name");
-    if (failures) std::cerr << failures << " runtime checks failed\n";
-    else std::cout << "Runtime checks passed\n";
+    if (failures)
+        std::cerr << failures << " runtime checks failed\n";
+    else
+        std::cout << "Runtime checks passed\n";
     return failures ? 1 : 0;
 }
