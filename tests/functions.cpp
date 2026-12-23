@@ -127,6 +127,66 @@ else:
     print("empty")
 )", "4\n1\n7\nsum 12\nempty\n");
 
+    expect_output("trailing defaults and positional overrides", R"(def combine(a, b=20, c=30):
+    print(a, b, c)
+combine(1)
+combine(1, 2)
+combine(1, 2, 3)
+def optional(x=7):
+    return x
+print(optional(), optional(9))
+)", "1 20 30\n1 2 30\n1 2 3\n7 9\n");
+
+    expect_output("defaults evaluate once at definition time left to right", R"(def mark(x):
+    print(x)
+    return x
+seed = 10
+def capture(seed=mark(seed), second=mark(seed + 1)):
+    print(seed, second)
+print("defined")
+seed = 99
+capture()
+capture()
+)", "10\n11\ndefined\n10 11\n10 11\n");
+
+    expect_output("defaults see previous function name binding", R"(def target():
+    return 42
+def target(previous=target):
+    return previous()
+print(target(), target())
+)", "42 42\n");
+
+    expect_output("nested defaults capture enclosing definition-time values", R"(def outer(value):
+    def inner(value=value + 1):
+        return value
+    value = 100
+    print(inner(), inner(7))
+outer(10)
+outer(20)
+)", "11 7\n21 7\n");
+
+    expect_output("mutable defaults are shared but overrides are independent", R"(def collect(value, items=[]):
+    items += [value]
+    return items
+first = collect(1)
+print(first)
+print(collect(2), first)
+other = [8]
+print(collect(3, other), other)
+print(collect(4), first)
+)", "[1]\n[1, 2] [1, 2]\n[8, 3] [8, 3]\n[1, 2, 4] [1, 2, 4]\n");
+
+    expect_output("separate definitions own distinct mutable defaults", R"(def collect(value, items=[]):
+    items += [value]
+    return items
+old = collect
+def collect(value, items=[]):
+    items += [value]
+    return items
+print(old(1), collect(2))
+print(old(3), collect(4))
+)", "[1] [2]\n[1, 3] [2, 4]\n");
+
     expect_error("return outside function", "return 1\n");
     expect_error("bare return outside function", "return\n");
     expect_error("return in top-level conditional",
@@ -137,6 +197,17 @@ else:
                  "def identity(x):\n    return x\nidentity(1, 2)\n");
     expect_error("argument to zero-parameter function",
                  "def empty():\n    pass\nempty(1)\n");
+
+    expect_error("missing required argument before defaults",
+                 "def add(a, b=2):\n    return a + b\nadd()\n");
+    expect_error("excess arguments with defaults",
+                 "def add(a, b=2):\n    return a + b\nadd(1, 2, 3)\n");
+    expect_error("excess arguments with all parameters defaulted",
+                 "def optional(x=1):\n    return x\noptional(2, 3)\n");
+    expect_error("required parameter after default",
+                 "def invalid(a=1, b):\n    pass\n");
+    expect_error("unused default still evaluates at definition time",
+                 "def unused(x=missing_default):\n    pass\n");
 
     if (failures != 0) {
         std::cerr << failures << " function/for test(s) failed\n";
