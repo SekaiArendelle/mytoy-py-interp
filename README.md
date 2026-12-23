@@ -24,7 +24,9 @@ read-only as a syntax reference.
   the original key. Displays can unpack dictionaries from left to right:
   `{**defaults, **options, 'verbose': True}`. Lookup currently uses a linear
   scan. Updating values during iteration is allowed, but changing the number
-  of keys raises an error on the next iteration. No `dict()` constructor yet.
+  of keys raises an error on the next iteration. `dict()` accepts an optional
+  dictionary or iterable of pairs, then applies keyword entries in order.
+  For example, `dict([('x', 1)], x=2, y=3)` returns `{'x': 2, 'y': 3}`.
 - Arithmetic, bitwise and Boolean operators, chained comparisons, membership,
   identity tests, and conditional expressions. `is` tracks aliases, not equality;
   the interpreter does not emulate CPython literal pooling or small-integer caching.
@@ -81,7 +83,7 @@ Floating-point behavior and other runtime details are not a promise
 of CPython compatibility. Unicode identifier recognition is approximate, not
 full Unicode identifier validation or normalization.
 
-No `global`/`nonlocal`, keyword arguments to built-ins,
+No `global`/`nonlocal`, keyword arguments to built-ins other than `dict`,
 import execution, classes, exceptions, set
 comprehensions, generators, async syntax, or pattern matching yet. The lexer
 keeps each f-string or t-string as one token, including same-quote strings and
