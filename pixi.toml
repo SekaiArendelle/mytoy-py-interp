@@ -1,0 +1,27 @@
+[workspace]
+name = "mytoy-py-interp"
+version = "0.1.0"
+channels = []
+platforms = ["win-64", "linux-64", "osx-64", "osx-arm64"]
+
+# Intentionally dependency-free: use CMake, Ninja and GCC from the host PATH.
+[dependencies]
+
+[tasks.configure]
+description = "Configure a C++23 Debug build using local GCC and Ninja"
+cmd = "cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER=g++"
+
+[tasks.build]
+cmd = "cmake --build build"
+depends-on = ["configure"]
+
+[tasks.test]
+cmd = "ctest --test-dir build --output-on-failure"
+depends-on = ["build"]
+
+[tasks.run]
+cmd = "build/cli/mytoy-py"
+depends-on = ["build"]
+
+[tasks.clean]
+cmd = "cmake -E rm -rf build"

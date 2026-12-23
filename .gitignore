@@ -1,0 +1,5 @@
+/build*/
+/.pixi/
+/.tmp/
+/.cache/
+/CMakeUserPresets.json
