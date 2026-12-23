@@ -15,7 +15,10 @@ read-only as a syntax reference.
   Range slicing and slice assignment are not supported.
 - Arithmetic, bitwise and Boolean operators, chained comparisons, membership,
   identity tests, and conditional expressions.
-- Single-name assignment and augmented name assignment such as `total += item`.
+- Assignment to names, including chained assignment (`a = b = []`) and augmented
+  assignment (`total += item`). Chained assignment evaluates the right side once.
+- `assert condition` and `assert condition, message`. The message is evaluated
+  only if the condition is false. A failed assertion stops the script.
 - `if`/`elif`/`else`, `while`/`else`, `for`/`else`, `break`, `continue`, and `pass`.
   For loops support lists, `range`, and UTF-8 strings (one Unicode code point
   per iteration, not one byte or grapheme cluster).
