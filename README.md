@@ -26,6 +26,9 @@ read-only as a syntax reference.
   `remove(value)` fails on a missing element; `discard(value)` ignores it.
   `pop()` removes and returns an arbitrary element or fails if the set is empty.
   `clear()` empties the set in place and `copy()` returns a shallow copy.
+  Unlike the set comparison operators, `issubset(other)`, `issuperset(other)` and
+  `isdisjoint(other)` accept any supported iterable. They can compare against
+  large ranges without building a set of all the integers.
   Changing set size during iteration raises an error on the next step.
   `frozenset` is not implemented.
 - Bound methods: `append(value)`, `extend(iterable)` and `pop([index])` on lists,

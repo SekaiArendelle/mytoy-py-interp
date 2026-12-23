@@ -176,6 +176,78 @@ print(s.clear(*[], **{}))
         }
     }
 
+    expect_output("set predicates accept arbitrary iterables and duplicates", R"(s = {1, 2}
+print(s.issubset([2, 1, 1, 3]), s.issubset((1, 1)), s.issubset(range(3)))
+print(s.issuperset([1, 1, 2]), s.issuperset((1, 3)), s.issuperset(range(2)), s.issuperset(range(1, 3)))
+print(s.isdisjoint([3, 3]), s.isdisjoint((3, 2)), s.isdisjoint(range(3, 5)))
+print({'a', 'b'}.issubset('abba'), {'a', 'b'}.issuperset('aaa'), {'a'}.isdisjoint('bc'))
+print({True, 2}.issubset([1.0, 2.0]), {1, 2}.issuperset([True, 2.0]), {1}.isdisjoint([True]))
+print(s == {1, 2})
+)", "True False True\nTrue False False True\nTrue False True\nTrue True True\nTrue True False\nTrue\n");
+
+    expect_output("set predicates on lazy ranges", R"(r = range(9223372036854775807, -1, -2)
+s = {True, 3.0, 9223372036854775807}
+print(s.issubset(r), s.issuperset(r), s.isdisjoint(r))
+print({0, 2, 3.5}.isdisjoint(r), {1.5}.issubset(r), s.issuperset(range(3, 0, -2)))
+print(s.isdisjoint(range(0)), s.isdisjoint(range(1, 2)))
+)", "True False False\nTrue False True\nTrue False\n");
+
+    expect_output("set predicates accept dictionaries and live views", R"(d = {1: 10, 2: 20}
+keys = d.keys()
+values = d.values()
+items = d.items()
+print({1, 2}.issubset(d), {1, 2, 3}.issuperset(d), {10, 20}.isdisjoint(d))
+print({1, 2}.issubset(keys), {10, 20}.issuperset(values), {(1, 10)}.isdisjoint(items))
+print({(1, 10), (2, 20)}.issubset(items), {1, 2}.issuperset(keys), {1, 2}.isdisjoint(values))
+d[3] = 30
+print({3}.issubset(keys), {10, 20}.issuperset(values), {(3, 30)}.isdisjoint(items))
+)", "True True True\nTrue True False\nTrue True True\nTrue False False\n");
+
+    expect_output("set predicate empty and self cases", R"(s = {1, 2}
+e = set()
+print(e.issubset([]), s.issubset([]), e.issubset(s))
+print(e.issuperset(()), s.issuperset(()), e.issuperset([1]))
+print(e.isdisjoint([]), s.isdisjoint([]), e.isdisjoint(s))
+print(s.issubset(s), s.issuperset(s), s.isdisjoint(s))
+print(e.issubset(e), e.issuperset(e), e.isdisjoint(e))
+)", "True False True\nTrue True False\nTrue True True\nTrue True False\nTrue True True\n");
+
+    expect_output("set predicates short circuit before unhashable tail", R"(print({1}.issuperset([2, []]), {1}.isdisjoint([1, []]))
+print(set().issuperset([1, []]), {1}.isdisjoint((1, {})))
+)", "False False\nFalse False\n");
+
+    expect_output("saved set predicates retain live original receiver", R"(s = {1, 2}
+original = s
+subset = s.issubset
+superset = s.issuperset
+disjoint = s.isdisjoint
+s = {9}
+print(subset([1, 2]), superset([1]), disjoint([9]))
+original.add(3)
+print(subset([1, 2]), superset([3]), disjoint([3]), s == {9})
+print(subset(*[[1, 2, 3]], **{}), superset(*[[]]), disjoint(*[[]], **{}))
+)", "True True True\nFalse True False True\nTrue True True\n");
+
+    for (auto const method : {"issubset", "issuperset", "isdisjoint"}) {
+        for (auto const args : {"", "[], []", "other=[]", "[], other=[]", "1", "None"}) {
+            auto const source = std::string{"s = {1}\ns."} + method + "(" + args + ")\n";
+            expect_error("set predicate malformed arguments", source);
+            auto const saved = std::string{"s = {1}\nf = s."} + method + "\nf(" + args + ")\n";
+            expect_error("saved set predicate malformed arguments", saved);
+        }
+        for (auto const iterable : {"[[]]", "[{}]", "[(1, [])]", "{'x': []}.values()"}) {
+            auto const source = std::string{"s = {1}\ns."} + method + "(" + iterable + ")\n";
+            expect_error("set predicate rejects encountered unhashable elements", source, "unhashable");
+        }
+    }
+    expect_output("issubset stops after distinct matches", R"(print({1}.issubset([1, []]))
+print({1, 2}.issubset([0, 1, True, 2, []]), {1, 2}.issubset([1, 1]))
+)", "True\nTrue False\n");
+    expect_error("duplicate matches do not stop issubset",
+                 "{1, 2}.issubset([1, True, []])\n", "unhashable");
+    expect_error("empty issubset still consumes iterable",
+                 "set().issubset([[]])\n", "unhashable");
+
     if (failures != 0)
         std::cerr << failures << " set method check(s) failed\n";
     return failures ? 1 : 0;

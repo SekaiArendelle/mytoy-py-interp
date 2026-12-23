@@ -1094,6 +1094,10 @@ void reject_cycle(Value const &object, std::vector<Value> const &values, Token c
   }
 }
 
+bool is_set_relation(std::string_view name) {
+  return name == "issubset" || name == "issuperset" || name == "isdisjoint";
+}
+
 Value attribute(Value receiver, Token const &token) {
   auto const &name = token.text;
   auto builtin = std::get_if<Builtin>(&receiver.data);
@@ -1107,7 +1111,7 @@ Value attribute(Value receiver, Token const &token) {
                      name == "pop" || name == "setdefault" || name == "update" ||
                      name == "clear" || name == "copy" || name == "popitem";
   bool set_method = name == "add" || name == "remove" || name == "discard" ||
-                    name == "pop" || name == "clear" || name == "copy";
+                    name == "pop" || name == "clear" || name == "copy" || is_set_relation(name);
   if ((list_method && std::holds_alternative<List>(receiver.data)) ||
       (dict_method && std::holds_alternative<Dict>(receiver.data)) ||
       (set_method && std::holds_alternative<Set>(receiver.data)))
@@ -1642,6 +1646,50 @@ void Interpreter::extend_set(SetStorage &set, Value source, Token const &token) 
     insert_item(set, std::move(item), token);
 }
 
+bool Interpreter::set_relation(BoundMethod const &method, std::vector<Value> &args,
+                               Token const &token) {
+  if (args.size() != 1) fail(token, method.name + " expects exactly one argument");
+  auto const &set = *std::get<Set>(method.receiver.data);
+  auto &other = args[0];
+  bool disjoint = method.name == "isdisjoint";
+  if (auto rhs = std::get_if<Set>(&other.data)) {
+    if (method.name == "issubset") return subset(set, **rhs, token);
+    if (!disjoint) return subset(**rhs, set, token);
+    bool left_smaller = set.items.size() < (*rhs)->items.size();
+    auto const &small = left_smaller ? set : **rhs;
+    auto const &large = left_smaller ? **rhs : set;
+    for (auto const &item : small.items)
+      if (set_contains(large, item, item_hash(item, token), token)) return false;
+    return true;
+  }
+  if (auto range = std::get_if<Range>(&other.data)) {
+    // Range membership is constant time, even when the range cannot be materialized.
+    if (method.name == "issubset" || (disjoint && set.items.size() <= range->size())) {
+      for (auto const &item : set.items)
+        if (comparison("in", item, other, token) == disjoint) return false;
+      return true;
+    }
+    if (!disjoint && range->size() > set.items.size()) return false;
+  }
+  // A decisive item must stop the scan before a later unhashable element.
+  Cursor cursor(std::move(other), token);
+  Value item;
+  if (method.name == "issubset") {
+    auto remaining = set.items.size();
+    std::vector<bool> matched(remaining);
+    while (cursor.next(item)) {
+      auto pos = find_item(set, item, item_hash(item, token), token);
+      if (pos == set.positions.end() || matched[pos->second]) continue;
+      matched[pos->second] = true;
+      if (--remaining == 0) return true;
+    }
+    return remaining == 0;
+  }
+  while (cursor.next(item))
+    if (set_contains(set, item, item_hash(item, token), token) == disjoint) return false;
+  return true;
+}
+
 void Interpreter::add_set_item(SetStorage &set, Node const &item) {
   if (item.kind == "unpack")
     extend_set(set, eval(item.children.at(0)), item.token);
@@ -1948,6 +1996,7 @@ Value Interpreter::eval(Node const &node) {
       }
       if (!keywords.empty())
         fail(token, "keyword arguments are not supported for this method");
+      if (is_set_relation((*method)->name)) return Value(set_relation(**method, args, token));
       if ((*method)->name == "fromkeys") return from_keys(args, token);
       return call_method(**method, args, token);
     }
