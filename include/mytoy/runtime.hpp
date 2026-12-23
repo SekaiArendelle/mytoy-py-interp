@@ -3,6 +3,7 @@
 #include "parser.hpp"
 #include "range.hpp"
 
+#include <bit>
 #include <charconv>
 #include <cmath>
 #include <cstddef>
@@ -787,8 +788,56 @@ class Interpreter {
       if (children.size() < 2 || (children[0].kind == "unpack" &&
                                   children[0].children.size() != 1))
         fail(token, "malformed list comprehension");
+      struct Cursor {
+        Value source;
+        std::uint64_t index = 0;
+
+        Cursor(Value value, Token const &token) : source(std::move(value)) {
+          if (!std::holds_alternative<List>(source.data) &&
+              !std::holds_alternative<Range>(source.data) &&
+              !std::holds_alternative<std::string>(source.data))
+            fail(token, "value is not iterable");
+        }
+
+        bool next(Value &value) {
+          if (auto list = std::get_if<List>(&source.data)) {
+            if (index >= (*list)->size())
+              return false;
+            value = (**list)[static_cast<std::size_t>(index++)];
+            return true;
+          }
+          if (auto range = std::get_if<Range>(&source.data)) {
+            if (index >= range->size())
+              return false;
+            auto bits = static_cast<std::uint64_t>(range->start) +
+                        index++ * static_cast<std::uint64_t>(range->step);
+            value = Value(std::bit_cast<std::int64_t>(bits));
+            return true;
+          }
+          auto const &text = std::get<std::string>(source.data);
+          if (index >= text.size())
+            return false;
+          auto begin = static_cast<std::size_t>(index++);
+          while (index < text.size() &&
+                 (static_cast<unsigned char>(text[static_cast<std::size_t>(index)]) & 0xc0) == 0x80)
+            ++index;
+          value = Value(text.substr(begin, static_cast<std::size_t>(index) - begin));
+          return true;
+        }
+      };
       Environment local;
       local.parent = scope_;
+      for (std::size_t i = 1; i < children.size(); ++i) {
+        auto const &generator = children[i];
+        if (generator.kind != "compfor" || generator.children.size() < 2 ||
+            generator.children[0].kind != "name")
+          fail(generator.token, "malformed comprehension clause");
+        local.locals[generator.children[0].token.text] = true;
+      }
+      std::vector<Cursor> cursors;
+      cursors.reserve(children.size() - 1);
+      // Only the outermost iterable is evaluated in the enclosing scope.
+      cursors.emplace_back(eval(children[1].children[1]), children[1].token);
       auto *previous = scope_;
       scope_ = &local;
       struct ScopeGuard {
@@ -797,30 +846,37 @@ class Interpreter {
         ~ScopeGuard() { self.scope_ = previous; }
       } guard{*this, previous};
       auto result = std::make_shared<std::vector<Value>>();
-      auto emit = [&](auto &&recurse, std::size_t clause) -> void {
-        if (clause == children.size()) {
-          auto const &head = children[0];
-          if (head.kind == "unpack") {
-            auto values = iterable(eval(head.children[0]), head.token);
-            result->insert(result->end(), values.begin(), values.end());
-          } else
-            result->push_back(eval(head));
-          return;
+      while (!cursors.empty()) {
+        auto const &generator = children[cursors.size()];
+        Value value;
+        if (!cursors.back().next(value)) {
+          cursors.pop_back();
+          continue;
         }
-        auto const &generator = children[clause];
-        if (generator.kind != "compfor" || generator.children.size() < 2 ||
-            generator.children[0].kind != "name")
-          fail(generator.token, "malformed comprehension clause");
-        auto values = iterable(eval(generator.children[1]), generator.token);
-        for (auto const &value : values) {
-          local.values.insert_or_assign(generator.children[0].token.text, value);
-          bool accepted = true;
-          for (std::size_t i = 2; i < generator.children.size(); ++i)
-            if (!truth(eval(generator.children[i]))) { accepted = false; break; }
-          if (accepted) recurse(recurse, clause + 1);
+        local.values.insert_or_assign(generator.children[0].token.text, std::move(value));
+        bool accepted = true;
+        for (std::size_t i = 2; i < generator.children.size(); ++i) {
+          if (!truth(eval(generator.children[i]))) {
+            accepted = false;
+            break;
+          }
         }
-      };
-      emit(emit, 1);
+        if (!accepted)
+          continue;
+        if (cursors.size() + 1 < children.size()) {
+          auto const &next = children[cursors.size() + 1];
+          cursors.emplace_back(eval(next.children[1]), next.token);
+          continue;
+        }
+        auto const &head = children[0];
+        if (head.kind == "unpack") {
+          Cursor unpacked(eval(head.children[0]), head.token);
+          while (unpacked.next(value))
+            result->push_back(std::move(value));
+        } else {
+          result->push_back(eval(head));
+        }
+      }
       return Value(result);
     }
     if (kind == "unary") {
