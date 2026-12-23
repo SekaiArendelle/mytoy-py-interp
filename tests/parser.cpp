@@ -92,6 +92,64 @@ void expressions() {
         (void)expression(source);
 }
 
+void slicing() {
+    struct Case {
+        std::string_view source;
+        bool start;
+        bool stop;
+        bool step;
+    };
+    for (auto const& test : {
+             Case{"a[:]", false, false, false}, Case{"a[::]", false, false, false},
+             Case{"a[1:]", true, false, false}, Case{"a[:2]", false, true, false},
+             Case{"a[1:2]", true, true, false}, Case{"a[1:2:]", true, true, false},
+             Case{"a[1::]", true, false, false}, Case{"a[:2:]", false, true, false},
+             Case{"a[::3]", false, false, true}, Case{"a[1::3]", true, false, true},
+             Case{"a[:2:3]", false, true, true}, Case{"a[1:2:3]", true, true, true}}) {
+        auto node = expression(test.source);
+        check(node.kind == "slice" && node.token.text == "[" && node.children.size() == 4,
+              "slice AST contract");
+        check(node.token.line == 1 && node.token.column == 2, "slice opening location");
+        check(node.children[0].kind == "name" && node.children[0].token.text == "a",
+              "slice base first");
+        bool const present[] = {test.start, test.stop, test.step};
+        for (std::size_t i = 0; i < 3; ++i) {
+            check(node.children[i + 1].kind == (present[i] ? "number" : "missing"),
+                  "slice omitted fields use missing nodes");
+            check(node.children[i + 1].children.empty(), "slice leaf shape");
+            if (present[i])
+                check(node.children[i + 1].token.text == std::to_string(i + 1),
+                      "slice field order");
+        }
+    }
+    auto node = expression("a[None:None:None]");
+    for (std::size_t i = 1; i < 4; ++i)
+        check(node.children[i].kind == "name" && node.children[i].token.text == "None",
+              "explicit None differs from omitted bounds");
+    node = expression("a[-1:f(2): -3]");
+    check(node.children[1].kind == "unary" && node.children[2].kind == "call" &&
+          node.children[3].kind == "unary", "slice bounds are expressions");
+    node = expression("a[x if p else y:z if q else w:s if r else t]");
+    for (std::size_t i = 1; i < 4; ++i)
+        check(node.children[i].kind == "conditional", "conditional slice bounds");
+    node = expression("f()[1:][0][::-1](2)");
+    check(node.kind == "call" && node.children[0].kind == "slice" &&
+          node.children[0].children[0].kind == "index" &&
+          node.children[0].children[0].children[0].kind == "slice",
+          "slice index and call chaining");
+    node = expression("a[1]");
+    check(node.kind == "index" && node.children.size() == 2 &&
+          node.children[1].kind == "number", "simple indexing unchanged");
+    for (auto source : {"[1, 2, 3][:]", "'\\u00e9\\U0001f600'[:: -1]",
+                        "a[\n :\n :\n -1\n]", "a[b[:]:c[::2]:d[0]]",
+                        "a[::0]", "a[True:False:None]"})
+        (void)expression(source);
+    for (auto source : {"a[]", "a[:::]", "a[1:2:3:4]", "a[1,2]", "a[:,]",
+                        "a[1:,2]", "a[1:2,]", "a[:,:]", "a[::,]", "a[:+]",
+                        "a[1:2:", "a[1:2", "a[:]=b", "a[:]+=b", "del a[:]"})
+        rejects(source);
+}
+
 void list_comprehensions() {
     auto node = expression("[x*x for x in range(3) if x]");
     check(node.kind == "listcomp" && node.children.size() == 2, "list comprehension shape");
@@ -332,7 +390,7 @@ void nesting_limits() {
     };
     for (auto suffix : {" + 1", " - 1", " * 1", " / 1", " // 1", " % 1", " @ 1",
                         " << 1", " >> 1", " & 1", " ^ 1", " | 1", " and x", " or x",
-                        "()", "[0]", "()[0]"}) {
+                        "()", "[0]", "[:]", "[::]", "[1:2:3]", "()[0]"}) {
         std::string source = "x";
         for (int i = 0; i < 40; ++i) source += suffix;
         (void)expression(source);
@@ -394,7 +452,7 @@ void errors() {
              "x +=", "x += 1 = 2", "def f(): global x", "def f(): nonlocal x",
              "try: pass", "raise x", "del x", "assert x",
              "lambda: 1", "await f()", "yield 1", "async def f(): pass",
-             "()", "(1, 2)", "1, 2", "{}", "{1, 2}", "a.b", "a[1:2]", "a[]",
+             "()", "(1, 2)", "1, 2", "{}", "{1, 2}", "a.b", "a[1:2,3]", "a[]",
              "f(x=1)", "f(*xs)", "f(**xs)", "x := 1",
              "[1,,2]", "f(,)", "1 +", "not", "a not b", "a is not", "a if b",
              "a if else c", "a if b else", "if: pass", ";", "x;;y", "'a' 'b'"}) {
@@ -412,6 +470,7 @@ void errors() {
 int main() {
     try {
         expressions();
+        slicing();
         list_comprehensions();
         statements();
         import_statements();

@@ -205,9 +205,18 @@ class Parser {
                 (void)expect(")");
                 result = checked({"call", std::move(token), std::move(children)});
             } else {
-                auto index = expression();
+                auto start = at(":") ? Node{"missing", current(), {}} : expression();
+                if (!accept(":")) {
+                    (void)expect("]");
+                    result = checked({"index", std::move(token), {std::move(result), std::move(start)}});
+                    continue;
+                }
+                auto stop = (at(":") || at("]")) ? Node{"missing", current(), {}} : expression();
+                Node step{"missing", current(), {}};
+                if (accept(":") && !at("]")) step = expression();
                 (void)expect("]");
-                result = checked({"index", std::move(token), {std::move(result), std::move(index)}});
+                result = checked({"slice", std::move(token),
+                                  {std::move(result), std::move(start), std::move(stop), std::move(step)}});
             }
         }
         return result;
