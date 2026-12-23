@@ -1,6 +1,7 @@
 #pragma once
 
 #include "parser.hpp"
+#include "range.hpp"
 
 #include <charconv>
 #include <cmath>
@@ -13,6 +14,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -23,10 +25,6 @@ namespace runtime_detail {
 struct Value;
 struct Environment;
 struct Function;
-struct Range {
-    std::int64_t start, stop, step;
-    bool operator==(Range const &) const = default;
-};
 using List = std::shared_ptr<std::vector<Value>>;
 enum class Builtin { print, len, range };
 struct Value {
@@ -59,7 +57,7 @@ inline bool truth(Value const &value) {
         return !std::get<List>(value.data)->empty();
     case 8: {
         auto const &range = std::get<Range>(value.data);
-        return range.step > 0 ? range.start < range.stop : range.start > range.stop;
+        return range.size() != 0;
     }
     default:
         return true;
@@ -307,6 +305,14 @@ inline bool comparison(std::string const &op, Value const &a, Value const &b, To
             if (!needle)
                 fail(token, "string membership requires a string");
             found = text->find(*needle) != std::string::npos;
+        } else if (auto range = std::get_if<Range>(&b.data)) {
+            if (integral(a)) {
+                found = range->contains(integer(a, token));
+            } else if (auto value = std::get_if<double>(&a.data)) {
+                constexpr double boundary = 9223372036854775808.0;
+                if (*value >= -boundary && *value < boundary && std::trunc(*value) == *value)
+                    found = range->contains(static_cast<std::int64_t>(*value));
+            }
         } else {
             fail(token, "value is not a container");
         }
@@ -376,6 +382,12 @@ inline Value binary(std::string const &op, Value const &a, Value const &b, Token
     }
     if (!numeric(a) || !numeric(b))
         fail(token, "invalid operands for '" + op + "'");
+    if (a.data.index() == 1 && b.data.index() == 1) {
+        bool x = std::get<bool>(a.data), y = std::get<bool>(b.data);
+        if (op == "&") return Value(x && y);
+        if (op == "|") return Value(x || y);
+        if (op == "^") return Value(x != y);
+    }
     if (op == "&" || op == "|" || op == "^" || op == "<<" || op == ">>") {
         auto x = integer(a, token), y = integer(b, token);
         if (op == "&")
@@ -883,6 +895,11 @@ class Interpreter {
         return Value(text->substr(offsets[position],
                                   offsets[position + 1] - offsets[position]));
       }
+      if (auto range = std::get_if<Range>(&object.data)) {
+        if (auto value = range->at(index))
+          return Value(*value);
+        fail(token, "index out of range");
+      }
       fail(token, "value cannot be indexed");
     }
     if (kind == "call") {
@@ -921,18 +938,7 @@ class Interpreter {
       if (args.size() != 1)
         fail(token, "len expects exactly one argument");
       if (auto range = std::get_if<Range>(&args[0].data)) {
-        if (!truth(args[0]))
-          return Value(std::int64_t{0});
-        auto distance = range->step > 0
-                            ? static_cast<std::uint64_t>(range->stop) -
-                                  static_cast<std::uint64_t>(range->start)
-                            : static_cast<std::uint64_t>(range->start) -
-                                  static_cast<std::uint64_t>(range->stop);
-        auto stride =
-            range->step > 0
-                ? static_cast<std::uint64_t>(range->step)
-                : std::uint64_t{0} - static_cast<std::uint64_t>(range->step);
-        auto count = (distance - 1) / stride + 1;
+        auto count = range->size();
         if (count > static_cast<std::uint64_t>(
                         std::numeric_limits<std::int64_t>::max()))
           fail(token, "length overflows integer");
@@ -974,7 +980,39 @@ class Interpreter {
       auto left = lookup(target.token);
       auto right = eval(children.at(1));
       auto op = token.text.substr(0, token.text.size() - 1);
-      left = binary(op, left, right, token);
+      if (auto list = std::get_if<List>(&left.data); list && op == "+") {
+        auto values = iterable(right, token);
+        // Reject direct and indirect cycles before modifying the shared list.
+        std::vector<List> pending;
+        for (auto const &value : values)
+          if (auto nested = std::get_if<List>(&value.data))
+            pending.push_back(*nested);
+        std::unordered_set<std::vector<Value> const *> visited;
+        while (!pending.empty()) {
+          auto current = std::move(pending.back());
+          pending.pop_back();
+          if (current == *list)
+            fail(token, "cyclic lists are not supported");
+          if (!visited.insert(current.get()).second)
+            continue;
+          for (auto const &value : *current)
+            if (auto nested = std::get_if<List>(&value.data))
+              pending.push_back(*nested);
+        }
+        if (values.size() > (*list)->max_size() - (*list)->size())
+          fail(token, "extended list is too large");
+        (*list)->insert((*list)->end(), values.begin(), values.end());
+      } else if (list && op == "*" && integral(right)) {
+        auto count = integer(right, token);
+        if (count <= 0)
+          (*list)->clear();
+        else if (count != 1) {
+          auto result = repeat(left, count, token);
+          (*list)->swap(*std::get<List>(result.data));
+        }
+      } else {
+        left = binary(op, left, right, token);
+      }
       scope_->values.insert_or_assign(target.token.text, std::move(left));
     } else if (node.kind == "def") {
       auto function = std::make_shared<Function>(Function{node, scope_});
