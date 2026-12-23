@@ -164,8 +164,11 @@ print([*pair for pair in pairs], [(x, x*x) for x in (2, 3)])
     expect_error("noninteger repetition", "print((1,) * 1.5)\n");
     expect_error("noniterable unpack", "print((*1,))\n");
     expect_error("star without comma", "print((*[1]))\n");
-    expect_error("tuple targets unsupported", "a, b = (1, 2)\n");
-    expect_error("parenthesized tuple targets unsupported", "(a, b) = (1, 2)\n");
+    expect_output("tuple assignment targets", R"(a, b = (1, 2)
+print(a, b)
+(a, b) = (3, 4)
+print(a, b)
+)", "1 2\n3 4\n");
 
     if (failures != 0)
         std::cerr << failures << " tuple check(s) failed\n";
