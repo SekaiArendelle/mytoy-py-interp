@@ -303,13 +303,20 @@ class Parser {
         auto token = value.token;
         return checked({"expr", std::move(token), {std::move(value)}});
     }
+    [[nodiscard]] static bool is_docstring(Node const& node) {
+        if (node.kind != "expr" || node.children[0].kind != "string") return false;
+        std::string_view text = node.children[0].token.text;
+        if (text.starts_with('r') || text.starts_with('R') ||
+            text.starts_with('u') || text.starts_with('U'))
+            text.remove_prefix(1);
+        return text.starts_with('\'') || text.starts_with('"');
+    }
     void append_simple(std::vector<Node>& statements) {
         auto node = simple_statement();
         if (suite_depth_ == 0) {
             bool const future = node.kind == "from_import" &&
                                 node.children[0].token.text == "__future__";
-            bool const docstring = !seen_module_statement_ && node.kind == "expr" &&
-                                   node.children[0].kind == "string";
+            bool const docstring = !seen_module_statement_ && is_docstring(node);
             if (!future && !docstring) future_allowed_ = false;
             seen_module_statement_ = true;
         }

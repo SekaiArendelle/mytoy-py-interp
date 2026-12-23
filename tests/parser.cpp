@@ -253,6 +253,25 @@ void import_statements() {
              "def f(): pass\nfrom __future__ import annotations",
              "from pkg import item as class", "import class", "import pkg as __debug__"})
         rejects(source);
+
+    // Only a string constant can be the optional docstring before future imports.
+    for (auto prefix : {"", "r", "R", "u", "U"}) {
+        for (auto literal : {"'doc'", "\"doc\"", "'''doc'''", "\"\"\"doc\"\"\""}) {
+            auto const text = std::string(prefix) + literal;
+            (void)mytoy::parse(text + "\nfrom __future__ import annotations");
+            (void)mytoy::parse("(" + text + "); from __future__ import annotations");
+        }
+    }
+    for (auto prefix : {"b", "B", "br", "bR", "Br", "BR", "rb", "rB", "Rb", "RB",
+                        "f", "F", "fr", "fR", "Fr", "FR", "rf", "rF", "Rf", "RF",
+                        "t", "T", "tr", "tR", "Tr", "TR", "rt", "rT", "Rt", "RT"}) {
+        for (auto literal : {"'doc'", "\"doc\"", "'''doc'''", "\"\"\"doc\"\"\""}) {
+            auto const text = std::string(prefix) + literal;
+            (void)expression(text); // Still valid expressions, just not docstrings.
+            rejects(text + "\nfrom __future__ import annotations");
+            rejects("(" + text + "); from __future__ import annotations");
+        }
+    }
 }
 
 void nesting_limits() {
