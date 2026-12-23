@@ -165,6 +165,17 @@ outer(10)
 outer(20)
 )", "11 7\n21 7\n");
 
+    expect_output("defaults survive an enclosing call", R"(def factory(seed):
+    def collect(value=None, items=[seed]):
+        items += [value]
+        return items
+    return collect
+a = factory(1)
+b = factory(2)
+print(a())
+print(a(3), b())
+)", "[1, None]\n[1, None, 3] [2, None]\n");
+
     expect_output("mutable defaults are shared but overrides are independent", R"(def collect(value, items=[]):
     items += [value]
     return items
