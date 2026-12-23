@@ -352,11 +352,38 @@ std::size_t item_hash(Value const &key, Token const &token) {
     return std::hash<std::uint64_t>{}(key.identity);
 }
 
-bool set_contains(SetStorage const &set, Value const &key, std::size_t hash, Token const &token) {
+auto find_item(auto &set, Value const &key, std::size_t hash, Token const &token) {
     auto [it, end] = set.positions.equal_range(hash);
     for (; it != end; ++it)
-        if (same_item(set.items[it->second], key, token)) return true;
-    return false;
+        if (same_item(set.items[it->second], key, token)) return it;
+    return set.positions.end();
+}
+
+bool set_contains(SetStorage const &set, Value const &key, std::size_t hash, Token const &token) {
+    return find_item(set, key, hash, token) != set.positions.end();
+}
+
+Value erase_item(SetStorage &set, Value const &key, bool missing_ok, Token const &token) {
+    // Python probes with an equivalent frozenset for a mutable set argument.
+    // Until frozenset is supported, such a probe can never match a stored key.
+    auto pos = std::holds_alternative<Set>(key.data) ? set.positions.end() :
+               find_item(set, key, item_hash(key, token), token);
+    if (pos == set.positions.end()) {
+        if (missing_ok) return Value{};
+        fail(token, "set element not found: " + display(key, true));
+    }
+    auto i = pos->second;
+    auto result = std::move(set.items[i]);
+    set.positions.erase(pos);
+    // Sets have no ordering guarantee. Fill the hole and repair just one index.
+    if (i != set.items.size() - 1) {
+        auto &last = set.items.back();
+        auto moved = find_item(set, last, item_hash(last, token), token);
+        moved->second = i;
+        set.items[i] = std::move(last);
+    }
+    set.items.pop_back();
+    return result;
 }
 
 bool subset(SetStorage const &a, SetStorage const &b, Token const &token) {
@@ -1079,9 +1106,11 @@ Value attribute(Value receiver, Token const &token) {
   bool dict_method = name == "get" || name == "keys" || name == "values" || name == "items" ||
                      name == "pop" || name == "setdefault" || name == "update" ||
                      name == "clear" || name == "copy" || name == "popitem";
+  bool set_method = name == "add" || name == "remove" || name == "discard" ||
+                    name == "pop" || name == "clear" || name == "copy";
   if ((list_method && std::holds_alternative<List>(receiver.data)) ||
       (dict_method && std::holds_alternative<Dict>(receiver.data)) ||
-      (name == "add" && std::holds_alternative<Set>(receiver.data)))
+      (set_method && std::holds_alternative<Set>(receiver.data)))
     return Value(std::make_shared<BoundMethod const>(std::move(receiver), name));
   fail(token, "value has no attribute '" + name + "'");
 }
@@ -1180,6 +1209,28 @@ Value call_method(BoundMethod const &method, std::vector<Value> &args, Token con
                 method.name == "values" ? ViewKind::values : ViewKind::items;
     return Value(std::make_shared<DictionaryView const>(*dict, kind));
   }
+  if (auto set = std::get_if<Set>(&receiver.data)) {
+    auto &entries = **set;
+    if (method.name == "add" || method.name == "remove" || method.name == "discard") {
+      if (args.size() != 1) fail(token, method.name + " expects exactly one argument");
+      if (method.name == "add") {
+        reject_cycle(receiver, args, token);
+        insert_item(entries, std::move(args[0]), token);
+      } else {
+        erase_item(entries, args[0], method.name == "discard", token);
+      }
+      return Value{};
+    }
+    if (!args.empty()) fail(token, method.name + " expects no arguments");
+    if (method.name == "copy") return Value(std::make_shared<SetStorage>(entries));
+    if (method.name == "clear") {
+      entries.items.clear();
+      entries.positions.clear();
+      return Value{};
+    }
+    if (entries.items.empty()) fail(token, "pop from an empty set");
+    return erase_item(entries, entries.items.back(), false, token);
+  }
   if (method.name == "pop") {
     if (args.size() > 1)
       fail(token, "list.pop expects at most one argument");
@@ -1198,10 +1249,7 @@ Value call_method(BoundMethod const &method, std::vector<Value> &args, Token con
     return Value{};
   }
   reject_cycle(receiver, args, token);
-  if (method.name == "append")
-    std::get<List>(receiver.data)->push_back(std::move(args[0]));
-  else
-    insert_item(*std::get<Set>(receiver.data), std::move(args[0]), token);
+  std::get<List>(receiver.data)->push_back(std::move(args[0]));
   return Value{};
 }
 

@@ -23,12 +23,15 @@ read-only as a syntax reference.
   A range passed to `set` or unpacked directly into a set is limited to 1,000,000
   items. Sets support union (`|`), intersection (`&`), difference (`-`), symmetric
   difference (`^`), their in-place forms, and subset/superset comparisons.
+  `remove(value)` fails on a missing element; `discard(value)` ignores it.
+  `pop()` removes and returns an arbitrary element or fails if the set is empty.
+  `clear()` empties the set in place and `copy()` returns a shallow copy.
   Changing set size during iteration raises an error on the next step.
   `frozenset` is not implemented.
 - Bound methods: `append(value)`, `extend(iterable)` and `pop([index])` on lists,
   `get(key[, default])`, `setdefault(key[, default])`, `pop(key[, default])`,
   `popitem()`, `clear()`, `copy()`, `update()`, `keys()`, `values()` and `items()`
-  on dictionaries, and `add(value)` on sets. List extension
+  on dictionaries, and `add(value)` plus the set methods above. List extension
   with `extend` or `+=` accepts ranges of up to 1,000,000 items. Without an
   index, `list.pop()` removes and returns the last item.
   Except for `dict.update`, methods accept positional arguments only. Saving a method, e.g.
@@ -78,8 +81,9 @@ read-only as a syntax reference.
 - `assert condition` and `assert condition, message`. The message is evaluated
   only if the condition is false. A failed assertion stops the script.
 - `if`/`elif`/`else`, `while`/`else`, `for`/`else`, `break`, `continue`, and `pass`.
-  For loops support lists, tuples, dictionaries, `range`, and UTF-8 strings (one Unicode code point
-  per iteration, not one byte or grapheme cluster). A loop can use a bare tuple
+  For loops support lists, tuples, dictionaries, dictionary views, sets, `range`,
+  and UTF-8 strings (one Unicode code point per iteration, not one byte or
+  grapheme cluster). A loop can use a bare tuple
   (`for x in 1, 2:`); a comprehension requires parentheses around that tuple.
 - List, set and dictionary comprehensions with filters and nested/dependent
   `for` clauses: `[x + y for x in range(3) for y in range(x) if y > 0]`.
