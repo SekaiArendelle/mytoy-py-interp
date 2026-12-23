@@ -93,5 +93,46 @@ int main() {
     rejects(std::string_view("x\0y", 3));
     rejects(std::string_view("#\0", 2));
     rejects(std::string_view("'\0'", 3));
+    // UTF-8 validity is independent of lexical context.
+    std::string_view const invalid_utf8[] = {
+        "\x80", "\xbf", "\xc0\x80", "\xc1\xbf", "\xc2", "\xc2x",
+        "\xe0\x80\xaf", "\xe1\x80", "\xed\xa0\x80", "\xed\xbf\xbf",
+        "\xf0\x80\x80\xaf", "\xf0\x90\x80", "\xf4\x90\x80\x80",
+        "\xf5\x80\x80\x80", "\xff", "\xfe"};
+    for (auto bad : invalid_utf8) {
+        rejects(bad);
+        rejects(std::string("# ") + std::string(bad));
+        rejects(std::string("'") + std::string(bad) + "'");
+        rejects(std::string("r'\\") + std::string(bad) + "'");
+    }
+    std::string const chinese = "\xe4\xb8\xad\xe6\x96\x87";
+    auto const unicode = mytoy::lex(chinese + " = 1\n");
+    check(unicode[0].kind == "name" && unicode[0].text == chinese,
+          "Chinese identifier spelling preserved");
+    check(unicode[1].column == 4, "Unicode columns count scalar values, not bytes");
+    kinds("caf\xc3\xa9 e\xcc\x81", "name name newline eof");
+    rejects("\xcc\x81name"); // Combining mark cannot start a name.
+    std::string_view const non_identifiers[] = {
+        "\xf0\x9f\x98\x80", // Emoji.
+        "\xc2\xa0",         // Non-breaking space.
+        "\xe2\x80\x8b",     // Zero-width space.
+        "\xe2\x80\xa8",     // Unicode line separator.
+        "\xe2\x98\x83",     // Snowman.
+        "\xc3\x97",         // Multiplication sign.
+        "\xe3\x80\x82"};    // Ideographic full stop.
+    for (auto symbol : non_identifiers) {
+        rejects(symbol);
+        rejects(std::string("x") + std::string(symbol));
+        kinds(std::string("'") + std::string(symbol) + "'", "string newline eof");
+    }
+    for (auto prefix : {"b", "B", "br", "rb", "Br", "rB"}) {
+        rejects(std::string(prefix) + "'" + chinese + "'");
+        rejects(std::string(prefix) + "'''" + chinese + "'''");
+        rejects(std::string(prefix) + "'\\" + chinese + "'");
+        kinds(std::string(prefix) + "'\\xff'", "string newline eof");
+    }
+    kinds("# \xf4\x8f\xbf\xbf\n'\xf0\x90\x80\x80'", "string newline eof");
+    kinds("r'" + chinese + "'", "string newline eof");
+
     std::cout << "lexer tests passed\n";
 }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -37,6 +38,25 @@ class Lexer {
         return offset < source_.size() - pos_ ? source_[pos_ + offset] : '\0';
     }
     bool newline() const { return peek() == '\n' || peek() == '\r'; }
+    // Decode strictly: only shortest-form UTF-8 encodings of Unicode scalar values.
+    std::pair<std::uint32_t, std::size_t> decode() const {
+        auto const first = static_cast<unsigned char>(peek());
+        if (first < 0x80) return {first, 1};
+        std::size_t const length = first >= 0xc2 && first <= 0xdf ? 2 :
+                                   first >= 0xe0 && first <= 0xef ? 3 :
+                                   first >= 0xf0 && first <= 0xf4 ? 4 : 0;
+        if (length == 0 || length > source_.size() - pos_) fail("invalid UTF-8 source");
+        std::uint32_t value = first & (0x7f >> length);
+        for (std::size_t i = 1; i < length; ++i) {
+            auto const next = static_cast<unsigned char>(peek(i));
+            if ((next & 0xc0) != 0x80) fail("invalid UTF-8 source");
+            value = (value << 6) | (next & 0x3f);
+        }
+        if ((length == 2 && value < 0x80) || (length == 3 && value < 0x800) ||
+            (length == 4 && value < 0x10000) || value > 0x10ffff ||
+            (value >= 0xd800 && value <= 0xdfff)) fail("invalid UTF-8 source");
+        return {value, length};
+    }
     void advance() {
         if (peek() == '\r') {
             ++pos_;
@@ -48,7 +68,7 @@ class Lexer {
             ++line_;
             column_ = 1;
         } else {
-            ++pos_;
+            pos_ += decode().second;
             ++column_;
         }
     }
@@ -58,11 +78,27 @@ class Lexer {
                            line, column});
     }
     static bool digit(char c) { return c >= '0' && c <= '9'; }
-    static bool name_start(char c) {
+    // Conservative, table-free approximation of XID, not full Unicode XID or
+    // NFKC normalization. Support selected Latin/Greek/Cyrillic letters, CJK,
+    // kana and Hangul; deliberately reject other scripts until tables exist.
+    static bool name_start(std::uint32_t c) {
         return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' ||
-               static_cast<unsigned char>(c) >= 128;
+               (c >= 0xc0 && c <= 0xd6) || (c >= 0xd8 && c <= 0xf6) ||
+               (c >= 0xf8 && c <= 0x2c1) || (c >= 0x370 && c <= 0x373) ||
+               (c >= 0x376 && c <= 0x377) || (c >= 0x37b && c <= 0x37d) ||
+               c == 0x37f || c == 0x386 || (c >= 0x388 && c <= 0x38a) ||
+               c == 0x38c || (c >= 0x38e && c <= 0x3a1) ||
+               (c >= 0x3a3 && c <= 0x3f5) || (c >= 0x3f7 && c <= 0x481) ||
+               (c >= 0x48a && c <= 0x52f) || (c >= 0x3041 && c <= 0x3096) ||
+               (c >= 0x309d && c <= 0x309f) || (c >= 0x30a1 && c <= 0x30fa) ||
+               (c >= 0x30fc && c <= 0x30ff) || (c >= 0x3400 && c <= 0x4dbf) ||
+               (c >= 0x4e00 && c <= 0x9fff) || (c >= 0xac00 && c <= 0xd7a3) ||
+               (c >= 0x20000 && c <= 0x2a6df);
     }
-    static bool name_continue(char c) { return name_start(c) || digit(c); }
+    static bool name_continue(std::uint32_t c) {
+        return name_start(c) || (c >= '0' && c <= '9') ||
+               (c >= 0x300 && c <= 0x36f) || c == 0x3099 || c == 0x309a;
+    }
     static int digit_value(char c) {
         if (digit(c)) return c - '0';
         if (c >= 'a' && c <= 'f') return c - 'a' + 10;
@@ -120,7 +156,7 @@ class Lexer {
                         fail("leading zeros in decimal integer", line, column);
             }
         }
-        if (name_continue(peek())) fail("invalid numeric literal");
+        if (name_continue(decode().first)) fail("invalid numeric literal");
         emit("number", start, line, column);
     }
     static bool string_prefix(std::string_view text) {
@@ -132,7 +168,11 @@ class Lexer {
     }
     void string(std::size_t prefix_length) {
         auto const start = pos_, line = line_, column = column_;
-        for (std::size_t i = 0; i < prefix_length; ++i) advance();
+        bool bytes = false;
+        for (std::size_t i = 0; i < prefix_length; ++i) {
+            bytes = bytes || peek() == 'b' || peek() == 'B';
+            advance();
+        }
         char const quote = peek();
         bool const triple = peek(1) == quote && peek(2) == quote;
         advance();
@@ -145,11 +185,15 @@ class Lexer {
                 emit("string", start, line, column);
                 return;
             }
+            if (bytes && static_cast<unsigned char>(peek()) >= 0x80)
+                fail("non-ASCII character in bytes literal");
             if (newline() && !triple) fail("unterminated string literal", line, column);
             if (peek() == '\\') {
                 advance();
                 if (pos_ == source_.size()) break;
                 if (peek() == '\0') fail("null character in source");
+                if (bytes && static_cast<unsigned char>(peek()) >= 0x80)
+                    fail("non-ASCII character in bytes literal");
             }
             advance();
         }
@@ -207,6 +251,10 @@ class Lexer {
 public:
     explicit Lexer(std::string_view source) : source_(source) {}
     std::vector<Token> run() {
+        // Validate all source, including comments and string bodies, before lexing.
+        while (pos_ < source_.size()) advance();
+        pos_ = 0;
+        line_ = column_ = 1;
         while (pos_ < source_.size()) {
             if (beginning_) indentation();
             if (pos_ == source_.size()) break;
@@ -238,9 +286,9 @@ public:
             logical_code_ = true;
             if (peek() == '\'' || peek() == '"') { string(0); continue; }
             if (digit(peek()) || (peek() == '.' && digit(peek(1)))) { number(); continue; }
-            if (name_start(peek())) {
+            if (name_start(decode().first)) {
                 auto const start = pos_, line = line_, column = column_;
-                while (name_continue(peek())) advance();
+                while (name_continue(decode().first)) advance();
                 if ((peek() == '\'' || peek() == '"') && string_prefix(source_.substr(start, pos_ - start))) {
                     auto const length = pos_ - start;
                     pos_ = start;
