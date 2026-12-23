@@ -1009,13 +1009,72 @@ class Interpreter {
     fail(token, "undefined name '" + token.text + "'");
   }
 
-  using Keywords = std::vector<std::pair<Token const *, Value>>;
+  struct Keyword {
+    Token const *origin;
+    Value key;
+    Value value;
+  };
+  using Keywords = std::vector<Keyword>;
+  static constexpr std::size_t max_unpacked = 1'000'000;
+
+  static bool is_keyword(Node const &arg) {
+    return arg.kind == "keyword" || arg.kind == "mapping_unpack";
+  }
+
+  Keywords eval_keywords(std::vector<Node> const &children, std::size_t &unpacked) {
+    Keywords result;
+    std::unordered_set<std::string> names;
+    std::vector<std::size_t> non_strings;
+    for (std::size_t i = 1; i < children.size(); ++i) {
+      auto const &arg = children[i];
+      if (!is_keyword(arg))
+        continue;
+      auto begin = result.size();
+      if (arg.kind == "keyword") {
+        // Evaluate a run of named arguments before merging it with earlier ** maps.
+        while (true) {
+          auto const &named = children[i];
+          result.push_back({&named.token, Value(named.token.text), eval(named.children.at(0))});
+          if (i + 1 == children.size() || children[i + 1].kind != "keyword")
+            break;
+          ++i;
+        }
+      } else {
+        auto operand = eval(arg.children.at(0));
+        auto mapping = std::get_if<Dict>(&operand.data);
+        if (!mapping)
+          fail(arg.token, "argument after ** must be a mapping");
+        auto const &source = **mapping;
+        if (source.keys.size() > max_unpacked - unpacked)
+          fail(arg.token, "too many unpacked arguments");
+        unpacked += source.keys.size();
+        for (std::size_t j = 0; j < source.keys.size(); ++j)
+          result.push_back({&arg.token, source.keys[j], source.values[j]});
+      }
+      for (auto j = begin; j < result.size(); ++j) {
+        auto const &kw = result[j];
+        if (auto name = std::get_if<std::string>(&kw.key.data)) {
+          if (!names.insert(*name).second)
+            fail(*kw.origin, "multiple values for keyword argument '" + *name + "'");
+          continue;
+        }
+        // Merging rejects duplicates before the call checks that keys are strings.
+        for (auto index : non_strings)
+          if (same_item(result[index].key, kw.key, *kw.origin))
+            fail(*kw.origin, "multiple values for keyword argument '" + display(kw.key) + "'");
+        non_strings.push_back(j);
+      }
+    }
+    if (!non_strings.empty())
+      fail(*result[non_strings.front()].origin, "keywords must be strings");
+    return result;
+  }
 
   Value call(Function const &function, std::vector<Value> &args,
              Keywords &keywords, Token const &token) {
     auto const &params = function.definition.children.at(1).children;
     auto star = std::find_if(params.begin(), params.end(), [](Node const &param) {
-      return param.kind == "vararg" || param.kind == "kwonly";
+      return param.kind == "vararg" || param.kind == "kwonly" || param.kind == "kwarg";
     });
     auto positional = static_cast<std::size_t>(star - params.begin());
     List extra;
@@ -1033,18 +1092,30 @@ class Interpreter {
       else
         fail(token, "too many positional arguments");
     }
-    for (auto &[key, value] : keywords) {
-      auto const &name = key->text;
+    Dict remaining;
+    if (!params.empty() && params.back().kind == "kwarg")
+      remaining = std::make_shared<Dictionary>();
+    for (auto &[key, key_value, value] : keywords) {
+      auto const &name = std::get<std::string>(key_value.data);
       auto param = std::find_if(params.begin(), params.end(), [&](Node const &p) {
         return p.token.text == name;
       });
-      if (param == params.end() || param->kind == "vararg")
-        fail(*key, "unexpected keyword argument '" + name + "'");
-      if (param->kind == "posonly")
-        fail(*key, "positional-only argument '" + name + "' passed by keyword");
+      if (param == params.end() || param->kind == "vararg" ||
+          param->kind == "kwarg" || param->kind == "posonly") {
+        if (!remaining) {
+          if (param != params.end() && param->kind == "posonly")
+            fail(*key, "positional-only argument '" + name + "' passed by keyword");
+          fail(*key, "unexpected keyword argument '" + name + "'");
+        }
+        remaining->keys.push_back(std::move(key_value));
+        remaining->values.push_back(std::move(value));
+        continue;
+      }
       if (!frame->values.emplace(name, std::move(value)).second)
         fail(*key, "multiple values for argument '" + name + "'");
     }
+    if (remaining)
+      frame->values.emplace(params.back().token.text, Value(std::move(remaining)));
     if (extra)
       frame->values.emplace(star->token.text, sequence_result(std::move(extra), true));
     // Keyword-only defaults need not form a suffix. Consume one stored value
@@ -1386,22 +1457,13 @@ class Interpreter {
       auto callee = eval(children.at(0));
       std::vector<Value> args;
       Keywords keywords;
-      auto eval_keywords = [&] {
-        for (std::size_t i = 1; i < children.size(); ++i) {
-          auto const &arg = children[i];
-          if (arg.kind == "keyword")
-            keywords.emplace_back(&arg.token, eval(arg.children.at(0)));
-        }
-      };
       // Starred positional expressions precede even textually earlier keywords.
       auto keyword_count = static_cast<std::size_t>(std::count_if(
-          children.begin() + 1, children.end(),
-          [](Node const &arg) { return arg.kind == "keyword"; }));
-      constexpr std::size_t max_unpacked = 1'000'000;
+          children.begin() + 1, children.end(), is_keyword));
       std::size_t unpacked = 0;
       for (std::size_t i = 1; i < children.size(); ++i) {
         auto const &arg = children[i];
-        if (arg.kind == "keyword")
+        if (is_keyword(arg))
           continue;
         if (arg.kind != "unpack") {
           args.push_back(eval(arg));
@@ -1410,8 +1472,10 @@ class Interpreter {
         auto value = eval(arg.children.at(0));
         // With a sole star, keyword side effects can change the iterable
         // between evaluating the expression and consuming its items.
-        if (keyword_count && children.size() == keyword_count + 2)
-          eval_keywords();
+        if (keyword_count && children.size() == keyword_count + 2) {
+          keywords = eval_keywords(children, unpacked);
+          keyword_count = 0;
+        }
         if (auto range = std::get_if<Range>(&value.data);
             range && range->size() > max_unpacked - unpacked)
           fail(arg.token, "too many unpacked arguments");
@@ -1424,8 +1488,8 @@ class Interpreter {
           args.push_back(std::move(item));
         }
       }
-      if (keyword_count && keywords.empty())
-        eval_keywords();
+      if (keyword_count)
+        keywords = eval_keywords(children, unpacked);
       if (auto function = std::get_if<std::shared_ptr<Function>>(&callee.data))
         return call(**function, args, keywords, token);
       auto builtin = std::get_if<Builtin>(&callee.data);
