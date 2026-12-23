@@ -77,6 +77,65 @@ int main() {
     auto const multiline = mytoy::lex("'''a\nb''' + x\n");
     check(multiline[1].line == 2 && multiline[1].column == 6, "location following multiline string");
 
+    // Interpolation bodies stay opaque, including quotes matching the delimiter.
+    for (auto prefix : {"f", "F", "t", "T", "fr", "rf", "Fr", "rF", "tr", "rt", "Tr", "rT"}) {
+        std::string_view const bodies[] = {
+            R"py("{d["key"]}")py",
+            R"py('{d['key']}')py",
+            "\"{\n    value +\n    other\n}\"",
+            "\"{value # ignored } \\\" {\n}\"",
+            R"py("{('quoted }', "quoted {", '''triple " }''')}")py",
+            R"py("{f"{d["key"]}"}")py",
+            R"py("{t"{value}"}")py",
+            R"py("{{literal}} {{{value}}}")py",
+            R"py("{value!r:>{width}.{precision}f}")py",
+            R"py("{value:{{}}}")py",
+            "\"\"\"{value:\n>10}\"\"\"",
+            "\"{value:{\nwidth\n}}\"",
+            R"py("{value:{width:{precision}}}")py",
+            R"py("\{d["key"]}")py",
+            R"py("{ {'key': [1, 2]} }")py",
+            R"py("""literal
+{d["key"]}
+""")py"};
+        for (auto body : bodies) {
+            auto const literal = std::string(prefix) + std::string(body);
+            auto const tokens = mytoy::lex(literal + " + tail\n");
+            check(tokens.size() == 5, "opaque interpolation token count: " + literal);
+            check(tokens[0].kind == "string" && tokens[0].text == literal,
+                  "opaque interpolation spelling: " + literal);
+            check(tokens[1].kind == "op" && tokens[1].text == "+" &&
+                  tokens[2].kind == "name" && tokens[2].text == "tail" &&
+                  tokens[3].kind == "newline" && tokens[4].kind == "eof",
+                  "tokens following interpolation: " + literal);
+        }
+
+        auto const located = mytoy::lex(std::string("x = ") + prefix +
+            "\"{\r\n d[\"key\"] # } \\\"\r\n}\" + tail\n");
+        check(located[2].kind == "string" && located[2].line == 1 && located[2].column == 5,
+              "interpolation starts at prefix");
+        check(located[3].text == "+" && located[3].line == 3 && located[3].column == 4 &&
+              located[4].text == "tail" && located[4].line == 3 && located[4].column == 6,
+              "CRLF and comment locations following interpolation");
+
+        for (auto body : {R"py("{value")py", R"py("{d["key"]")py",
+                          R"py("{value:{width}")py", "\"{value # }\n\""})
+            rejects(std::string(prefix) + body);
+
+        rejects(std::string(prefix) + R"py("{a:{b:{c:{d}}}}")py");
+        rejects(std::string(prefix) + R"py("stray }")py");
+        rejects(std::string(prefix) + "\"{value:\n>10}\"");
+        rejects(std::string(prefix) + "'{value:d\r\n}'");
+        rejects(std::string(prefix) + R"py("{x[0)}")py");
+
+        // Balanced input must hit a nesting guard rather than exhaust the stack.
+        std::string deep;
+        for (int i = 0; i < 1024; ++i) deep += std::string(prefix) + "\"{";
+        deep += 'x';
+        for (int i = 0; i < 1024; ++i) deep += "}\"";
+        rejects(deep);
+    }
+
     auto const operators = mytoy::lex("**= //= >>= <<= ... == != <= >= << >> ** // += -= *= /= %= &= |= ^= @= -> := + - * / % @ & | ^ ~ < > = : , ; . () [] {}");
     check(operators.size() == 49, "operator count");
     for (std::size_t i = 0; i + 2 < operators.size(); ++i)
