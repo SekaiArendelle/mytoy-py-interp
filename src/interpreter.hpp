@@ -104,7 +104,6 @@ class Interpreter {
   Keywords eval_keywords(std::vector<Node> const &children, std::size_t &unpacked);
   Value call(Function const &function, std::vector<Value> &args,
              Keywords &keywords, Token const &token);
-  std::vector<Value> iterable(Value const &value, Token const &token);
   static Value construct_dict(std::vector<Value> const &args, Keywords const &keywords,
                               Token const &token);
   static void extend_set(SetStorage &set, Value source, Token const &token);

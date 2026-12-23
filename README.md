@@ -25,9 +25,11 @@ read-only as a syntax reference.
   difference (`^`), their in-place forms, and subset/superset comparisons.
   Changing set size during iteration raises an error on the next step.
   `frozenset` is not implemented.
-- Attribute reads currently support three bound methods: `items.append(value)` on
-  lists, `mapping.get(key[, default])` on dictionaries and `items.add(value)` on
-  sets. They accept positional arguments only. Saving a method, e.g.
+- Bound methods: `append(value)`, `extend(iterable)` and `pop([index])` on lists,
+  `get(key[, default])` on dictionaries and `add(value)` on sets. List extension
+  with `extend` or `+=` accepts ranges of up to 1,000,000 items. Without an
+  index, `pop()` removes and returns the last item.
+  Methods accept positional arguments only. Saving a method, e.g.
   `push = items.append`, keeps it bound to the original container.
   Assigning to attributes is not supported.
 - Dictionary displays such as `{}` and `{'x': 1, 'y': 2}`, lookup by key,

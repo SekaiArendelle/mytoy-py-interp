@@ -6,6 +6,7 @@
 #include <charconv>
 #include <cmath>
 #include <functional>
+#include <iterator>
 #include <limits>
 #include <ostream>
 #include <stdexcept>
@@ -985,11 +986,50 @@ void reject_cycle(Value const &object, std::vector<Value> const &values, Token c
 
 Value attribute(Value receiver, Token const &token) {
   auto const &name = token.text;
-  if ((name == "append" && std::holds_alternative<List>(receiver.data)) ||
+  bool list_method = name == "append" || name == "extend" || name == "pop";
+  if ((list_method && std::holds_alternative<List>(receiver.data)) ||
       (name == "get" && std::holds_alternative<Dict>(receiver.data)) ||
       (name == "add" && std::holds_alternative<Set>(receiver.data)))
     return Value(std::make_shared<BoundMethod const>(std::move(receiver), name));
   fail(token, "value has no attribute '" + name + "'");
+}
+
+std::vector<Value> iterable(Value const &value, Token const &token) {
+  if (auto items = iteration_items(value))
+    return *items;
+  if (auto text = std::get_if<std::string>(&value.data)) {
+    std::vector<Value> result;
+    auto offsets = string_offsets(*text);
+    result.reserve(offsets.size() - 1);
+    for (std::size_t i = 0; i + 1 < offsets.size(); ++i)
+      result.emplace_back(text->substr(offsets[i], offsets[i + 1] - offsets[i]));
+    return result;
+  }
+  if (auto range = std::get_if<Range>(&value.data)) {
+    std::vector<Value> result;
+    auto current = range->start;
+    while (range->step > 0 ? current < range->stop : current > range->stop) {
+      result.emplace_back(current);
+      if ((range->step > 0 && current > std::numeric_limits<std::int64_t>::max() - range->step) ||
+          (range->step < 0 && current < std::numeric_limits<std::int64_t>::min() - range->step))
+        break;
+      current += range->step;
+    }
+    return result;
+  }
+  fail(token, "value is not iterable");
+}
+
+void extend_list(Value const &receiver, Value const &source, Token const &token) {
+  if (auto range = std::get_if<Range>(&source.data); range && range->size() > 1'000'000)
+    fail(token, "range too large for list extension");
+  // Snapshot before mutation so extending a list with itself copies it exactly once.
+  auto values = iterable(source, token);
+  reject_cycle(receiver, values, token);
+  auto &items = *std::get<List>(receiver.data);
+  if (values.size() > items.max_size() - items.size())
+    fail(token, "extended list is too large");
+  items.insert(items.end(), std::make_move_iterator(values.begin()), std::make_move_iterator(values.end()));
 }
 
 Value call_method(BoundMethod const &method, std::vector<Value> &args, Token const &token) {
@@ -1002,8 +1042,23 @@ Value call_method(BoundMethod const &method, std::vector<Value> &args, Token con
     if (i != dict.keys.size()) return dict.values[i];
     return args.size() == 2 ? args[1] : Value{};
   }
+  if (method.name == "pop") {
+    if (args.size() > 1)
+      fail(token, "list.pop expects at most one argument");
+    auto &items = *std::get<List>(receiver.data);
+    auto index = args.empty() ? -1 : integer(args[0], token);
+    if (items.empty()) fail(token, "pop from empty list");
+    auto i = position(index, items.size(), token);
+    auto result = std::move(items[i]);
+    items.erase(items.begin() + i);
+    return result;
+  }
   if (args.size() != 1)
     fail(token, method.name + " expects exactly one argument");
+  if (method.name == "extend") {
+    extend_list(receiver, args[0], token);
+    return Value{};
+  }
   reject_cycle(receiver, args, token);
   if (method.name == "append")
     std::get<List>(receiver.data)->push_back(std::move(args[0]));
@@ -1354,32 +1409,6 @@ Value Interpreter::call(Function const &function, std::vector<Value> &args,
   returned_ = Value{};
   auto flow = exec(function.definition.children.at(2));
   return flow == Flow::return_function ? returned_ : Value{};
-}
-
-std::vector<Value> Interpreter::iterable(Value const &value, Token const &token) {
-  if (auto items = iteration_items(value))
-    return *items;
-  if (auto text = std::get_if<std::string>(&value.data)) {
-    std::vector<Value> result;
-    auto offsets = string_offsets(*text);
-    result.reserve(offsets.size() - 1);
-    for (std::size_t i = 0; i + 1 < offsets.size(); ++i)
-      result.emplace_back(text->substr(offsets[i], offsets[i + 1] - offsets[i]));
-    return result;
-  }
-  if (auto range = std::get_if<Range>(&value.data)) {
-    std::vector<Value> result;
-    auto current = range->start;
-    while (range->step > 0 ? current < range->stop : current > range->stop) {
-      result.emplace_back(current);
-      if ((range->step > 0 && current > std::numeric_limits<std::int64_t>::max() - range->step) ||
-          (range->step < 0 && current < std::numeric_limits<std::int64_t>::min() - range->step))
-        break;
-      current += range->step;
-    }
-    return result;
-  }
-  fail(token, "value is not iterable");
 }
 
 void Interpreter::extend_set(SetStorage &set, Value source, Token const &token) {
@@ -1814,11 +1843,7 @@ Flow Interpreter::exec(Node const &node, bool in_loop) {
     auto right = eval(children.at(1));
     auto op = token.text.substr(0, token.text.size() - 1);
     if (auto list = std::get_if<List>(&left.data); list && op == "+") {
-      auto values = iterable(right, token);
-      reject_cycle(left, values, token);
-      if (values.size() > (*list)->max_size() - (*list)->size())
-        fail(token, "extended list is too large");
-      (*list)->insert((*list)->end(), values.begin(), values.end());
+      extend_list(left, right, token);
     } else if (list && op == "*" && integral(right)) {
       auto count = integer(right, token);
       if (count <= 0)
