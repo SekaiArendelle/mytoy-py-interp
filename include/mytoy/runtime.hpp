@@ -714,6 +714,32 @@ class Interpreter {
     return flow == Flow::return_function ? returned_ : Value{};
   }
 
+  std::vector<Value> iterable(Value const &value, Token const &token) {
+    if (auto list = std::get_if<List>(&value.data))
+      return **list;
+    if (auto text = std::get_if<std::string>(&value.data)) {
+      std::vector<Value> result;
+      auto offsets = string_offsets(*text);
+      result.reserve(offsets.size() - 1);
+      for (std::size_t i = 0; i + 1 < offsets.size(); ++i)
+        result.emplace_back(text->substr(offsets[i], offsets[i + 1] - offsets[i]));
+      return result;
+    }
+    if (auto range = std::get_if<Range>(&value.data)) {
+      std::vector<Value> result;
+      auto current = range->start;
+      while (range->step > 0 ? current < range->stop : current > range->stop) {
+        result.emplace_back(current);
+        if ((range->step > 0 && current > std::numeric_limits<std::int64_t>::max() - range->step) ||
+            (range->step < 0 && current < std::numeric_limits<std::int64_t>::min() - range->step))
+          break;
+        current += range->step;
+      }
+      return result;
+    }
+    fail(token, "value is not iterable");
+  }
+
   Value eval(Node const &node) {
     auto const &token = node.token;
     auto const &children = node.children;
@@ -733,8 +759,56 @@ class Interpreter {
       return string_literal(token);
     if (kind == "list") {
       auto result = std::make_shared<std::vector<Value>>();
-      for (auto const &item : children)
-        result->push_back(eval(item));
+      for (auto const &item : children) {
+        if (item.kind == "unpack") {
+          if (item.children.size() != 1)
+            fail(item.token, "malformed unpacking item");
+          auto values = iterable(eval(item.children[0]), item.token);
+          result->insert(result->end(), values.begin(), values.end());
+        } else {
+          result->push_back(eval(item));
+        }
+      }
+      return Value(result);
+    }
+    if (kind == "listcomp") {
+      if (children.size() < 2 || (children[0].kind == "unpack" &&
+                                  children[0].children.size() != 1))
+        fail(token, "malformed list comprehension");
+      Environment local;
+      local.parent = scope_;
+      auto *previous = scope_;
+      scope_ = &local;
+      struct ScopeGuard {
+        Interpreter &self;
+        Environment *previous;
+        ~ScopeGuard() { self.scope_ = previous; }
+      } guard{*this, previous};
+      auto result = std::make_shared<std::vector<Value>>();
+      auto emit = [&](auto &&recurse, std::size_t clause) -> void {
+        if (clause == children.size()) {
+          auto const &head = children[0];
+          if (head.kind == "unpack") {
+            auto values = iterable(eval(head.children[0]), head.token);
+            result->insert(result->end(), values.begin(), values.end());
+          } else
+            result->push_back(eval(head));
+          return;
+        }
+        auto const &generator = children[clause];
+        if (generator.kind != "compfor" || generator.children.size() < 2 ||
+            generator.children[0].kind != "name")
+          fail(generator.token, "malformed comprehension clause");
+        auto values = iterable(eval(generator.children[1]), generator.token);
+        for (auto const &value : values) {
+          local.values.insert_or_assign(generator.children[0].token.text, value);
+          bool accepted = true;
+          for (std::size_t i = 2; i < generator.children.size(); ++i)
+            if (!truth(eval(generator.children[i]))) { accepted = false; break; }
+          if (accepted) recurse(recurse, clause + 1);
+        }
+      };
+      emit(emit, 1);
       return Value(result);
     }
     if (kind == "unary") {
@@ -936,15 +1010,19 @@ class Interpreter {
       bool broken = false;
       if (auto list = std::get_if<List>(&iterable.data)) {
         for (std::size_t i = 0; i < (*list)->size(); ++i) {
-          scope_->values.insert_or_assign(children.at(0).token.text,
-                                          (**list)[i]);
+          scope_->values.insert_or_assign(children.at(0).token.text, (**list)[i]);
           auto flow = exec(children.at(2), true);
-          if (flow == Flow::return_function)
-            return flow;
-          if (flow == Flow::break_loop) {
-            broken = true;
-            break;
-          }
+          if (flow == Flow::return_function) return flow;
+          if (flow == Flow::break_loop) { broken = true; break; }
+        }
+      } else if (auto text = std::get_if<std::string>(&iterable.data)) {
+        auto offsets = string_offsets(*text);
+        for (std::size_t i = 0; i + 1 < offsets.size(); ++i) {
+          Value value(text->substr(offsets[i], offsets[i + 1] - offsets[i]));
+          scope_->values.insert_or_assign(children.at(0).token.text, value);
+          auto flow = exec(children.at(2), true);
+          if (flow == Flow::return_function) return flow;
+          if (flow == Flow::break_loop) { broken = true; break; }
         }
       } else if (auto range = std::get_if<Range>(&iterable.data)) {
         auto value = range->start;
