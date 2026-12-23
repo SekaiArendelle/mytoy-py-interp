@@ -714,7 +714,15 @@ void dictionaries() {
           node.children[2].children[0].kind == "dict",
           "hashability is a runtime concern, not a parser restriction");
     (void)verify_depth(node);
-    for (auto source : {"{1: 2}", "{1: 2,}", "{\n # item\n 1:\n 2,\n}",
+    node = expression("{**left, x: y, **f(),}");
+    check(node.children.size() == 3 && node.children[0].kind == "mapping_unpack" &&
+          node.children[0].token.text == "**" && node.children[0].children.size() == 1 &&
+          node.children[0].children[0].token.text == "left" && node.children[1].kind == "pair" &&
+          node.children[2].children.at(0).kind == "call", "dictionary unpacking retains entry order");
+    (void)verify_depth(node);
+    for (auto source : {"{**mapping}", "{1:2, **mapping}", "{**a | b}",
+                        "{**(a if cond else b)}", "{**{**a}, **b,}",
+                        "{1: 2}", "{1: 2,}", "{\n # item\n 1:\n 2,\n}",
                         "{True: 1, 1: 2}", "f({1: 2}, x={})", "[{1: 2}, {}]",
                         "{1: 2}[1]", "{1: 2} == {1: 2}", "1 in {1: 2}",
                         "{f(): g(), h(): i()}", "{(): (), ([],): {}}"}) {
@@ -724,7 +732,8 @@ void dictionaries() {
     for (auto source : {"{1}", "{1, 2}", "{,}", "{:}", "{:1}", "{1:}",
                         "{1:2,,}", "{1:2 3:4}", "{1:2,3}", "{1:2:3}",
                         "{1,2:3}", "{1:2, :3}", "{1:2", "{1 2}",
-                        "{**mapping}", "{1:2, **mapping}", "{*items}",
+                        "{**}", "{**a: b}", "{**a if cond else b}", "{**a or b}",
+                        "{**a, **}", "{**a **}", "{*items}",
                         "{*items: 1}", "{1: *items}", "{1: **items}",
                         "{k:v for k in xs}", "{k:v async for k in xs}",
                         "{k for k in xs}", "{} = value", "{} += value",
@@ -747,6 +756,9 @@ void dictionaries() {
     }
     std::string nested = "0";
     for (int i = 0; i < 300; ++i) nested = "{0:" + nested + "}";
+    rejects(nested);
+    nested = "d";
+    for (int i = 0; i < 300; ++i) nested = "{**" + nested + "}";
     rejects(nested);
 }
 

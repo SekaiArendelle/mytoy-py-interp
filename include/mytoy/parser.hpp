@@ -275,14 +275,23 @@ class Parser {
         return checked({"compfor", std::move(token), std::move(children)});
     }
     [[nodiscard]] Node dictionary_display() {
+        check_depth();
+        DepthGuard display_guard(recursion_depth_);
         auto token = expect("{");
         std::vector<Node> entries;
         while (!at("}")) {
-            std::vector<Node> pair;
-            pair.push_back(expression());
-            auto colon = expect(":");
-            pair.push_back(expression());
-            entries.push_back(checked({"pair", std::move(colon), std::move(pair)}));
+            if (at("**")) {
+                check_depth();
+                DepthGuard guard(recursion_depth_);
+                auto stars = take();
+                entries.push_back(checked({"mapping_unpack", std::move(stars), {bit_or()}}));
+            } else {
+                std::vector<Node> pair;
+                pair.push_back(expression());
+                auto colon = expect(":");
+                pair.push_back(expression());
+                entries.push_back(checked({"pair", std::move(colon), std::move(pair)}));
+            }
             if (!accept(",")) break;
         }
         (void)expect("}");
