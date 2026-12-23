@@ -166,36 +166,96 @@ class Lexer {
                lower == "t" || lower == "br" || lower == "rb" ||
                lower == "fr" || lower == "rf" || lower == "tr" || lower == "rt";
     }
-    void string(std::size_t prefix_length) {
-        auto const start = pos_, line = line_, column = column_;
-        bool bytes = false;
-        for (std::size_t i = 0; i < prefix_length; ++i) {
-            bytes = bytes || peek() == 'b' || peek() == 'B';
+    bool quote() const { return peek() == '\'' || peek() == '"'; }
+
+    // The surrounding literal owns the token. Only scan enough of a field to
+    // distinguish expression syntax from literal text and format specifications.
+    void field(std::string_view delimiter, bool raw, std::size_t depth, int level) {
+        if (level > 3) fail("formatted string nesting limit exceeded");
+        advance(); // opening brace
+        std::string closers;
+        bool format = false;
+        while (pos_ < source_.size()) {
+            char const c = peek();
+            if (c == '}' && closers.empty()) { advance(); return; }
+            if (format) {
+                if (delimiter.size() == 1 && newline())
+                    fail("newline in single-quoted format specification");
+                if (source_.substr(pos_).starts_with(delimiter)) fail("unterminated format specification");
+                if (c == '{') field(delimiter, raw, depth, level + 1);
+                else if (c == '\\') literal_escape(raw, true, false);
+                else advance();
+                continue;
+            }
+            if (c == '#') {
+                while (pos_ < source_.size() && !newline()) advance();
+                continue;
+            }
+            if (quote()) {
+                scan_string({}, depth + 1);
+                continue;
+            }
+            if (name_start(decode().first)) {
+                auto const start = pos_;
+                while (name_continue(decode().first)) advance();
+                auto const prefix = source_.substr(start, pos_ - start);
+                if (quote() && string_prefix(prefix)) scan_string(prefix, depth + 1);
+                continue;
+            }
+            if (c == ':' && closers.empty()) format = true;
+            else if (c == '(') closers += ')';
+            else if (c == '[') closers += ']';
+            else if (c == '{') closers += '}';
+            else if (c == ')' || c == ']' || c == '}') {
+                if (closers.empty() || c != closers.back()) fail("mismatched field delimiter");
+                closers.pop_back();
+            }
+            if (closers.size() > 200) fail("field bracket nesting limit exceeded");
             advance();
         }
-        char const quote = peek();
-        bool const triple = peek(1) == quote && peek(2) == quote;
+        fail("unterminated replacement field");
+    }
+    void literal_escape(bool raw, bool formatted, bool bytes) {
+        advance();
+        if (pos_ == source_.size()) return;
+        if (bytes && static_cast<unsigned char>(peek()) >= 0x80)
+            fail("non-ASCII character in bytes literal");
+        if (formatted) {
+            // A backslash does not escape a field brace. A named Unicode
+            // escape, however, owns both of its braces in non-raw text.
+            if (peek() == '{' || peek() == '}') return;
+            if (!raw && peek() == 'N' && peek(1) == '{') {
+                while (pos_ < source_.size() && peek() != '}' && !newline()) advance();
+                if (peek() != '}') fail("unterminated Unicode name escape");
+            }
+        }
+        advance();
+    }
+    void scan_string(std::string_view prefix, std::size_t depth) {
+        auto const line = line_, column = column_;
+        bool const bytes = prefix.find_first_of("bB") != std::string_view::npos;
+        bool const formatted = prefix.find_first_of("fFtT") != std::string_view::npos;
+        bool const raw = prefix.find_first_of("rR") != std::string_view::npos;
+        if (formatted && depth >= 149) fail("formatted string nesting limit exceeded");
+        bool const triple = peek(1) == peek() && peek(2) == peek();
+        auto const delimiter = source_.substr(pos_, triple ? 3 : 1);
         advance();
         if (triple) { advance(); advance(); }
         while (pos_ < source_.size()) {
-            if (peek() == '\0') fail("null character in source");
-            if (peek() == quote && (!triple || (peek(1) == quote && peek(2) == quote))) {
+            if (source_.substr(pos_).starts_with(delimiter)) {
                 advance();
                 if (triple) { advance(); advance(); }
-                emit("string", start, line, column);
                 return;
             }
             if (bytes && static_cast<unsigned char>(peek()) >= 0x80)
                 fail("non-ASCII character in bytes literal");
             if (newline() && !triple) fail("unterminated string literal", line, column);
-            if (peek() == '\\') {
-                advance();
-                if (pos_ == source_.size()) break;
-                if (peek() == '\0') fail("null character in source");
-                if (bytes && static_cast<unsigned char>(peek()) >= 0x80)
-                    fail("non-ASCII character in bytes literal");
-            }
-            advance();
+            if (formatted && (peek() == '{' || peek() == '}')) {
+                if (peek(1) == peek()) { advance(); advance(); }
+                else if (peek() == '{') field(delimiter, raw, depth, 1);
+                else fail("unmatched closing brace in formatted string");
+            } else if (peek() == '\\') literal_escape(raw, formatted, bytes);
+            else advance();
         }
         fail("unterminated string literal", line, column);
     }
@@ -252,7 +312,10 @@ public:
     explicit Lexer(std::string_view source) : source_(source) {}
     std::vector<Token> run() {
         // Validate all source, including comments and string bodies, before lexing.
-        while (pos_ < source_.size()) advance();
+        while (pos_ < source_.size()) {
+            if (peek() == '\0') fail("null character in source");
+            advance();
+        }
         pos_ = 0;
         line_ = column_ = 1;
         while (pos_ < source_.size()) {
@@ -260,10 +323,7 @@ public:
             if (pos_ == source_.size()) break;
             if (peek() == ' ' || peek() == '\t' || peek() == '\f') { advance(); continue; }
             if (peek() == '#') {
-                while (pos_ < source_.size() && !newline()) {
-                    if (peek() == '\0') fail("null character in source");
-                    advance();
-                }
+                while (pos_ < source_.size() && !newline()) advance();
                 continue;
             }
             if (newline()) {
@@ -284,16 +344,14 @@ public:
                 continue;
             }
             logical_code_ = true;
-            if (peek() == '\'' || peek() == '"') { string(0); continue; }
             if (digit(peek()) || (peek() == '.' && digit(peek(1)))) { number(); continue; }
-            if (name_start(decode().first)) {
+            if (quote() || name_start(decode().first)) {
                 auto const start = pos_, line = line_, column = column_;
                 while (name_continue(decode().first)) advance();
-                if ((peek() == '\'' || peek() == '"') && string_prefix(source_.substr(start, pos_ - start))) {
-                    auto const length = pos_ - start;
-                    pos_ = start;
-                    column_ = column;
-                    string(length);
+                auto const prefix = source_.substr(start, pos_ - start);
+                if (quote() && (prefix.empty() || string_prefix(prefix))) {
+                    scan_string(prefix, 0);
+                    emit("string", start, line, column);
                 } else emit("name", start, line, column);
                 continue;
             }
