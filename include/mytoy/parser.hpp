@@ -197,9 +197,16 @@ class Parser {
                 std::vector<Node> children;
                 children.push_back(std::move(result));
                 bool seen_keyword = false;
+                bool seen_mapping_unpack = false;
                 if (!at(")")) {
                     do {
-                        if (at("*")) {
+                        if (at("**")) {
+                            auto star = take();
+                            children.push_back(checked({"mapping_unpack", std::move(star), {expression()}}));
+                            seen_keyword = true;
+                            seen_mapping_unpack = true;
+                        } else if (at("*")) {
+                            if (seen_mapping_unpack) fail("iterable unpacking follows mapping unpacking");
                             auto star = take();
                             children.push_back(checked({"unpack", std::move(star), {expression()}}));
                         } else if (kind("name") && tokens_.at(position_ + 1).text == "=") {
@@ -551,20 +558,21 @@ class Parser {
                 seen_slash = true;
                 for (auto& parameter : params.children) parameter.kind = "posonly";
             } else {
-                bool const vararg = accept("*");
+                bool const kwarg = accept("**");
+                bool const vararg = !kwarg && accept("*");
                 if (vararg) {
                     if (seen_star) fail("multiple '*' separators");
                     seen_star = true;
                     if (accept(",")) {
-                        if (at(")")) fail("expected keyword-only parameter after '*'");
+                        if (at(")") || at("**")) fail("expected keyword-only parameter after '*'");
                         continue;
                     }
                 }
                 auto parameter = identifier("parameter name");
                 for (auto const& existing : params.children)
                     if (existing.token.text == parameter.token.text) fail("duplicate parameter name");
-                if (vararg) {
-                    parameter.kind = "vararg";
+                if (vararg || kwarg) {
+                    parameter.kind = kwarg ? "kwarg" : "vararg";
                     if (at("=")) fail("variadic parameter cannot have a default");
                 } else {
                     if (seen_star) parameter.kind = "kwonly";
@@ -576,6 +584,10 @@ class Parser {
                     }
                 }
                 params.children.push_back(checked(std::move(parameter)));
+                if (kwarg) {
+                    (void)accept(",");
+                    break;
+                }
             }
             if (!accept(",")) break;
         }

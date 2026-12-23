@@ -807,7 +807,6 @@ void parameter_defaults() {
                         "def f(a=,): pass", "def f(a=1,,): pass", "def f(a==1): pass",
                         "def f(a=1=2): pass", "def f(a=1 b=2): pass",
                         "def f(a=(1, 2): pass", "def f(a=call(1,)): pass extra",
-                        "def f(a=1, **rest): pass",
                         "def f(a=1, True=2): pass",
                         "def f(a=1, __debug__=2): pass"})
         rejects(source);
@@ -851,7 +850,7 @@ void positional_only_and_keywords() {
                         "def f(a=1, /, b): pass", "def f(a=1, b, /): pass",
                         "def f(a, b=1, /, c): pass", "def f(a, /, a): pass",
                         "def f(a, /, a=1): pass", "def f(a=1, /, a=2): pass",
-                        "def f(a, /, **kwargs): pass", "def f(a, /, __debug__): pass"})
+                        "def f(a, /, __debug__): pass"})
         rejects(source);
 
     root = mytoy::parse("def f(a, b=1, *args, c, d=2): pass");
@@ -877,8 +876,7 @@ void positional_only_and_keywords() {
     for (auto source : {"def f(*): pass", "def f(*,): pass", "def f(*args=1): pass",
                         "def f(*args, /): pass", "def f(*, a, /): pass",
                         "def f(*, *args): pass", "def f(*args, args): pass",
-                        "def f(*args, *more): pass", "def f(*args, **kwargs): pass",
-                        "def f(a, **kwargs): pass", "def f(a, *,): pass",
+                        "def f(*args, *more): pass", "def f(a, *,): pass",
                         "def f(a, *args, b, *more): pass", "def f(a, *args, a): pass"})
         rejects(source);
 
@@ -914,7 +912,7 @@ void positional_only_and_keywords() {
                         "f(if=1)", "f(class=1)", "f((x)=1)", "f(1=2)",
                         "f(x[0]=1)", "f(x+y=1)", "f(x=)", "f(x=,)",
                         "f(x=1=2)", "f(x=1 y=2)", "f(x=1,,)",
-                        "f(*)", "f(*x=2)", "f(x=1, *xs, 2)", "f(x=1, **xs)"})
+                        "f(*)", "f(*x=2)", "f(x=1, *xs, 2)"})
         rejects(source);
 
     std::string wide = "f(";
@@ -922,6 +920,60 @@ void positional_only_and_keywords() {
     call = expression(wide + ")");
     check(call.children.size() == 1001 && verify_depth(call) == 3,
           "wide keyword calls stay shallow");
+}
+
+void mapping_arguments() {
+    auto call = expression("f(1, *xs, x=2, **mapping, y=3, **g())");
+    check(call.kind == "call" && call.children.size() == 7,
+          "mapping arguments preserve argument order");
+    auto const& unpack = call.children[4];
+    check(unpack.kind == "mapping_unpack" && unpack.token.kind == "op" &&
+          unpack.token.text == "**" && unpack.token.line == 1 && unpack.token.column == 16 &&
+          unpack.children.size() == 1 && unpack.children[0].token.text == "mapping",
+          "mapping unpack keeps operator token and one expression child");
+    check(call.children[5].kind == "keyword" && call.children[6].kind == "mapping_unpack" &&
+          call.children[6].children[0].kind == "call", "keywords and mappings may follow mappings");
+    (void)verify_depth(call);
+    for (auto source : {"f(**xs)", "f(**xs,)", "f(x=1, **xs)", "f(**xs, **ys)",
+                        "f(**xs, x=1)", "f(**xs, x=1, **ys,)",
+                        "f(**a if flag else b)", "f(**a or b)", "f(**a ** b)",
+                        "f(**g(**xs))", "f(\n **xs,\n x=1,\n)", "f(**1)"}) {
+        call = expression(source);
+        (void)verify_depth(call);
+    }
+    for (auto source : {"f(**)", "f(**,)", "f(***xs)", "f(**xs=1)",
+                        "f(**xs, 1)", "f(**xs, value)", "f(**xs, *ys)",
+                        "f(**xs, x=1, *ys)", "f(**xs, x=1, 2)",
+                        "f(x=1, **xs, x=2)", "f(**xs, x=1, x=2)",
+                        "f(**xs,,)", "f(**xs **)", "f(**xs, **)", "f(**xs y=1)"})
+        rejects(source);
+
+    auto root = mytoy::parse("def f(a, /, b=1, *args, c, **kwargs): pass");
+    auto const& params = root.children[0].children[1];
+    auto const& kwarg = params.children.back();
+    check(params.children.size() == 5 && params.children[0].kind == "posonly" &&
+          params.children[2].kind == "vararg" && params.children[3].kind == "kwonly" &&
+          kwarg.kind == "kwarg" && kwarg.token.kind == "name" && kwarg.token.text == "kwargs" &&
+          kwarg.token.line == 1 && kwarg.token.column == 30 && kwarg.children.empty(),
+          "final kwarg retains name token and has no children");
+    (void)verify_depth(root);
+    for (auto source : {"def f(**kwargs): pass", "def f(**kwargs,): pass",
+                        "def f(a, **kwargs): pass", "def f(a=1, **rest): pass",
+                        "def f(a, /, **kwargs): pass", "def f(*args, **kwargs): pass",
+                        "def f(*, x, **kwargs): pass", "def f(*, x=1, **kwargs,): pass",
+                        "def f(\n **kwargs,\n): pass", "def f(**match): pass"}) {
+        root = mytoy::parse(source);
+        (void)verify_depth(root);
+    }
+    for (auto source : {"def f(**): pass", "def f(**,): pass", "def f(***kw): pass",
+                        "def f(**kw=1): pass", "def f(**kw, a): pass",
+                        "def f(**kw, *args): pass", "def f(**kw, /): pass",
+                        "def f(**kw, **more): pass", "def f(**kw,,): pass",
+                        "def f(a, **a): pass", "def f(a, /, **a): pass",
+                        "def f(*args, **args): pass", "def f(*, a, **a): pass",
+                        "def f(*, **kw): pass", "def f(**True): pass",
+                        "def f(**__debug__): pass", "def f(**kw a): pass"})
+        rejects(source);
 }
 
 void errors() {
@@ -934,7 +986,6 @@ void errors() {
              "x =", "1 = x", "f() = 1", "x[0] = 1",
              "True = 1", "False = 1", "None = 1", "__debug__ = 1", "x: int = 1",
              "def f(a, a): pass", "class A: pass", "return 1", "return",
-             "def f(**a): pass",
              "def f(a: int): pass", "def f() -> int: pass",
              "def True(): pass", "def __debug__(): pass", "def f(__debug__): pass",
              "def f(a,,b): pass", "def f(): pass\nreturn 1",
@@ -948,7 +999,7 @@ void errors() {
              "try: pass", "raise x", "del x",
              "lambda: 1", "await f()", "yield 1", "async def f(): pass",
              "{1, 2}", "a.b", "a[1:2,3]", "a[]",
-             "f(*,)", "f(**xs)", "x := 1",
+             "f(*,)", "x := 1",
              "[1,,2]", "f(,)", "1 +", "not", "a not b", "a is not", "a if b",
              "a if else c", "a if b else", "if: pass", ";", "x;;y", "'a' 'b'"}) {
         rejects(source);
@@ -978,6 +1029,7 @@ int main() {
         unpack_assignments();
         parameter_defaults();
         positional_only_and_keywords();
+        mapping_arguments();
         errors();
         std::cout << "parser tests passed\n";
         return EXIT_SUCCESS;
