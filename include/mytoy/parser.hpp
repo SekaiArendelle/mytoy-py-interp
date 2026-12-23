@@ -302,13 +302,26 @@ class Parser {
                 return {"return", std::move(token), {}};
             return checked({"return", std::move(token), {expression()}});
         }
+        if (at("assert")) {
+            auto token = take();
+            std::vector<Node> children;
+            children.push_back(expression());
+            if (accept(",")) children.push_back(expression());
+            return checked({"assert", std::move(token), std::move(children)});
+        }
         auto value = expression();
         if (at("=")) {
-            auto token = take();
-            if (value.kind != "name" || reserved(value.token.text) || value.token.text == "__debug__")
-                fail("assignment target must be a writable name");
-            auto right = expression();
-            return checked({"assign", std::move(token), {std::move(value), std::move(right)}});
+            auto token = current();
+            std::vector<Node> children;
+            do {
+                if (value.kind != "name" || reserved(value.token.text) || value.token.text == "__debug__")
+                    fail("assignment target must be a writable name");
+                (void)take();
+                children.push_back(std::move(value));
+                value = expression();
+            } while (at("="));
+            children.push_back(std::move(value));
+            return checked({"assign", std::move(token), std::move(children)});
         }
         if (kind("op") && (current().text == "+=" || current().text == "-=" ||
                             current().text == "*=" || current().text == "/=" ||

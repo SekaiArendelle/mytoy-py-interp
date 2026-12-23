@@ -429,6 +429,60 @@ void nesting_limits() {
     check(expression(clauses).children.size() == 1001, "wide comprehensions remain accepted");
 }
 
+void assignments_and_assertions() {
+    auto root = mytoy::parse("a = b = c = f(1) + 2; assert a; assert b, 'message';\n");
+    check(root.children.size() == 3, "assignment and assertion semicolon boundaries");
+    auto const& assign = root.children[0];
+    check(assign.kind == "assign" && assign.children.size() == 4,
+          "chained assignment has flat targets followed by rhs");
+    check(assign.token.text == "=" && assign.token.line == 1 && assign.token.column == 3,
+          "assignment token is first equals");
+    for (std::size_t i = 0; i < 3; ++i) {
+        check(assign.children[i].kind == "name" &&
+              assign.children[i].token.text == std::string(1, static_cast<char>('a' + i)),
+              "assignment targets preserve source order");
+    }
+    check(assign.children[3].kind == "binary" && assign.children[3].token.text == "+" &&
+          assign.children[3].children[0].kind == "call", "assignment rhs is one expression");
+    auto const& bare = root.children[1];
+    check(bare.kind == "assert" && bare.token.text == "assert" && bare.children.size() == 1 &&
+          bare.children[0].token.text == "a", "assert without message shape");
+    auto const& message = root.children[2];
+    check(message.kind == "assert" && message.token.text == "assert" &&
+          message.children.size() == 2 && message.children[0].token.text == "b" &&
+          message.children[1].kind == "string", "assert condition then message shape");
+
+    root = mytoy::parse("\nassert x > 0, f(x) if flag else 'bad'\n");
+    auto const& assertion = root.children[0];
+    check(assertion.token.line == 2 && assertion.token.column == 1 &&
+          assertion.children[0].kind == "compare" && assertion.children[1].kind == "conditional",
+          "assert retains location and full expressions");
+    for (auto source : {"a = b = None", "a = a = []", "(a) = ((b)) = 1",
+                        "lazy = match = case = type = 1", "a = b = __debug__",
+                        "if True: a = b = 1; assert a, b",
+                        "def f():\n    a = b = 1\n    assert a and b\n",
+                        "assert (a), (b)", "assert a if b else c, d if e else f"})
+        (void)mytoy::parse(source);
+
+    // Many targets must increase breadth, not recursion or AST depth.
+    std::string wide;
+    for (int i = 0; i < 4000; ++i) wide += "a = ";
+    root = mytoy::parse(wide + "1");
+    check(root.children[0].children.size() == 4001 && root.children[0].depth == 2,
+          "long assignment chain remains flat");
+
+    for (auto source : {"a = b =", "a = = 1", "a = 1 = 2", "a = True = 1",
+                        "a = False = 1", "a = None = 1", "a = __debug__ = 1",
+                        "a = f() = 1", "a = x[0] = 1", "a = [x] = [1]",
+                        "a = b + c = 1", "a = (b if c else d) = 1",
+                        "a, b = 1", "a = b, c = 1", "a = *b = 1",
+                        "a = b += 1", "a += b = 1", "a = b: int = 1",
+                        "assert", "assert; pass", "assert , x", "assert x,",
+                        "assert x,; pass", "assert x, y, z", "assert x, y,",
+                        "assert x = y", "assert x, y = z", "assert x y"})
+        rejects(source);
+}
+
 void errors() {
     for (auto source : {
              "break", "continue", "if True: break", "while True: pass\nelse: break",
@@ -436,7 +490,7 @@ void errors() {
              "if True:", "if True:\npass", "if True:\n    # no statement\n",
              "if True: while True: pass", "else: pass", "elif True: pass",
              "if True: pass; else: pass", "pass pass", "pass 1", "break 1",
-             "x =", "x = y = 1", "1 = x", "[x] = [1]", "f() = 1", "x[0] = 1",
+             "x =", "1 = x", "[x] = [1]", "f() = 1", "x[0] = 1",
              "True = 1", "False = 1", "None = 1", "__debug__ = 1", "x: int = 1",
              "def f(a, a): pass", "class A: pass", "return 1", "return",
              "def f(a=1): pass", "def f(*a): pass", "def f(**a): pass",
@@ -450,7 +504,7 @@ void errors() {
              "for x[0] in []: pass", "for x in: pass", "for x in []:",
              "1 += 2", "True += 2", "__debug__ += 2", "f() += 2", "x[0] += 2",
              "x +=", "x += 1 = 2", "def f(): global x", "def f(): nonlocal x",
-             "try: pass", "raise x", "del x", "assert x",
+             "try: pass", "raise x", "del x",
              "lambda: 1", "await f()", "yield 1", "async def f(): pass",
              "()", "(1, 2)", "1, 2", "{}", "{1, 2}", "a.b", "a[1:2,3]", "a[]",
              "f(x=1)", "f(*xs)", "f(**xs)", "x := 1",
@@ -476,6 +530,7 @@ int main() {
         import_statements();
         barry_comparisons();
         nesting_limits();
+        assignments_and_assertions();
         errors();
         std::cout << "parser tests passed\n";
         return EXIT_SUCCESS;
