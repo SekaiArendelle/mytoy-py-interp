@@ -18,6 +18,10 @@ read-only as a syntax reference.
   Slicing a `range` returns another `range` without materializing its elements.
   For example, `range(10)[1:8:3]` returns `range(1, 8, 3)`. The resulting start,
   stop and step must fit in signed 64-bit integers. Slice assignment is not supported.
+- Sets: `set()`, `set(iterable)`, displays (`{1, *items}`), membership, equality,
+  length and iteration. Use `set()` for the empty set; `{}` is a dictionary.
+  A range passed to `set` or unpacked directly into a set is limited to 1,000,000
+  items. Set methods, algebra and `frozenset` are not implemented.
 - Dictionary displays such as `{}` and `{'x': 1, 'y': 2}`, lookup by key,
   membership, length, truth testing, and order-independent equality. Iteration
   yields keys in insertion order. Equal keys replace the value without moving
@@ -46,7 +50,7 @@ read-only as a syntax reference.
   For loops support lists, tuples, dictionaries, `range`, and UTF-8 strings (one Unicode code point
   per iteration, not one byte or grapheme cluster). A loop can use a bare tuple
   (`for x in 1, 2:`); a comprehension requires parentheses around that tuple.
-- List and dictionary comprehensions with filters and nested/dependent
+- List, set and dictionary comprehensions with filters and nested/dependent
   `for` clauses: `[x + y for x in range(3) for y in range(x) if y > 0]`.
   Dictionary comprehensions such as `{k: v for k, v in pairs if v}` evaluate the
   key before the value. Comprehension targets do not leak into the enclosing scope.
@@ -84,12 +88,12 @@ of CPython compatibility. Unicode identifier recognition is approximate, not
 full Unicode identifier validation or normalization.
 
 No `global`/`nonlocal`, keyword arguments to built-ins other than `dict`,
-import execution, classes, exceptions, set
-comprehensions, generators, async syntax, or pattern matching yet. The lexer
+import execution, classes, exceptions, generators, async syntax, or pattern matching yet. The lexer
 keeps each f-string or t-string as one token, including same-quote strings and
 multiline replacement fields. `--check` does not validate the expressions
 inside those fields, and the interpreter cannot evaluate these literals yet.
-PEP 798 unpacking is supported in list and dictionary comprehensions.
+PEP 798 unpacking is supported in list, set (`{*xs for xs in groups}`) and
+dictionary comprehensions.
 There is no Python standard
 library, C API, package ecosystem, or interactive REPL. See
 [the syntax checklist](docs/grammar.md) for the broader target; unchecked items
