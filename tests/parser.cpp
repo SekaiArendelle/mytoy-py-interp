@@ -673,6 +673,74 @@ void unpack_assignments() {
     rejects(nested + " = xs");
 }
 
+std::size_t verify_depth(mytoy::Node const& node) {
+    std::size_t depth = 1;
+    for (auto const& child : node.children) {
+        auto const child_depth = verify_depth(child);
+        if (depth <= child_depth) depth = child_depth + 1;
+    }
+    check(node.depth == depth, "cached AST depth matches children");
+    return depth;
+}
+
+void parameter_defaults() {
+    auto root = mytoy::parse("def f(a, b=1, c=None,): return a");
+    auto const& definition = root.children[0];
+    auto const& params = definition.children[1];
+    check(definition.kind == "def" && params.kind == "params" && params.children.size() == 3,
+          "defaults preserve definition and params shape");
+    for (auto const& parameter : params.children)
+        check(parameter.kind == "name" && parameter.token.kind == "name",
+              "each parameter remains a name node");
+    check(params.children[0].token.text == "a" && params.children[0].children.empty(),
+          "required parameter has no default child");
+    check(params.children[1].token.text == "b" && params.children[1].children.size() == 1 &&
+          params.children[1].children[0].kind == "number" &&
+          params.children[1].children[0].token.text == "1" &&
+          params.children[1].token.column == 10, "default child preserves parameter token");
+    check(params.children[2].children.size() == 1 &&
+          params.children[2].children[0].token.text == "None", "None is an explicit default");
+    (void)verify_depth(root);
+
+    root = mytoy::parse(
+        "def nested(a=call(1, [2, (3, 4)],), b=x if flag else y, "
+        "c=items[1:stop:step], d=[v + 1 for v in values if v],): pass");
+    auto const& nested = root.children[0].children[1];
+    check(nested.children.size() == 4 && nested.children[0].children[0].kind == "call" &&
+          nested.children[1].children[0].kind == "conditional" &&
+          nested.children[2].children[0].kind == "slice" &&
+          nested.children[3].children[0].kind == "listcomp",
+          "nested default expressions leave parameter separators intact");
+    (void)verify_depth(root);
+
+    for (auto source : {"def f(): pass", "def f(a,): pass", "def f(a=1): pass",
+                        "def f(a=1, b=2): pass", "def f(a, b, c=()): pass",
+                        "def f(a=(1, 2), b=[]): pass",
+                        "def f(\n a,\n b=(1 + 2) * -3,\n):\n return b\n",
+                        "def outer(a=1):\n def inner(b, c=a): return c\n return inner\n"}) {
+        root = mytoy::parse(source);
+        (void)verify_depth(root);
+    }
+    for (auto source : {"def f(a=1, b): pass", "def f(a=1, b,): pass",
+                        "def f(a, b=1, c): pass", "def f(a=1, b=2, c): pass",
+                        "def f(a=1, a=2): pass", "def f(a, a=2): pass",
+                        "def f(a=1, a): pass", "def f(a=): pass",
+                        "def f(a=,): pass", "def f(a=1,,): pass", "def f(a==1): pass",
+                        "def f(a=1=2): pass", "def f(a=1 b=2): pass",
+                        "def f(a=(1, 2): pass", "def f(a=call(1,)): pass extra",
+                        "def f(a=1, *rest): pass", "def f(a=1, **rest): pass",
+                        "def f(a=1, /): pass", "def f(a=1, True=2): pass",
+                        "def f(a=1, __debug__=2): pass", "f(a=1)"})
+        rejects(source);
+
+    // Left-associated defaults exercise AST limits without recursive syntax nesting.
+    std::string deep = "1";
+    for (int i = 0; i < 251; ++i) deep += "+1";
+    root = mytoy::parse("def f(a=" + deep + "): pass");
+    check(verify_depth(root) == 256, "default depth includes name, params, def and block");
+    rejects("def f(a=" + deep + "+1): pass");
+}
+
 void errors() {
     for (auto source : {
              "break", "continue", "if True: break", "while True: pass\nelse: break",
@@ -683,7 +751,7 @@ void errors() {
              "x =", "1 = x", "f() = 1", "x[0] = 1",
              "True = 1", "False = 1", "None = 1", "__debug__ = 1", "x: int = 1",
              "def f(a, a): pass", "class A: pass", "return 1", "return",
-             "def f(a=1): pass", "def f(*a): pass", "def f(**a): pass",
+             "def f(*a): pass", "def f(**a): pass",
              "def f(a, /): pass", "def f(a: int): pass", "def f() -> int: pass",
              "def True(): pass", "def __debug__(): pass", "def f(__debug__): pass",
              "def f(a,,b): pass", "def f(): pass\nreturn 1",
@@ -724,6 +792,7 @@ int main() {
         nesting_limits();
         assignments_and_assertions();
         unpack_assignments();
+        parameter_defaults();
         errors();
         std::cout << "parser tests passed\n";
         return EXIT_SUCCESS;

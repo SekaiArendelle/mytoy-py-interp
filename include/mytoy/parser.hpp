@@ -499,12 +499,19 @@ class Parser {
         auto name = identifier("function name");
         auto params_token = expect("(");
         Node params{"params", std::move(params_token), {}};
+        bool seen_default = false;
         if (!at(")")) {
             while (true) {
                 auto parameter = identifier("parameter name");
                 for (auto const& existing : params.children)
                     if (existing.token.text == parameter.token.text) fail("duplicate parameter name");
-                params.children.push_back(std::move(parameter));
+                if (accept("=")) {
+                    seen_default = true;
+                    parameter.children.push_back(expression());
+                } else if (seen_default) {
+                    fail("parameter without a default follows parameter with a default");
+                }
+                params.children.push_back(checked(std::move(parameter)));
                 if (!accept(",")) break;
                 if (at(")")) break;
             }
