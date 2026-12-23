@@ -1,0 +1,165 @@
+#include "mytoy/parser.hpp"
+
+#include <cstdlib>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+
+namespace {
+
+void check(bool condition, std::string_view description) {
+    if (!condition) throw std::runtime_error(std::string(description));
+}
+
+mytoy::Node expression(std::string_view source) {
+    auto root = mytoy::parse(source);
+    check(root.kind == "block" && root.children.size() == 1, "expression statement count");
+    auto const& statement = root.children[0];
+    check(statement.kind == "expr" && statement.children.size() == 1, "expression wrapper");
+    return statement.children[0];
+}
+
+void rejects(std::string_view source) {
+    try {
+        (void)mytoy::parse(source);
+    } catch (std::runtime_error const& error) {
+        // Both lexer and parser diagnostics must carry a source location.
+        std::string const message = error.what();
+        check(message.find_first_of("0123456789") != std::string::npos, "error has a location");
+        return;
+    }
+    throw std::runtime_error("unexpectedly accepted: " + std::string(source));
+}
+
+void expressions() {
+    auto node = expression("1 + 2 * 3 ** 4 ** 5");
+    check(node.kind == "binary" && node.token.text == "+", "sum precedence");
+    auto const& product = node.children[1];
+    check(product.token.text == "*", "product precedence");
+    auto const& power = product.children[1];
+    check(power.token.text == "**" && power.children[1].token.text == "**", "power right associative");
+
+    node = expression("-2 ** -3");
+    check(node.kind == "unary" && node.token.text == "-", "unary below power on left");
+    check(node.children[0].token.text == "**", "unary wraps power");
+    check(node.children[0].children[1].kind == "unary", "unary allowed on power right");
+    node = expression("2 ** 3 * 4");
+    check(node.token.text == "*" && node.children[0].token.text == "**", "power above product");
+    node = expression("10 - 3 - 2");
+    check(node.children[0].token.text == "-", "subtraction left associative");
+
+    node = expression("not a == b or c and d");
+    check(node.token.text == "or", "or below and");
+    check(node.children[0].token.text == "not", "not below comparisons");
+    check(node.children[0].children[0].kind == "compare", "not wraps comparison");
+    check(node.children[1].token.text == "and", "and precedence");
+
+    node = expression("a < b <= c not in d is not e in f is g != h == i >= j > k");
+    check(node.kind == "compare" && node.children.size() == 21, "comparison chain");
+    check(node.children[5].kind == "op" && node.children[5].token.text == "not in", "not in operator");
+    check(node.children[7].token.text == "is not", "is not operator");
+
+    node = expression("a | b ^ c & d << e + f * g");
+    check(node.token.text == "|", "bitwise or");
+    auto const& xor_node = node.children[1];
+    check(xor_node.token.text == "^", "bitwise xor");
+    auto const& and_node = xor_node.children[1];
+    check(and_node.token.text == "&", "bitwise and");
+    auto const& shift = and_node.children[1];
+    check(shift.token.text == "<<" && shift.children[1].token.text == "+", "shift precedence");
+
+    node = expression("a if b else c if d else e");
+    check(node.kind == "conditional" && node.children[0].token.text == "a" &&
+          node.children[1].token.text == "b" && node.children[2].kind == "conditional",
+          "conditional shape and associativity");
+    node = expression("(a if b else c) if d else e");
+    check(node.children[0].kind == "conditional", "parenthesized conditional");
+
+    node = expression("f(1, [True, False, None,],)[0](\"raw\\n\")");
+    check(node.kind == "call" && node.children.size() == 2, "chained call");
+    check(node.children[0].kind == "index", "chained index");
+    auto const& call = node.children[0].children[0];
+    check(call.kind == "call" && call.children.size() == 3, "callee followed by arguments");
+    auto const& list = call.children[2];
+    check(list.kind == "list" && list.children.size() == 3, "list items");
+    check(list.children[0].kind == "name" && list.children[0].token.text == "True", "constants are names");
+    check(node.children[1].kind == "string" && node.children[1].token.text == "\"raw\\n\"", "raw string token");
+    check(expression("[]").children.empty(), "empty list");
+    check(expression("f()").children.size() == 1, "empty call");
+    check(expression("(1 + 2) * 3").children[0].token.text == "+", "parentheses");
+    for (auto source : {"~a", "+a", "a // b", "a % b", "a / b", "a @ b", "a >> b"})
+        (void)expression(source);
+}
+
+void statements() {
+    check(mytoy::parse("").children.empty(), "empty module");
+    check(mytoy::parse("\n# comment\n").children.empty(), "blank module");
+    auto root = mytoy::parse("x = 1; y = x + 2; y; pass;\n");
+    check(root.children.size() == 4, "semicolon statements");
+    auto const& assign = root.children[0];
+    check(assign.kind == "assign" && assign.children.size() == 2 &&
+          assign.children[0].kind == "name" && assign.children[1].kind == "number", "assignment shape");
+    check(root.children[2].kind == "expr" && root.children[3].kind == "pass", "simple statement shapes");
+
+    root = mytoy::parse("if a:\n    x = 1\n    if b: pass\nelif c: x = 2; pass\nelse:\n    x = 3\n");
+    auto const& branch = root.children[0];
+    check(branch.kind == "if" && branch.children.size() == 3, "if shape");
+    check(branch.children[1].kind == "block" && branch.children[1].children.size() == 2, "indented suite");
+    auto const& elif = branch.children[2];
+    check(elif.kind == "if" && elif.children.size() == 3, "elif represented by nested if");
+    check(elif.children[1].children.size() == 2 && elif.children[2].kind == "block", "inline suite and else");
+
+    root = mytoy::parse("while a:\n    if b: break\n    continue\nelse: pass\npass\n");
+    auto const& loop = root.children[0];
+    check(root.children.size() == 2 && loop.kind == "while" && loop.children.size() == 3, "while else shape");
+    check(loop.children[1].children[0].children[1].children[0].kind == "break", "nested break");
+    check(loop.children[1].children[1].kind == "continue", "continue in loop");
+    (void)mytoy::parse("while a:\n    while b: pass\n    else: break\n");
+    (void)mytoy::parse("while a: pass; break; continue\n");
+    root = mytoy::parse("\n\nx = 1\n");
+    check(root.children[0].children[0].token.line == 3 &&
+          root.children[0].children[0].token.column == 1, "source location preserved");
+    (void)mytoy::parse("match = 1; case = 2; type = 3");
+    (void)mytoy::parse("x = [\n  1,\n  2,\n]\n");
+}
+
+void errors() {
+    for (auto source : {
+             "break", "continue", "if True: break", "while True: pass\nelse: break",
+             "while True: pass\ncontinue", "while True: pass\nbreak",
+             "if True:", "if True:\npass", "if True:\n    # no statement\n",
+             "if True: while True: pass", "else: pass", "elif True: pass",
+             "if True: pass; else: pass", "pass pass", "pass 1", "break 1",
+             "x =", "x = y = 1", "1 = x", "[x] = [1]", "f() = 1", "x[0] = 1",
+             "True = 1", "False = 1", "None = 1", "__debug__ = 1", "x += 1", "x: int = 1",
+             "def f(): pass", "for x in xs: pass", "class A: pass", "return 1",
+             "import sys", "from x import y", "try: pass", "raise x", "del x", "assert x",
+             "lambda: 1", "await f()", "yield 1", "async def f(): pass",
+             "()", "(1, 2)", "1, 2", "{}", "{1, 2}", "a.b", "a[1:2]", "a[]",
+             "f(x=1)", "f(*xs)", "f(**xs)", "[x for x in xs]", "x := 1",
+             "[1,,2]", "f(,)", "1 +", "not", "a not b", "a is not", "a if b",
+             "a if else c", "a if b else", "if: pass", ";", "x;;y", "'a' 'b'"}) {
+        rejects(source);
+    }
+    rejects(std::string(300, '-') + "1");
+    rejects(std::string(300, '(') + "1" + std::string(300, ')'));
+    std::string power = "1";
+    for (int i = 0; i < 300; ++i) power += " ** 1";
+    rejects(power);
+}
+
+} // namespace
+
+int main() {
+    try {
+        expressions();
+        statements();
+        errors();
+        std::cout << "parser tests passed\n";
+        return EXIT_SUCCESS;
+    } catch (std::exception const& error) {
+        std::cerr << "parser tests failed: " << error.what() << '\n';
+        return EXIT_FAILURE;
+    }
+}

@@ -1,0 +1,325 @@
+#pragma once
+
+#include "lexer.hpp"
+
+#include <initializer_list>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace mytoy {
+
+struct Node {
+    std::string kind;
+    Token token;
+    std::vector<Node> children;
+};
+
+namespace parser_detail {
+
+class Parser {
+    std::vector<Token> tokens_;
+    std::size_t position_ = 0;
+    std::size_t loop_depth_ = 0;
+    std::size_t recursion_depth_ = 0;
+
+    struct DepthGuard {
+        std::size_t& depth;
+        explicit DepthGuard(std::size_t& value) : depth(value) { ++depth; }
+        ~DepthGuard() { --depth; }
+    };
+
+    [[nodiscard]] Token const& current() const { return tokens_.at(position_); }
+    [[nodiscard]] bool kind(std::string_view value) const { return current().kind == value; }
+    [[nodiscard]] bool at(std::string_view value) const {
+        return (kind("op") || kind("name")) && current().text == value;
+    }
+    [[nodiscard]] Token take() { return tokens_.at(position_++); }
+    [[noreturn]] void fail(std::string const& message) const {
+        throw std::runtime_error("line " + std::to_string(current().line) + ", column " +
+                                 std::to_string(current().column) + ": " + message);
+    }
+    void check_depth() const {
+        if (recursion_depth_ >= 256) fail("syntax nesting limit exceeded");
+    }
+    bool accept(std::string_view value) {
+        if (!at(value)) return false;
+        ++position_;
+        return true;
+    }
+    Token expect(std::string_view value) {
+        if (!at(value)) fail("expected '" + std::string(value) + "'");
+        return take();
+    }
+    void expect_kind(std::string_view value) {
+        if (!kind(value)) fail("expected " + std::string(value));
+        ++position_;
+    }
+    [[nodiscard]] static bool reserved(std::string_view value) {
+        // Soft keywords (match, case, type) remain legal identifiers.
+        for (auto word : {"False", "None", "True", "and", "as", "assert", "async", "await",
+                          "break", "class", "continue", "def", "del", "elif", "else", "except",
+                          "finally", "for", "from", "global", "if", "import", "in", "is",
+                          "lambda", "nonlocal", "not", "or", "pass", "raise", "return", "try",
+                          "while", "with", "yield"}) {
+            if (value == word) return true;
+        }
+        return false;
+    }
+    [[nodiscard]] static Node operation(Token token, Node left, Node right) {
+        return {"binary", std::move(token), {std::move(left), std::move(right)}};
+    }
+
+    using Rule = Node (Parser::*)();
+    [[nodiscard]] Node binary(Rule tighter, std::initializer_list<std::string_view> operators) {
+        auto result = (this->*tighter)();
+        while (true) {
+            bool found = false;
+            for (auto op : operators) {
+                if (at(op)) {
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) return result;
+            auto token = take();
+            auto right = (this->*tighter)();
+            result = operation(std::move(token), std::move(result), std::move(right));
+        }
+    }
+
+    [[nodiscard]] Node expression() {
+        check_depth();
+        DepthGuard guard(recursion_depth_);
+        auto result = disjunction();
+        if (at("if")) {
+            auto token = take();
+            auto condition = disjunction();
+            (void)expect("else");
+            auto alternative = expression();
+            return {"conditional", std::move(token),
+                    {std::move(result), std::move(condition), std::move(alternative)}};
+        }
+        return result;
+    }
+    [[nodiscard]] Node disjunction() { return binary(&Parser::conjunction, {"or"}); }
+    [[nodiscard]] Node conjunction() { return binary(&Parser::inversion, {"and"}); }
+    [[nodiscard]] Node inversion() {
+        check_depth();
+        DepthGuard guard(recursion_depth_);
+        if (at("not")) {
+            auto token = take();
+            return {"unary", std::move(token), {inversion()}};
+        }
+        return comparison();
+    }
+    [[nodiscard]] Node comparison() {
+        auto first = bit_or();
+        std::vector<Node> children;
+        Token start = first.token;
+        while (at("<") || at(">") || at("==") || at(">=") || at("<=") || at("!=") ||
+               at("in") || at("is") || at("not")) {
+            auto token = take();
+            if (token.text == "not") {
+                (void)expect("in");
+                token.text = "not in";
+            } else if (token.text == "is" && accept("not")) {
+                token.text = "is not";
+            }
+            if (children.empty()) children.push_back(std::move(first));
+            children.push_back({"op", std::move(token), {}});
+            children.push_back(bit_or());
+        }
+        if (children.empty()) return first;
+        return {"compare", std::move(start), std::move(children)};
+    }
+    [[nodiscard]] Node bit_or() { return binary(&Parser::bit_xor, {"|"}); }
+    [[nodiscard]] Node bit_xor() { return binary(&Parser::bit_and, {"^"}); }
+    [[nodiscard]] Node bit_and() { return binary(&Parser::shift, {"&"}); }
+    [[nodiscard]] Node shift() { return binary(&Parser::sum, {"<<", ">>"}); }
+    [[nodiscard]] Node sum() { return binary(&Parser::term, {"+", "-"}); }
+    [[nodiscard]] Node term() { return binary(&Parser::factor, {"*", "@", "/", "//", "%"}); }
+    [[nodiscard]] Node factor() {
+        check_depth();
+        DepthGuard guard(recursion_depth_);
+        if (at("+") || at("-") || at("~")) {
+            auto token = take();
+            return {"unary", std::move(token), {factor()}};
+        }
+        return power();
+    }
+    [[nodiscard]] Node power() {
+        auto result = primary();
+        if (at("**")) {
+            auto token = take();
+            auto right = factor();
+            return operation(std::move(token), std::move(result), std::move(right));
+        }
+        return result;
+    }
+    [[nodiscard]] Node primary() {
+        auto result = atom();
+        while (at("(") || at("[")) {
+            auto token = take();
+            if (token.text == "(") {
+                std::vector<Node> children;
+                children.push_back(std::move(result));
+                if (!at(")")) {
+                    do {
+                        children.push_back(expression());
+                        if (!accept(",")) break;
+                    } while (!at(")"));
+                }
+                (void)expect(")");
+                result = {"call", std::move(token), std::move(children)};
+            } else {
+                auto index = expression();
+                (void)expect("]");
+                result = {"index", std::move(token), {std::move(result), std::move(index)}};
+            }
+        }
+        return result;
+    }
+    [[nodiscard]] Node atom() {
+        if (kind("number") || kind("string")) {
+            auto token = take();
+            auto node_kind = token.kind;
+            return {std::move(node_kind), std::move(token), {}};
+        }
+        if (kind("name") && (!reserved(current().text) || at("True") || at("False") || at("None"))) {
+            return {"name", take(), {}};
+        }
+        if (accept("(")) {
+            auto result = expression();
+            (void)expect(")");
+            return result;
+        }
+        if (at("[")) {
+            auto token = take();
+            std::vector<Node> children;
+            if (!at("]")) {
+                do {
+                    children.push_back(expression());
+                    if (!accept(",")) break;
+                } while (!at("]"));
+            }
+            (void)expect("]");
+            return {"list", std::move(token), std::move(children)};
+        }
+        fail("expected expression (unsupported syntax or missing operand)");
+    }
+
+    [[nodiscard]] Node simple_statement() {
+        if (at("pass") || at("break") || at("continue")) {
+            if (!at("pass") && loop_depth_ == 0) fail("loop control outside a loop");
+            auto token = take();
+            auto node_kind = token.text;
+            return {std::move(node_kind), std::move(token), {}};
+        }
+        auto value = expression();
+        if (at("=")) {
+            auto token = take();
+            if (value.kind != "name" || reserved(value.token.text) || value.token.text == "__debug__")
+                fail("assignment target must be a writable name");
+            auto right = expression();
+            return {"assign", std::move(token), {std::move(value), std::move(right)}};
+        }
+        auto token = value.token;
+        return {"expr", std::move(token), {std::move(value)}};
+    }
+    void simple_line(std::vector<Node>& statements) {
+        statements.push_back(simple_statement());
+        while (accept(";")) {
+            if (kind("newline") || kind("eof")) break;
+            statements.push_back(simple_statement());
+        }
+        if (kind("newline")) {
+            (void)take();
+        } else if (!kind("eof")) {
+            fail("expected end of statement (unsupported syntax)");
+        }
+    }
+    [[nodiscard]] Node suite() {
+        auto token = expect(":");
+        Node result{"block", std::move(token), {}};
+        if (!kind("newline")) {
+            simple_line(result.children);
+            return result;
+        }
+        (void)take();
+        while (kind("newline")) (void)take();
+        expect_kind("indent");
+        while (!kind("dedent") && !kind("eof")) {
+            if (kind("newline")) {
+                (void)take();
+            } else {
+                statement(result.children);
+            }
+        }
+        if (result.children.empty()) fail("expected at least one statement in suite");
+        expect_kind("dedent");
+        return result;
+    }
+    [[nodiscard]] Node if_statement() {
+        check_depth();
+        DepthGuard guard(recursion_depth_);
+        auto token = take(); // if or elif
+        auto condition = expression();
+        auto body = suite();
+        Node result{"if", std::move(token), {std::move(condition), std::move(body)}};
+        if (at("elif")) {
+            result.children.push_back(if_statement());
+        } else if (accept("else")) {
+            result.children.push_back(suite());
+        }
+        return result;
+    }
+    [[nodiscard]] Node while_statement() {
+        auto token = take();
+        auto condition = expression();
+        Node body;
+        {
+            DepthGuard loop_guard(loop_depth_);
+            body = suite();
+        }
+        Node result{"while", std::move(token), {std::move(condition), std::move(body)}};
+        if (accept("else")) result.children.push_back(suite());
+        return result;
+    }
+    void statement(std::vector<Node>& statements) {
+        check_depth();
+        DepthGuard guard(recursion_depth_);
+        if (at("if")) {
+            statements.push_back(if_statement());
+        } else if (at("while")) {
+            statements.push_back(while_statement());
+        } else {
+            simple_line(statements);
+        }
+    }
+
+public:
+    explicit Parser(std::string_view source) : tokens_(lex(source)) {}
+
+    [[nodiscard]] Node parse() {
+        Node result{"block", current(), {}};
+        while (!kind("eof")) {
+            if (kind("newline")) {
+                (void)take();
+            } else {
+                statement(result.children);
+            }
+        }
+        return result;
+    }
+};
+
+} // namespace parser_detail
+
+[[nodiscard]] inline Node parse(std::string_view source) {
+    return parser_detail::Parser(source).parse();
+}
+
+} // namespace mytoy
