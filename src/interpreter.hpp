@@ -115,7 +115,9 @@ class Interpreter {
   static void apply_entries(Value const &receiver, std::vector<Value> const &args,
                             Keywords const &keywords, Token const &token);
   static Value from_keys(std::vector<Value> &args, Token const &token);
+  static Value binary(std::string const &op, Value const &a, Value const &b, Token const &token);
   static void extend_set(SetStorage &set, Value source, Token const &token);
+  static void subtract_items(SetStorage &set, Value source, Token const &token);
   static bool set_relation(BoundMethod const &method, std::vector<Value> &args, Token const &token);
   static Value set_algebra(BoundMethod const &method, std::vector<Value> &args, Token const &token);
   void add_set_item(SetStorage &set, Node const &item);

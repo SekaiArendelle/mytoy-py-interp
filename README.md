@@ -73,8 +73,10 @@ read-only as a syntax reference.
   truth testing, membership and iteration in insertion order. Items are key/value
   tuples. Keys and items support equality and subset/superset comparisons
   with sets and each other. Their `isdisjoint(other)` method accepts any supported
-  iterable and stops at the first match. Set algebra on views is not implemented
-  yet. Values views compare by identity and have no `isdisjoint` method.
+  iterable and stops at the first match. Keys and items support `|`, `&`, `-` and `^`
+  with iterables on either side, returning a new set. The range materialization
+  limit applies to either side of `|` and `^` and the left side of `-`. Values views
+  compare by identity and have no `isdisjoint` method.
 - Arithmetic, bitwise and Boolean operators, chained comparisons, membership,
   identity tests, and conditional expressions. `is` tracks aliases, not equality;
   the interpreter does not emulate CPython literal pooling or small-integer caching.

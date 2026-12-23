@@ -652,7 +652,21 @@ Set set_operation(std::string_view op, SetStorage const &a, SetStorage const &b,
     return result;
 }
 
-Value binary(std::string const &op, Value const &a, Value const &b, Token const &token) {
+// After a successful range membership check, the matching representative is an int.
+Value range_match(Value const &item, Token const &token) {
+    return Value(integral(item) ? integer(item, token)
+                                : static_cast<std::int64_t>(std::get<double>(item.data)));
+}
+
+void unmatched_entries(SetStorage &result, DictionaryView const &a, DictionaryView const &b,
+                       Token const &token) {
+    for (std::size_t i = 0; i < a.owner->keys.size(); ++i) {
+        auto pair = view_item(a, i);
+        if (!view_contains(b, pair, token)) insert_item(result, std::move(pair), token);
+    }
+}
+
+Value binary_without_views(std::string const &op, Value const &a, Value const &b, Token const &token) {
     if (op == "|" && std::holds_alternative<Dict>(a.data) && std::holds_alternative<Dict>(b.data)) {
         auto result = std::make_shared<Dictionary>(*std::get<Dict>(a.data));
         merge_entries(*result, *std::get<Dict>(b.data), token);
@@ -1663,6 +1677,72 @@ Value Interpreter::from_keys(std::vector<Value> &args, Token const &token) {
   return Value(std::move(result));
 }
 
+Value Interpreter::binary(std::string const &op, Value const &a, Value const &b, Token const &token) {
+  if ((!set_view(a) && !set_view(b)) || (op != "|" && op != "&" && op != "-" && op != "^"))
+    return binary_without_views(op, a, b, token);
+
+  auto result = std::make_shared<SetStorage>();
+  if (op == "&") {
+    auto const &view = set_view(a) ? a : b;
+    auto const &other = set_view(a) ? b : a;
+    auto n = set_like_size(view);
+    // On ties, iterate the view against a set, but the right view against a left view.
+    bool scan_view = (std::holds_alternative<Set>(other.data) && n <= set_like_size(other)) ||
+                     (set_view(other) && n < set_like_size(other));
+    auto range = std::get_if<Range>(&other.data);
+    bool probe_range = range && n < range->size();
+    auto const &target = scan_view || probe_range ? other : view;
+    Cursor cursor(scan_view || probe_range ? view : other, token);
+    Value item;
+    while (cursor.next(item)) {
+      if (comparison("in", item, target, token))
+        insert_item(*result, probe_range ? range_match(item, token) : std::move(item), token);
+    }
+    return Value(std::move(result));
+  }
+  if (op == "^" && set_view(a) && set_view(b)) {
+    auto const &left = *std::get<View>(a.data);
+    auto const &right = *std::get<View>(b.data);
+    if (left.kind == ViewKind::items && right.kind == ViewKind::items) {
+      // Equal entries cancel even when their values cannot be hashed.
+      unmatched_entries(*result, left, right, token);
+      unmatched_entries(*result, right, left, token);
+      return Value(std::move(result));
+    }
+  }
+  extend_set(*result, a, token);
+  if (op == "|") {
+    extend_set(*result, b, token);
+  } else if (op == "^") {
+    SetStorage rhs;
+    extend_set(rhs, b, token);
+    result = set_operation(op, *result, rhs, token);
+  } else {
+    subtract_items(*result, b, token);
+  }
+  return Value(std::move(result));
+}
+
+void Interpreter::subtract_items(SetStorage &set, Value source, Token const &token) {
+  if (auto rhs = std::get_if<Set>(&source.data); rhs && rhs->get() == &set) {
+    set = SetStorage{};
+    return;
+  }
+  if (auto range = std::get_if<Range>(&source.data); range && range->size() > set.items.size()) {
+    SetStorage kept;
+    for (auto const &item : set.items)
+      if (!comparison("in", item, source, token)) insert_item(kept, item, token);
+    set = std::move(kept);
+    return;
+  }
+  Cursor cursor(std::move(source), token);
+  Value item;
+  while (cursor.next(item)) {
+    validate_key(item, token);
+    erase_item(set, item, true, token);
+  }
+}
+
 void Interpreter::extend_set(SetStorage &set, Value source, Token const &token) {
   if (auto range = std::get_if<Range>(&source.data); range && range->size() > 1'000'000)
     fail(token, "range too large for set or dictionary keys");
@@ -1760,42 +1840,25 @@ Value Interpreter::set_algebra(BoundMethod const &method, std::vector<Value> &ar
       }
       continue;
     }
-    // Probe the smaller side without enumerating a potentially enormous range.
-    if (auto range = std::get_if<Range>(&source.data); range && range->size() > result->items.size()) {
-      auto filtered = std::make_shared<SetStorage>();
-      for (auto const &item : result->items) {
-        bool present = comparison("in", item, source, token);
-        if (op == "-" && !present) insert_item(*filtered, item, token);
-        if (op == "&" && present) {
-          // Iterable intersection keeps the matching element from the iterable.
-          auto n = integral(item) ? integer(item, token)
-                                  : static_cast<std::int64_t>(std::get<double>(item.data));
-          insert_item(*filtered, Value(n), token);
-        }
-      }
-      if (op == "-") *result = std::move(*filtered);
-      else result = std::move(filtered);
-    } else if (op == "&" && rhs) {
+    if (op == "-") {
+      subtract_items(*result, std::move(source), token);
+    } else if (rhs) {
       result = set_operation(op, *result, **rhs, token);
-    } else if (op == "-" && rhs && *rhs == result) {
-      *result = SetStorage{};
+    } else if (auto range = std::get_if<Range>(&source.data); range && range->size() > result->items.size()) {
+      auto filtered = std::make_shared<SetStorage>();
+      for (auto const &item : result->items)
+        if (comparison("in", item, source, token)) insert_item(*filtered, range_match(item, token), token);
+      result = std::move(filtered);
     } else {
       Cursor cursor(std::move(source), token);
       Value item;
-      if (op == "&") {
-        auto matches = std::make_shared<SetStorage>();
-        while (cursor.next(item)) {
-          if (!set_contains(*result, item, item_hash(item, token), token)) continue;
-          insert_item(*matches, std::move(item), token);
-          if (matches->items.size() == result->items.size()) break;
-        }
-        result = std::move(matches);
-      } else {
-        while (cursor.next(item)) {
-          validate_key(item, token);
-          erase_item(*result, item, true, token);
-        }
+      auto matches = std::make_shared<SetStorage>();
+      while (cursor.next(item)) {
+        if (!set_contains(*result, item, item_hash(item, token), token)) continue;
+        insert_item(*matches, std::move(item), token);
+        if (matches->items.size() == result->items.size()) break;
       }
+      result = std::move(matches);
     }
   }
   if (!mutate) return Value(std::move(result));
