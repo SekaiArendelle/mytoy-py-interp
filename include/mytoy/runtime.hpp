@@ -28,13 +28,15 @@ namespace runtime_detail {
 struct Value;
 struct Environment;
 struct Function;
+struct Dictionary;
+using Dict = std::shared_ptr<Dictionary>;
 using List = std::shared_ptr<std::vector<Value>>;
 using Tuple = std::shared_ptr<std::vector<Value> const>;
 enum class Builtin { print, len, range };
 struct Value {
     using Data =
         std::variant<std::monostate, bool, std::int64_t, double, std::string, List, Builtin,
-                     std::shared_ptr<Function>, Range, Tuple>;
+                     std::shared_ptr<Function>, Range, Tuple, Dict>;
     Data data;
     // Copies preserve identity, even for objects stored inline (including NaNs).
     // Only None, bool and the built-ins are canonical singletons.
@@ -51,6 +53,12 @@ struct Value {
     }
 };
 
+// Matching indices keep values aligned with keys in first-insertion order.
+struct Dictionary {
+    std::vector<Value> keys;
+    std::vector<Value> values;
+};
+
 // Non-owning, read-only access shared by mutable lists and immutable tuples.
 inline std::vector<Value> const *sequence_items(Value const &value) {
     if (auto list = std::get_if<List>(&value.data))
@@ -58,6 +66,13 @@ inline std::vector<Value> const *sequence_items(Value const &value) {
     if (auto tuple = std::get_if<Tuple>(&value.data))
         return tuple->get();
     return nullptr;
+}
+
+// Dictionaries iterate over keys but do not support sequence operations.
+inline std::vector<Value> const *iteration_items(Value const &value) {
+    if (auto dict = std::get_if<Dict>(&value.data))
+        return &(*dict)->keys;
+    return sequence_items(value);
 }
 
 // Freeze newly built tuple storage without retaining a mutable alias.
@@ -86,7 +101,8 @@ inline bool truth(Value const &value) {
         return !std::get<std::string>(value.data).empty();
     case 5:
     case 9:
-        return !sequence_items(value)->empty();
+    case 10:
+        return !iteration_items(value)->empty();
     case 8: {
         auto const &range = std::get<Range>(value.data);
         return range.size() != 0;
@@ -216,6 +232,15 @@ inline std::string display(Value const &value, bool repr) {
             text += ",";
         return text + (tuple ? ")" : "]");
     }
+    case 10: {
+        auto const &dict = *std::get<Dict>(value.data);
+        std::string text = "{";
+        for (std::size_t i = 0; i < dict.keys.size(); ++i) {
+            if (i) text += ", ";
+            text += display(dict.keys[i], true) + ": " + display(dict.values[i], true);
+        }
+        return text + "}";
+    }
     default:
         if (auto builtin = std::get_if<Builtin>(&value.data)) {
             if (*builtin == Builtin::print) return "<built-in function print>";
@@ -288,10 +313,26 @@ inline int numeric_compare(Value const &a, Value const &b, Token const &token) {
 }
 inline bool equal(Value const &a, Value const &b, Token const &token);
 
-// Sequence comparisons and membership check identity first, even for NaN.
+// Container comparisons and membership check identity first, even for NaN.
 inline bool same_item(Value const &a, Value const &b, Token const &token) {
     return a.identity == b.identity || equal(a, b, token);
 }
+inline void validate_key(Value const &key, Token const &token) {
+    if (std::holds_alternative<List>(key.data) || std::holds_alternative<Dict>(key.data))
+        fail(token, "unhashable dictionary key");
+    if (auto tuple = std::get_if<Tuple>(&key.data))
+        for (auto const &item : **tuple)
+            validate_key(item, token);
+}
+
+inline std::size_t key_index(Dictionary const &dict, Value const &key, Token const &token) {
+    validate_key(key, token);
+    for (std::size_t i = 0; i < dict.keys.size(); ++i)
+        if (same_item(dict.keys[i], key, token))
+            return i;
+    return dict.keys.size();
+}
+
 inline bool equal(Value const &a, Value const &b, Token const &token) {
     if (numeric(a) && numeric(b))
         return numeric_compare(a, b, token) == 0;
@@ -303,6 +344,18 @@ inline bool equal(Value const &a, Value const &b, Token const &token) {
             return false;
         for (std::size_t i = 0; i < y.size(); ++i) {
             if (!same_item((*x)[i], y[i], token))
+                return false;
+        }
+        return true;
+    }
+    if (auto dict = std::get_if<Dict>(&a.data)) {
+        auto const &x = **dict;
+        auto const &y = *std::get<Dict>(b.data);
+        if (x.keys.size() != y.keys.size())
+            return false;
+        for (std::size_t i = 0; i < x.keys.size(); ++i) {
+            auto j = key_index(y, x.keys[i], token);
+            if (j == y.keys.size() || !same_item(x.values[i], y.values[j], token))
                 return false;
         }
         return true;
@@ -337,7 +390,9 @@ inline bool comparison(std::string const &op, Value const &a, Value const &b, To
     }
     if (op == "in" || op == "not in") {
         bool found = false;
-        if (auto items = sequence_items(b)) {
+        if (auto dict = std::get_if<Dict>(&b.data)) {
+            found = key_index(**dict, a, token) != (*dict)->keys.size();
+        } else if (auto items = sequence_items(b)) {
             for (auto const &item : *items)
                 if (same_item(a, item, token)) {
                     found = true;
@@ -858,7 +913,7 @@ class Interpreter {
     for (std::size_t i = 0; i < targets.size(); ++i)
       if (targets[i].kind == "unpack")
         star = i;
-    auto items = sequence_items(value);
+    auto items = iteration_items(value);
     auto text = std::get_if<std::string>(&value.data);
     auto range = std::get_if<Range>(&value.data);
     std::vector<std::size_t> offsets;
@@ -1020,14 +1075,14 @@ class Interpreter {
     std::uint64_t index = 0;
 
     Cursor(Value value, Token const &token) : source(std::move(value)) {
-      if (!sequence_items(source) &&
+      if (!iteration_items(source) &&
           !std::holds_alternative<Range>(source.data) &&
           !std::holds_alternative<std::string>(source.data))
         fail(token, "value is not iterable");
     }
 
     bool next(Value &value) {
-      if (auto items = sequence_items(source)) {
+      if (auto items = iteration_items(source)) {
         if (index >= items->size())
           return false;
         value = (*items)[static_cast<std::size_t>(index++)];
@@ -1054,7 +1109,7 @@ class Interpreter {
   };
 
   std::vector<Value> iterable(Value const &value, Token const &token) {
-    if (auto items = sequence_items(value))
+    if (auto items = iteration_items(value))
       return *items;
     if (auto text = std::get_if<std::string>(&value.data)) {
       std::vector<Value> result;
@@ -1096,6 +1151,21 @@ class Interpreter {
       return number(token);
     if (kind == "string")
       return string_literal(token);
+    if (kind == "dict") {
+      auto dict = std::make_shared<Dictionary>();
+      for (auto const &pair : children) {
+        auto key = eval(pair.children.at(0));
+        auto value = eval(pair.children.at(1));
+        auto i = key_index(*dict, key, pair.token);
+        if (i == dict->keys.size()) {
+          dict->keys.push_back(std::move(key));
+          dict->values.push_back(std::move(value));
+        } else {
+          dict->values[i] = std::move(value);
+        }
+      }
+      return Value(std::move(dict));
+    }
     if (kind == "list" || kind == "tuple") {
       auto result = std::make_shared<std::vector<Value>>();
       for (auto const &item : children) {
@@ -1253,7 +1323,14 @@ class Interpreter {
     }
     if (kind == "index") {
       auto object = eval(children.at(0));
-      auto index = integer(eval(children.at(1)), token);
+      auto key = eval(children.at(1));
+      if (auto dict = std::get_if<Dict>(&object.data)) {
+        auto i = key_index(**dict, key, token);
+        if (i == (*dict)->keys.size())
+          fail(token, "dictionary key not found: " + display(key, true));
+        return (*dict)->values[i];
+      }
+      auto index = integer(key, token);
       if (auto items = sequence_items(object)) {
         auto size = items->size();
         if (index < 0) {
@@ -1372,7 +1449,7 @@ class Interpreter {
         return Value(static_cast<std::int64_t>(count));
       }
       std::size_t size;
-      if (auto items = sequence_items(args[0]))
+      if (auto items = iteration_items(args[0]))
         size = items->size();
       else if (auto text = std::get_if<std::string>(&args[0].data))
         size = string_offsets(*text).size() - 1;
@@ -1433,7 +1510,10 @@ class Interpreter {
           for (auto const &value : *current) {
             if (auto nested = sequence_items(value))
               pending.push_back(nested);
-            else if (auto fn = std::get_if<std::shared_ptr<Function>>(&value.data))
+            else if (auto dict = std::get_if<Dict>(&value.data)) {
+              pending.push_back(&(*dict)->keys);
+              pending.push_back(&(*dict)->values);
+            } else if (auto fn = std::get_if<std::shared_ptr<Function>>(&value.data))
               pending.push_back(std::addressof((*fn)->defaults));
           }
         }
@@ -1491,7 +1571,7 @@ class Interpreter {
       validate_assignment_target(target);
       auto iterable = eval(children.at(1));
       bool broken = false;
-      if (auto items = sequence_items(iterable)) {
+      if (auto items = iteration_items(iterable)) {
         for (std::size_t i = 0; i < items->size(); ++i) {
           assign_target(target, (*items)[i]);
           auto flow = exec(children.at(2), true);
