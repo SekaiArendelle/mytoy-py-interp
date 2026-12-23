@@ -106,6 +106,69 @@ print(dict, make, make(a=1), make([('b', 2)]))
 )", "<class 'dict'> [<class 'dict'>] True False\nTrue\n7\n"
     "9 <class 'dict'> {'a': 1} {'b': 2}\n");
 
+    expect_output("fromkeys iterable inputs and duplicate order", R"(print(dict.fromkeys('baba'))
+print(dict.fromkeys([3, 1, 3, 2], 'v'))
+print(dict.fromkeys((True, 1, 1.0, False, 0)))
+print(dict.fromkeys(range(3), 7))
+print(dict.fromkeys([]), dict.fromkeys(()), dict.fromkeys(''))
+key = ('key',)
+d = dict.fromkeys([key, key])
+print(list(d)[0] is key)
+)", "{'b': None, 'a': None}\n{3: 'v', 1: 'v', 2: 'v'}\n"
+    "{True: None, False: None}\n{0: 7, 1: 7, 2: 7}\n{} {} {}\nTrue\n");
+
+    expect_output("fromkeys instance and saved methods", R"(source = {'old': 9}
+make = dict.fromkeys
+bound = source.fromkeys
+print(source.fromkeys('ba', 2))
+print(make('ab'), bound('xy', 3))
+print(source)
+a = make('a')
+b = bound('a')
+print(a == b, a is b, a is source)
+)", "{'b': 2, 'a': 2}\n{'a': None, 'b': None} {'x': 3, 'y': 3}\n"
+    "{'old': 9}\nTrue False False\n");
+
+    expect_output("fromkeys shares defaults without copying", R"(value = []
+d = dict.fromkeys(['b', 'a', 'b'], value)
+print(d['b'] is value, d['a'] is value, d['b'] is d['a'])
+value += [4]
+print(d)
+d['b'] = 7
+print(d, value)
+)", "True True True\n{'b': [4], 'a': [4]}\n{'b': 7, 'a': [4]} [4]\n");
+
+    expect_output("fromkeys mappings and live views", R"(source = {'b': 2, 'a': 1}
+keys = source.keys()
+values = source.values()
+items = source.items()
+source['c'] = 2
+print(dict.fromkeys(source))
+print(dict.fromkeys(keys, 0))
+print(dict.fromkeys(values))
+print(dict.fromkeys(items, False))
+)", "{'b': None, 'a': None, 'c': None}\n{'b': 0, 'a': 0, 'c': 0}\n"
+    "{2: None, 1: None}\n{('b', 2): False, ('a', 1): False, ('c', 2): False}\n");
+
+    expect_output("fromkeys binds the class, not the receiver", R"(d = {}
+d['factory'] = d.fromkeys
+print(d['factory'] == dict.fromkeys, len({d.fromkeys, {}.fromkeys, dict.fromkeys}))
+print(d['factory'](*('xy', 1)))
+)", "True 1\n{'x': 1, 'y': 1}\n");
+    expect_error("fromkeys oversized range", "dict.fromkeys(range(1000001))\n", "too large");
+    expect_error("fromkeys missing iterable", "dict.fromkeys()\n");
+    expect_error("fromkeys excess arguments", "dict.fromkeys([], None, 1)\n");
+    expect_error("fromkeys iterable keyword", "dict.fromkeys(iterable=[])\n");
+    expect_error("fromkeys value keyword", "dict.fromkeys([], value=1)\n");
+    expect_error("fromkeys noniterable", "dict.fromkeys(1)\n");
+    expect_error("fromkeys None iterable", "dict.fromkeys(None)\n");
+    expect_error("fromkeys list key", "dict.fromkeys([[]])\n", "unhashable");
+    expect_error("fromkeys mapping key", "dict.fromkeys([{}])\n", "unhashable");
+    expect_error("fromkeys nested unhashable key", "dict.fromkeys([(1, [])])\n", "unhashable");
+    expect_error("fromkeys later unhashable key", "dict.fromkeys(['ok', []])\n", "unhashable");
+    expect_error("fromkeys unhashable view values", "dict.fromkeys({'a': []}.values())\n", "unhashable");
+    expect_error("fromkeys saved instance method arity", "make = {}.fromkeys\nmake()\n");
+
     expect_error("huge lazy row", "dict([range(9223372036854775807)])\n", "exactly two");
     expect_error("empty pair", "dict([()])\n");
     expect_error("short pair", "dict([('a',)])\n");

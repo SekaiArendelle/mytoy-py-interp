@@ -45,6 +45,10 @@ read-only as a syntax reference.
   `dict()` accepts an optional
   dictionary or iterable of pairs, then applies keyword entries in order.
   For example, `dict([('x', 1)], x=2, y=3)` returns `{'x': 2, 'y': 3}`.
+- `dict.fromkeys(iterable[, value])` creates a new dictionary in first-seen
+  key order. All keys share the same value (default `None`). Calling the method
+  through an instance also creates a new dictionary. Range inputs are limited
+  to 1,000,000 items.
 - `d.update(source, **entries)` accepts the same inputs as `dict()` and mutates
   `d` in place. `left | right` makes a fresh shallow merge of two dictionaries;
   `left |= source` also accepts an iterable of pairs. Later values win without

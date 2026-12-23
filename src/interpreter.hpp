@@ -114,6 +114,7 @@ class Interpreter {
   static void update_dict(Value const &receiver, Value const &source, Token const &token);
   static void apply_entries(Value const &receiver, std::vector<Value> const &args,
                             Keywords const &keywords, Token const &token);
+  static Value from_keys(std::vector<Value> &args, Token const &token);
   static void extend_set(SetStorage &set, Value source, Token const &token);
   void add_set_item(SetStorage &set, Node const &item);
   void add_entry(Dictionary &dict, Node const &entry);

@@ -1069,6 +1069,12 @@ void reject_cycle(Value const &object, std::vector<Value> const &values, Token c
 
 Value attribute(Value receiver, Token const &token) {
   auto const &name = token.text;
+  auto builtin = std::get_if<Builtin>(&receiver.data);
+  if (name == "fromkeys" && (std::holds_alternative<Dict>(receiver.data) ||
+                             (builtin && *builtin == Builtin::dict))) {
+    // This class method never retains the instance used to access it.
+    return Value(std::make_shared<BoundMethod const>(Value(Builtin::dict), name));
+  }
   bool list_method = name == "append" || name == "extend" || name == "pop";
   bool dict_method = name == "get" || name == "keys" || name == "values" || name == "items" ||
                      name == "pop" || name == "setdefault" || name == "update" ||
@@ -1566,9 +1572,22 @@ Value Interpreter::call(Function const &function, std::vector<Value> &args,
   return flow == Flow::return_function ? returned_ : Value{};
 }
 
+Value Interpreter::from_keys(std::vector<Value> &args, Token const &token) {
+  if (args.empty() || args.size() > 2)
+    fail(token, "dict.fromkeys expects one or two arguments");
+  auto result = std::make_shared<Dictionary>();
+  // Set insertion retains the first equal key in encounter order, without
+  // a linear scan of the growing dictionary for every input element.
+  SetStorage unique;
+  extend_set(unique, std::move(args[0]), token);
+  result->keys = std::move(unique.items);
+  result->values.assign(result->keys.size(), args.size() == 2 ? args[1] : Value{});
+  return Value(std::move(result));
+}
+
 void Interpreter::extend_set(SetStorage &set, Value source, Token const &token) {
   if (auto range = std::get_if<Range>(&source.data); range && range->size() > 1'000'000)
-    fail(token, "range too large for set");
+    fail(token, "range too large for set or dictionary keys");
   Cursor cursor(std::move(source), token);
   Value item;
   while (cursor.next(item))
@@ -1881,6 +1900,7 @@ Value Interpreter::eval(Node const &node) {
       }
       if (!keywords.empty())
         fail(token, "keyword arguments are not supported for this method");
+      if ((*method)->name == "fromkeys") return from_keys(args, token);
       return call_method(**method, args, token);
     }
     auto builtin = std::get_if<Builtin>(&callee.data);
