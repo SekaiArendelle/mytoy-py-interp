@@ -91,6 +91,10 @@ print((1,) == [1], () == [], ([1],) == ([1],))
 print((True, 2) == (1, 2.0), ((1,),) == ((1,),))
 )", "True True False\nTrue True\nTrue True True True\nFalse False True\nTrue True\n");
 
+    expect_output("truth and lexicographic ordering", R"(print(not (), not (False,))
+print((1,) < (1, 0), (2, 1) > (1, 9), () <= ())
+)", "True False\nTrue True True\n");
+
     expect_output("indexing and slicing retain tuple type", R"(a = 0, 1, 2, 3, 4
 print(a[0], a[-1], a[1:4], a[2:3], a[2:2])
 print(a[:], a[::-1], a[::2], a[4:0:-2])
