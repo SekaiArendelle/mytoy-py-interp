@@ -948,7 +948,13 @@ class Interpreter {
              Node const &site) {
     auto const &token = site.token;
     auto const &params = function.definition.children.at(1).children;
-    auto const required = params.size() - function.defaults.size();
+    auto star = std::find_if(params.begin(), params.end(), [](Node const &param) {
+      return param.kind == "vararg" || param.kind == "kwonly";
+    });
+    auto positional = static_cast<std::size_t>(star - params.begin());
+    List extra;
+    if (star != params.end() && star->kind == "vararg")
+      extra = std::make_shared<std::vector<Value>>();
     if (call_depth_ >= 128)
       fail(token, "maximum recursion depth exceeded");
     auto frame = std::make_unique<Environment>();
@@ -956,29 +962,39 @@ class Interpreter {
     for (std::size_t i = 0; i < args.size(); ++i) {
       auto const &arg = site.children.at(i + 1);
       if (arg.kind != "keyword") {
-        if (i >= params.size())
+        if (i < positional)
+          frame->values.emplace(params[i].token.text, std::move(args[i]));
+        else if (extra)
+          extra->push_back(std::move(args[i]));
+        else
           fail(token, "too many positional arguments");
-        frame->values.emplace(params[i].token.text, std::move(args[i]));
         continue;
       }
       auto const &name = arg.token.text;
       auto param = std::find_if(params.begin(), params.end(), [&](Node const &p) {
         return p.token.text == name;
       });
-      if (param == params.end())
+      if (param == params.end() || param->kind == "vararg")
         fail(arg.token, "unexpected keyword argument '" + name + "'");
       if (param->kind == "posonly")
         fail(arg.token, "positional-only argument '" + name + "' passed by keyword");
       if (!frame->values.emplace(name, std::move(args[i])).second)
         fail(arg.token, "multiple values for argument '" + name + "'");
     }
-    for (std::size_t i = 0; i < params.size(); ++i) {
-      auto const &name = params[i].token.text;
-      if (frame->values.contains(name))
-        continue;
-      if (i < required)
+    if (extra)
+      frame->values.emplace(star->token.text, sequence_result(std::move(extra), true));
+    // Keyword-only defaults need not form a suffix. Consume one stored value
+    // per default expression even if an explicit argument overrides it.
+    std::size_t next_default = 0;
+    for (auto const &param : params) {
+      auto const &name = param.token.text;
+      if (!param.children.empty()) {
+        frame->values.try_emplace(name, function.defaults.at(next_default++));
+      } else if (!frame->values.contains(name)) {
+        if (param.kind == "kwonly")
+          fail(token, "missing required keyword-only argument '" + name + "'");
         fail(token, "missing required argument '" + name + "'");
-      frame->values.emplace(name, function.defaults[i - required]);
+      }
     }
     collect_locals(function.definition.children.at(2), *frame);
     auto next = frame.get();

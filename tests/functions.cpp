@@ -227,6 +227,68 @@ def optional(value=14, /):
 print(optional(), optional(15))
 )", "1 2 3\n4 2 6\n7 8 9\n10 11 12\n13\n14 15\n");
 
+    expect_output("variadic positional arguments are tuples", R"(def capture(*args):
+    print(args)
+capture()
+capture(1)
+capture(1, 2, 3)
+def mixed(first, *rest, flag=4):
+    print(first, rest, flag)
+mixed(1)
+mixed(1, 2, 3, flag=5)
+)", "()\n(1,)\n(1, 2, 3)\n1 () 4\n1 (2, 3) 5\n");
+
+    expect_output("keyword-only defaults and required parameters in mixed order", R"(def mixed(*args, before=10, required, after=20, last):
+    print(args, before, required, after, last)
+mixed(last=4, required=2)
+mixed(7, 8, last=4, after=3, required=2, before=1)
+def bare(*, before=10, required, after=20):
+    print(before, required, after)
+bare(required=2)
+bare(before=1, required=2)
+bare(after=3, required=2, before=1)
+)", "() 10 2 20 4\n(7, 8) 1 2 3 4\n10 2 20\n1 2 20\n1 2 3\n");
+
+    expect_output("escaped closure retains varargs and keyword-only aliases", R"(def outer(*items, marker):
+    def inner():
+        print(items, items[0] is marker)
+    return inner
+shared = []
+show = outer(shared, marker=shared)
+shared += [3]
+show()
+)", "([3],) True\n");
+
+    expect_output("slash combines with variadic and bare star parameters", R"(def variadic(first, /, second=2, *rest, required, optional=4):
+    print(first, second, rest, required, optional)
+variadic(1, required=3)
+variadic(1, 2, 5, 6, optional=7, required=3)
+def bare(first, /, second=2, *, required, optional=4):
+    print(first, second, required, optional)
+bare(1, required=3)
+bare(1, second=5, optional=6, required=3)
+)", "1 2 () 3 4\n1 2 (5, 6) 3 7\n1 2 3 4\n1 5 3 6\n");
+
+    expect_output("keyword-only defaults evaluate once and share mutable values", R"(def mark(value):
+    print(value)
+    return value
+seed = 10
+def collect(value, *args, items=mark([]), snapshot=mark(seed)):
+    items += [value]
+    print(args, items, snapshot)
+print("defined")
+seed = 99
+collect(1)
+collect(2, 7)
+collect(3, items=[8], snapshot=20)
+collect(4)
+def bare(*, items=[]):
+    items += [1]
+    print(items)
+bare()
+bare()
+)", "[]\n10\ndefined\n() [1] 10\n(7,) [1, 2] 10\n() [8, 3] 20\n() [1, 2, 4] 10\n[1]\n[1, 1]\n");
+
     expect_output("nested keyword calls preserve source evaluation order", R"(def mark(value):
     print(value)
     return value
@@ -237,6 +299,23 @@ def choose():
     return combine
 choose()(mark(1), c=mark(value=mark(3)), b=mark(2))
 )", "callee\n1\n3\n3\n2\n1 2 3\n");
+
+    expect_error("vararg name is not a keyword parameter",
+                 "def capture(*args):\n    return args\ncapture(args=1)\n");
+    expect_error("populated vararg rejects its name as a keyword",
+                 "def capture(*args):\n    return args\ncapture(1, args=2)\n");
+    expect_error("missing required keyword-only argument after vararg",
+                 "def capture(*args, optional=1, required):\n    pass\ncapture(2, 3)\n");
+    expect_error("missing required keyword-only argument after bare star",
+                 "def capture(*, optional=1, required):\n    pass\ncapture()\n");
+    expect_error("bare star rejects positional arguments",
+                 "def capture(*, value=1):\n    pass\ncapture(2)\n");
+    expect_error("keyword-only argument cannot consume excess positional",
+                 "def capture(first, /, *, required):\n    pass\ncapture(1, 2, required=3)\n");
+    expect_error("slash still rejects keywords with varargs",
+                 "def capture(first, /, *args):\n    pass\ncapture(1, first=2)\n");
+    expect_error("keyword-only default evaluates even without a call",
+                 "def unused(*, value=missing_default):\n    pass\n");
 
     expect_error("unexpected keyword argument",
                  "def identity(value):\n    return value\nidentity(other=1)\n");
