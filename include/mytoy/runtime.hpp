@@ -746,6 +746,105 @@ class Interpreter {
   Value returned_;
   std::ostream &out_;
 
+  static void collect_target_locals(Node const &target, Environment &frame) {
+    if (target.kind == "name") {
+      frame.locals[target.token.text] = true;
+      return;
+    }
+    if (target.kind == "list" || target.kind == "tuple" ||
+        target.kind == "unpack")
+      for (auto const &child : target.children)
+        collect_target_locals(child, frame);
+  }
+
+  static void validate_assignment_target(Node const &target) {
+    if (target.kind == "name" && target.children.empty() &&
+        target.token.text != "True" && target.token.text != "False" &&
+        target.token.text != "None")
+      return;
+    if (target.kind != "list" && target.kind != "tuple")
+      fail(target.token, "invalid assignment target");
+    bool starred = false;
+    for (auto const &child : target.children) {
+      if (child.kind != "unpack") {
+        validate_assignment_target(child);
+        continue;
+      }
+      if (starred)
+        fail(child.token, "multiple starred assignment targets");
+      starred = true;
+      if (child.children.size() != 1)
+        fail(child.token, "invalid starred assignment target");
+      validate_assignment_target(child.children[0]);
+    }
+  }
+
+  void assign_target(Node const &target, Value const &value) {
+    if (target.kind == "name") {
+      scope_->values.insert_or_assign(target.token.text, value);
+      return;
+    }
+    auto const &targets = target.children;
+    auto star = targets.size();
+    for (std::size_t i = 0; i < targets.size(); ++i)
+      if (targets[i].kind == "unpack")
+        star = i;
+    auto items = sequence_items(value);
+    auto text = std::get_if<std::string>(&value.data);
+    auto range = std::get_if<Range>(&value.data);
+    std::vector<std::size_t> offsets;
+    std::uint64_t count;
+    if (items)
+      count = items->size();
+    else if (text) {
+      offsets = string_offsets(*text);
+      count = offsets.size() - 1;
+    } else if (range)
+      count = range->size();
+    else
+      fail(target.token, "cannot unpack non-iterable value");
+    auto required = targets.size() - (star != targets.size() ? 1 : 0);
+    if (count < required)
+      fail(target.token, "not enough values to unpack");
+    if (star == targets.size() && count > required)
+      fail(target.token, "too many values to unpack");
+    // Check cardinality before materializing ranges. Bound starred captures
+    // too, so a valid but enormous range cannot exhaust memory during
+    // assignment.
+    constexpr std::uint64_t max_starred_items = 1'000'000;
+    if (star != targets.size() && count - required > max_starred_items)
+      fail(targets[star].token, "starred assignment result is too large");
+    // Prepare each binding at this level before descending into nested targets.
+    // Write the starred span directly into its final list, not a second snapshot.
+    std::vector<Value> values;
+    values.reserve(targets.size());
+    std::uint64_t index = 0;
+    auto next = [&]() -> Value {
+      auto i = index++;
+      if (items)
+        return (*items)[i];
+      if (text)
+        return Value(text->substr(offsets[i], offsets[i + 1] - offsets[i]));
+      auto bits = static_cast<std::uint64_t>(range->start) +
+                  i * static_cast<std::uint64_t>(range->step);
+      return Value(std::bit_cast<std::int64_t>(bits));
+    };
+    for (std::size_t i = 0; i < targets.size(); ++i) {
+      if (i != star) {
+        values.push_back(next());
+        continue;
+      }
+      auto captured = std::make_shared<std::vector<Value>>();
+      auto middle = static_cast<std::size_t>(count - required);
+      captured->reserve(middle);
+      for (std::size_t j = 0; j < middle; ++j)
+        captured->push_back(next());
+      values.emplace_back(std::move(captured));
+    }
+    for (std::size_t i = 0; i < targets.size(); ++i)
+      assign_target(i == star ? targets[i].children[0] : targets[i], values[i]);
+  }
+
   static void collect_locals(Node const &node, Environment &frame) {
     if (node.kind == "def") {
       frame.locals[node.children.at(0).token.text] = true;
@@ -753,7 +852,7 @@ class Interpreter {
     }
     if (node.kind == "assign") {
       for (std::size_t i = 0; i + 1 < node.children.size(); ++i)
-        frame.locals[node.children[i].token.text] = true;
+        collect_target_locals(node.children[i], frame);
     } else if (node.kind == "augassign" || node.kind == "for")
       frame.locals[node.children.at(0).token.text] = true;
     for (auto const &child : node.children)
@@ -1140,17 +1239,11 @@ class Interpreter {
     } else if (node.kind == "assign") {
       if (children.size() < 2)
         fail(token, "assignment requires a target and value");
-      for (std::size_t i = 0; i + 1 < children.size(); ++i) {
-        auto const &target = children[i];
-        if (target.kind != "name" || target.token.text == "True" ||
-            target.token.text == "False" || target.token.text == "None")
-          fail(target.token, "invalid assignment target");
-      }
+      for (std::size_t i = 0; i + 1 < children.size(); ++i)
+        validate_assignment_target(children[i]);
       auto value = eval(children.back());
-      auto const last_target = children.size() - 2;
-      for (std::size_t i = 0; i < last_target; ++i)
-        scope_->values.insert_or_assign(children[i].token.text, value);
-      scope_->values.insert_or_assign(children[last_target].token.text, std::move(value));
+      for (std::size_t i = 0; i + 1 < children.size(); ++i)
+        assign_target(children[i], value);
     } else if (node.kind == "assert") {
       if (!truth(eval(children.at(0)))) {
         auto message = std::string("AssertionError");
@@ -1160,6 +1253,9 @@ class Interpreter {
       }
     } else if (node.kind == "augassign") {
       auto const &target = children.at(0);
+      if (target.kind != "name")
+        fail(target.token, "augmented assignment requires a name target");
+      validate_assignment_target(target);
       auto left = lookup(target.token);
       auto right = eval(children.at(1));
       auto op = token.text.substr(0, token.text.size() - 1);
