@@ -21,7 +21,10 @@ read-only as a syntax reference.
 - Sets: `set()`, `set(iterable)`, displays (`{1, *items}`), membership, equality,
   length and iteration. Use `set()` for the empty set; `{}` is a dictionary.
   A range passed to `set` or unpacked directly into a set is limited to 1,000,000
-  items. Set methods, algebra and `frozenset` are not implemented.
+  items. Sets support union (`|`), intersection (`&`), difference (`-`), symmetric
+  difference (`^`), their in-place forms, and subset/superset comparisons.
+  Changing set size during iteration raises an error on the next step.
+  Set methods and `frozenset` are not implemented.
 - Dictionary displays such as `{}` and `{'x': 1, 'y': 2}`, lookup by key,
   membership, length, truth testing, and order-independent equality. Iteration
   yields keys in insertion order. Equal keys replace the value without moving

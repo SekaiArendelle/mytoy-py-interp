@@ -323,6 +323,13 @@ bool set_contains(SetStorage const &set, Value const &key, std::size_t hash, Tok
     return false;
 }
 
+bool subset(SetStorage const &a, SetStorage const &b, Token const &token) {
+    if (a.items.size() > b.items.size()) return false;
+    for (auto const &item : a.items)
+        if (!set_contains(b, item, item_hash(item, token), token)) return false;
+    return true;
+}
+
 void insert_item(SetStorage &set, Value item, Token const &token) {
     auto hash = item_hash(item, token);
     if (set_contains(set, item, hash, token)) return;
@@ -365,10 +372,7 @@ bool equal(Value const &a, Value const &b, Token const &token) {
     }
     if (auto set = std::get_if<Set>(&a.data)) {
         auto const &y = *std::get<Set>(b.data);
-        if ((*set)->items.size() != y.items.size()) return false;
-        for (auto const &item : (*set)->items)
-            if (!set_contains(y, item, item_hash(item, token), token)) return false;
-        return true;
+        return (*set)->items.size() == y.items.size() && subset(**set, y, token);
     }
     if (auto dict = std::get_if<Dict>(&a.data)) {
         auto const &x = **dict;
@@ -387,6 +391,13 @@ bool equal(Value const &a, Value const &b, Token const &token) {
 int order(Value const &a, Value const &b, Token const &token) {
     if (numeric(a) && numeric(b))
         return numeric_compare(a, b, token);
+    if (auto set = std::get_if<Set>(&a.data); set && std::holds_alternative<Set>(b.data)) {
+        auto const &x = **set;
+        auto const &y = *std::get<Set>(b.data);
+        if (subset(x, y, token)) return x.items.size() == y.items.size() ? 0 : -1;
+        if (subset(y, x, token)) return 1;
+        return 2; // Incomparable, like NaN: all four ordering comparisons are false.
+    }
     if (auto x = std::get_if<std::string>(&a.data)) {
         if (auto y = std::get_if<std::string>(&b.data))
             return *x < *y ? -1 : *x > *y ? 1 : 0;
@@ -485,7 +496,37 @@ Value repeat(Value const &sequence, std::int64_t count, Token const &token) {
     }
     fail(token, "invalid operands for repetition");
 }
+Set set_operation(std::string_view op, SetStorage const &a, SetStorage const &b, Token const &token) {
+    if (op == "|") {
+        auto result = std::make_shared<SetStorage>(a);
+        for (auto const &item : b.items) insert_item(*result, item, token);
+        return result;
+    }
+    auto result = std::make_shared<SetStorage>();
+    if (op == "&") {
+        bool smaller = a.items.size() < b.items.size();
+        auto const &source = smaller ? a : b;
+        auto const &other = smaller ? b : a;
+        for (auto const &item : source.items)
+            if (set_contains(other, item, item_hash(item, token), token))
+                insert_item(*result, item, token);
+        return result;
+    }
+    if (op != "-" && op != "^") fail(token, "unsupported set operator");
+    for (auto const &item : a.items)
+        if (!set_contains(b, item, item_hash(item, token), token))
+            insert_item(*result, item, token);
+    if (op == "^") {
+        for (auto const &item : b.items)
+            if (!set_contains(a, item, item_hash(item, token), token))
+                insert_item(*result, item, token);
+    }
+    return result;
+}
+
 Value binary(std::string const &op, Value const &a, Value const &b, Token const &token) {
+    if (auto set = std::get_if<Set>(&a.data); set && std::holds_alternative<Set>(b.data))
+        return Value(set_operation(op, **set, *std::get<Set>(b.data), token));
     if (op == "+") {
         if (auto x = std::get_if<std::string>(&a.data)) {
             if (auto y = std::get_if<std::string>(&b.data))
@@ -907,14 +948,16 @@ Value read_item(Value const &object, Value const &key, Token const &token) {
 
 void reject_cycle(Value const &object, std::vector<Value> const &values, Token const &token) {
   auto list = std::get_if<List>(&object.data);
-  auto target = list ? list->get() : &std::get<Dict>(object.data)->values;
+  auto set = std::get_if<Set>(&object.data);
+  auto target = list ? list->get() : set ? &(*set)->items : &std::get<Dict>(object.data)->values;
   std::vector<std::vector<Value> const *> pending{std::addressof(values)};
   std::unordered_set<std::vector<Value> const *> visited;
   while (!pending.empty()) {
     auto current = pending.back();
     pending.pop_back();
     if (current == target)
-      fail(token, list ? "cyclic lists are not supported" : "cyclic dictionaries are not supported");
+      fail(token, list ? "cyclic lists are not supported" : set ? "cyclic sets are not supported"
+                                                             : "cyclic dictionaries are not supported");
     if (!visited.insert(current).second)
       continue;
     for (auto const &value : *current) {
@@ -952,8 +995,8 @@ struct Interpreter::Cursor {
   std::size_t initial_size = 0;
 
   Cursor(Value value, Token const &token) : source(std::move(value)), origin(token) {
-    if (auto dict = std::get_if<Dict>(&source.data))
-      initial_size = (*dict)->keys.size();
+    if (auto items = iteration_items(source))
+      initial_size = items->size();
     if (!iteration_items(source) &&
         !std::holds_alternative<Range>(source.data) &&
         !std::holds_alternative<std::string>(source.data))
@@ -962,8 +1005,12 @@ struct Interpreter::Cursor {
 
   bool next(Value &value) {
     if (auto items = iteration_items(source)) {
-      if (std::holds_alternative<Dict>(source.data) && items->size() != initial_size)
-        fail(origin, "dictionary changed size during iteration");
+      if (items->size() != initial_size) {
+        if (std::holds_alternative<Dict>(source.data))
+          fail(origin, "dictionary changed size during iteration");
+        if (std::holds_alternative<Set>(source.data))
+          fail(origin, "set changed size during iteration");
+      }
       if (index >= items->size())
         return false;
       value = (*items)[static_cast<std::size_t>(index++)];
@@ -1731,6 +1778,20 @@ Flow Interpreter::exec(Node const &node, bool in_loop) {
       else if (count != 1) {
         auto result = repeat(left, count, token);
         (*list)->swap(*std::get<List>(result.data));
+      }
+    } else if (auto set = std::get_if<Set>(&left.data); set && std::holds_alternative<Set>(right.data)) {
+      auto const &rhs = std::get<Set>(right.data);
+      if (op == "|") {
+        // Repeated singleton unions should not copy the growing left side.
+        if (*set != rhs) {
+          reject_cycle(left, rhs->items, token);
+          for (auto const &item : rhs->items) insert_item(**set, item, token);
+        }
+      } else {
+        // Finish reading both sides before mutating: they may be the same set.
+        auto result = set_operation(op, **set, *rhs, token);
+        reject_cycle(left, result->items, token);
+        **set = std::move(*result);
       }
     } else {
       left = binary(op, left, right, token);
