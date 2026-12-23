@@ -201,6 +201,8 @@ std::string display(Value const &value, bool repr) {
         if (auto builtin = std::get_if<Builtin>(&value.data)) {
             if (*builtin == Builtin::print) return "<built-in function print>";
             if (*builtin == Builtin::len) return "<built-in function len>";
+            if (*builtin == Builtin::list) return "<class 'list'>";
+            if (*builtin == Builtin::tuple) return "<class 'tuple'>";
             return "<class 'range'>";
         }
         if (auto range = std::get_if<Range>(&value.data)) {
@@ -1064,6 +1066,10 @@ Value Interpreter::lookup(Token const &token) {
     return Value(Builtin::len);
   if (token.text == "range")
     return Value(Builtin::range);
+  if (token.text == "list")
+    return Value(Builtin::list);
+  if (token.text == "tuple")
+    return Value(Builtin::tuple);
   fail(token, "undefined name '" + token.text + "'");
 }
 
@@ -1493,6 +1499,20 @@ Value Interpreter::eval(Node const &node) {
       }
       out_ << '\n';
       return Value{};
+    }
+    if (*builtin == Builtin::list || *builtin == Builtin::tuple) {
+      bool const tuple = *builtin == Builtin::tuple;
+      if (args.size() > 1)
+        fail(token, tuple ? "tuple expects at most one argument" : "list expects at most one argument");
+      if (args.empty())
+        return sequence_result(std::make_shared<std::vector<Value>>(), tuple);
+      if (tuple && std::holds_alternative<Tuple>(args[0].data))
+        return args[0];
+      // A lazy range can be far larger than any materialized container.
+      constexpr std::uint64_t max_range_items = 1'000'000;
+      if (auto range = std::get_if<Range>(&args[0].data); range && range->size() > max_range_items)
+        fail(token, "range too large for sequence constructor");
+      return sequence_result(std::make_shared<std::vector<Value>>(iterable(args[0], token)), tuple);
     }
     if (*builtin == Builtin::range) {
       if (args.empty() || args.size() > 3)

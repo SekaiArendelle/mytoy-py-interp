@@ -23,7 +23,7 @@ struct Dictionary;
 using Dict = std::shared_ptr<Dictionary>;
 using List = std::shared_ptr<std::vector<Value>>;
 using Tuple = std::shared_ptr<std::vector<Value> const>;
-enum class Builtin { print, len, range };
+enum class Builtin { print, len, range, list, tuple, count };
 struct Value {
     using Data =
         std::variant<std::monostate, bool, std::int64_t, double, std::string, List, Builtin,
@@ -39,7 +39,7 @@ struct Value {
 
   private:
     static std::uint64_t next_id() {
-        static std::atomic<std::uint64_t> next{4 + static_cast<unsigned>(Builtin::range)};
+        static std::atomic<std::uint64_t> next{3 + static_cast<unsigned>(Builtin::count)};
         return next.fetch_add(1, std::memory_order_relaxed);
     }
 };
