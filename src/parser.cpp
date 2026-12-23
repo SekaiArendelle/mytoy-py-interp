@@ -268,6 +268,23 @@ class Parser {
         while (accept("if")) children.push_back(disjunction());
         return checked({"compfor", std::move(token), std::move(children)});
     }
+    // A ** display accepts bitwise_or, but a ** comprehension accepts a full
+    // expression. Ignore nested clauses without speculatively parsing twice.
+    [[nodiscard]] bool mapping_comprehension_ahead() const {
+        std::size_t nesting = 0;
+        for (auto i = position_; i < tokens_.size(); ++i) {
+            auto const& text = tokens_[i].text;
+            if (text == "(" || text == "[" || text == "{") {
+                ++nesting;
+            } else if (text == ")" || text == "]" || text == "}") {
+                if (!nesting) return false;
+                --nesting;
+            } else if (!nesting && (text == "," || text == "for")) {
+                return text == "for";
+            }
+        }
+        return false;
+    }
     [[nodiscard]] Node dictionary_display() {
         check_depth();
         DepthGuard display_guard(recursion_depth_);
@@ -278,13 +295,21 @@ class Parser {
                 check_depth();
                 DepthGuard guard(recursion_depth_);
                 auto stars = take();
-                entries.push_back(checked({"mapping_unpack", std::move(stars), {bit_or()}}));
+                auto operand = entries.empty() && mapping_comprehension_ahead() ? expression() : bit_or();
+                entries.push_back(checked({"mapping_unpack", std::move(stars), {std::move(operand)}}));
             } else {
                 std::vector<Node> pair;
                 pair.push_back(expression());
                 auto colon = expect(":");
                 pair.push_back(expression());
                 entries.push_back(checked({"pair", std::move(colon), std::move(pair)}));
+            }
+            if (entries.size() == 1 && at("for")) {
+                do {
+                    entries.push_back(comprehension_for());
+                } while (at("for"));
+                (void)expect("}");
+                return checked({"dictcomp", std::move(token), std::move(entries)});
             }
             if (!accept(",")) break;
         }

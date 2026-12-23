@@ -720,7 +720,19 @@ void dictionaries() {
           node.children[0].children[0].token.text == "left" && node.children[1].kind == "pair" &&
           node.children[2].children.at(0).kind == "call", "dictionary unpacking retains entry order");
     (void)verify_depth(node);
-    for (auto source : {"{**mapping}", "{1:2, **mapping}", "{**a | b}",
+    node = expression("{k:v for k, v in pairs if v for x in xs}");
+    check(node.kind == "dictcomp" && node.children.size() == 3 &&
+          node.children[0].kind == "pair" && node.children[1].kind == "compfor" &&
+          node.children[1].children.size() == 3 && node.children[2].kind == "compfor",
+          "dictionary comprehension retains pairs, clauses and filters");
+    (void)verify_depth(node);
+    node = expression("{**a if x else b for x in xs}");
+    check(node.kind == "dictcomp" && node.children[0].kind == "mapping_unpack" &&
+          node.children[0].children.at(0).kind == "conditional",
+          "mapping comprehension permits a full expression");
+    (void)verify_depth(node);
+    for (auto source : {"{**a or b for a in xs}", "{**f(a, b) for a,b in pairs}",
+                        "{**{x:x for x in xs}, **b}", "{**mapping}", "{1:2, **mapping}", "{**a | b}",
                         "{**(a if cond else b)}", "{**{**a}, **b,}",
                         "{1: 2}", "{1: 2,}", "{\n # item\n 1:\n 2,\n}",
                         "{True: 1, 1: 2}", "f({1: 2}, x={})", "[{1: 2}, {}]",
@@ -735,7 +747,10 @@ void dictionaries() {
                         "{**}", "{**a: b}", "{**a if cond else b}", "{**a or b}",
                         "{**a, **}", "{**a **}", "{*items}",
                         "{*items: 1}", "{1: *items}", "{1: **items}",
-                        "{k:v for k in xs}", "{k:v async for k in xs}",
+                        "{k:v for k in xs,}", "{k:v async for k in xs}",
+                        "{k:v, x:y for k in xs}", "{**a, **d for d in xs}",
+                        "{**a or {x:x for x in xs}}", "{**d for d in xs,}",
+                        "{**d for d in xs if}", "{**d async for d in xs}",
                         "{k for k in xs}", "{} = value", "{} += value",
                         "{1:2}[1] = value"})
         rejects(source);
