@@ -220,6 +220,8 @@ std::string display(Value const &value, bool repr) {
             if (range->step != 1) text += ", " + std::to_string(range->step);
             return text + ")";
         }
+        if (auto method = std::get_if<Method>(&value.data))
+            return "<built-in method " + (*method)->name + ">";
         return "<function>";
     }
 }
@@ -312,6 +314,9 @@ std::size_t item_hash(Value const &key, Token const &token) {
         if (n > 1) hash = hash * 1000003u + static_cast<std::size_t>(range->step);
         return hash;
     }
+    if (auto method = std::get_if<Method>(&key.data))
+        return std::hash<std::uint64_t>{}((*method)->receiver.identity) ^
+               std::hash<std::string>{}((*method)->name);
     validate_key(key, token);
     return std::hash<std::uint64_t>{}(key.identity);
 }
@@ -385,6 +390,10 @@ bool equal(Value const &a, Value const &b, Token const &token) {
                 return false;
         }
         return true;
+    }
+    if (auto method = std::get_if<Method>(&a.data)) {
+        auto const &other = *std::get<Method>(b.data);
+        return (*method)->receiver.identity == other.receiver.identity && (*method)->name == other.name;
     }
     return a.data == b.data;
 }
@@ -960,7 +969,10 @@ void reject_cycle(Value const &object, std::vector<Value> const &values, Token c
                                                              : "cyclic dictionaries are not supported");
     if (!visited.insert(current).second)
       continue;
-    for (auto const &value : *current) {
+    for (auto const &item : *current) {
+      // A saved method owns its receiver even after the original name is rebound.
+      auto method = std::get_if<Method>(&item.data);
+      auto const &value = method ? (*method)->receiver : item;
       if (auto nested = iteration_items(value)) {
         pending.push_back(nested);
         if (auto dict = std::get_if<Dict>(&value.data))
@@ -969,6 +981,35 @@ void reject_cycle(Value const &object, std::vector<Value> const &values, Token c
         pending.push_back(std::addressof((*fn)->defaults));
     }
   }
+}
+
+Value attribute(Value receiver, Token const &token) {
+  auto const &name = token.text;
+  if ((name == "append" && std::holds_alternative<List>(receiver.data)) ||
+      (name == "get" && std::holds_alternative<Dict>(receiver.data)) ||
+      (name == "add" && std::holds_alternative<Set>(receiver.data)))
+    return Value(std::make_shared<BoundMethod const>(std::move(receiver), name));
+  fail(token, "value has no attribute '" + name + "'");
+}
+
+Value call_method(BoundMethod const &method, std::vector<Value> &args, Token const &token) {
+  auto const &receiver = method.receiver;
+  if (method.name == "get") {
+    if (args.empty() || args.size() > 2)
+      fail(token, "dict.get expects one or two arguments");
+    auto const &dict = *std::get<Dict>(receiver.data);
+    auto i = key_index(dict, args[0], token);
+    if (i != dict.keys.size()) return dict.values[i];
+    return args.size() == 2 ? args[1] : Value{};
+  }
+  if (args.size() != 1)
+    fail(token, method.name + " expects exactly one argument");
+  reject_cycle(receiver, args, token);
+  if (method.name == "append")
+    std::get<List>(receiver.data)->push_back(std::move(args[0]));
+  else
+    insert_item(*std::get<Set>(receiver.data), std::move(args[0]), token);
+  return Value{};
 }
 
 void write_item(Value const &object, Value const &key, Value const &value, Token const &token) {
@@ -1490,6 +1531,8 @@ Value Interpreter::eval(Node const &node) {
       return Value(false);
     return lookup(token);
   }
+  if (kind == "attribute")
+    return attribute(eval(children.at(0)), token);
   if (kind == "number")
     return number(token);
   if (kind == "string")
@@ -1649,6 +1692,11 @@ Value Interpreter::eval(Node const &node) {
       keywords = eval_keywords(children, unpacked);
     if (auto function = std::get_if<std::shared_ptr<Function>>(&callee.data))
       return call(**function, args, keywords, token);
+    if (auto method = std::get_if<Method>(&callee.data)) {
+      if (!keywords.empty())
+        fail(token, "keyword arguments are not supported for this method");
+      return call_method(**method, args, token);
+    }
     auto builtin = std::get_if<Builtin>(&callee.data);
     if (!builtin)
       fail(token, "value is not callable");

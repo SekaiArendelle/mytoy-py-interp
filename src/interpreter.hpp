@@ -21,6 +21,8 @@ struct Environment;
 struct Function;
 struct Dictionary;
 struct SetStorage;
+struct BoundMethod;
+using Method = std::shared_ptr<BoundMethod const>;
 using Set = std::shared_ptr<SetStorage>;
 using Dict = std::shared_ptr<Dictionary>;
 using List = std::shared_ptr<std::vector<Value>>;
@@ -29,7 +31,7 @@ enum class Builtin { print, len, range, list, tuple, dict, set, count };
 struct Value {
     using Data =
         std::variant<std::monostate, bool, std::int64_t, double, std::string, List, Builtin,
-                     std::shared_ptr<Function>, Range, Tuple, Dict, Set>;
+                     std::shared_ptr<Function>, Range, Tuple, Dict, Set, Method>;
     Data data;
     // Copies preserve identity, even for objects stored inline (including NaNs).
     // Only None, bool and the built-ins are canonical singletons.
@@ -44,6 +46,11 @@ struct Value {
         static std::atomic<std::uint64_t> next{3 + static_cast<unsigned>(Builtin::count)};
         return next.fetch_add(1, std::memory_order_relaxed);
     }
+};
+
+struct BoundMethod {
+    Value receiver;
+    std::string name;
 };
 
 struct SetStorage {

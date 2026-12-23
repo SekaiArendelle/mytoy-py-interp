@@ -24,7 +24,12 @@ read-only as a syntax reference.
   items. Sets support union (`|`), intersection (`&`), difference (`-`), symmetric
   difference (`^`), their in-place forms, and subset/superset comparisons.
   Changing set size during iteration raises an error on the next step.
-  Set methods and `frozenset` are not implemented.
+  `frozenset` is not implemented.
+- Attribute reads currently support three bound methods: `items.append(value)` on
+  lists, `mapping.get(key[, default])` on dictionaries and `items.add(value)` on
+  sets. They accept positional arguments only. Saving a method, e.g.
+  `push = items.append`, keeps it bound to the original container.
+  Assigning to attributes is not supported.
 - Dictionary displays such as `{}` and `{'x': 1, 'y': 2}`, lookup by key,
   membership, length, truth testing, and order-independent equality. Iteration
   yields keys in insertion order. Equal keys replace the value without moving
