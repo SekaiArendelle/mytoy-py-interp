@@ -516,31 +516,41 @@ class Parser {
         Node params{"params", std::move(params_token), {}};
         bool seen_default = false;
         bool seen_slash = false;
-        if (!at(")")) {
-            while (true) {
-                if (accept("/")) {
-                    if (seen_slash || params.children.empty())
-                        fail("positional-only separator must follow parameters and appear once");
-                    seen_slash = true;
-                    for (auto& parameter : params.children) parameter.kind = "posonly";
-                    if (at(")")) break;
-                    (void)expect(",");
-                    if (at(")")) break;
-                    continue;
+        bool seen_star = false;
+        while (!at(")")) {
+            if (accept("/")) {
+                if (seen_slash || seen_star || params.children.empty())
+                    fail("positional-only separator must follow positional parameters and appear once");
+                seen_slash = true;
+                for (auto& parameter : params.children) parameter.kind = "posonly";
+            } else {
+                bool const vararg = accept("*");
+                if (vararg) {
+                    if (seen_star) fail("multiple '*' separators");
+                    seen_star = true;
+                    if (accept(",")) {
+                        if (at(")")) fail("expected keyword-only parameter after '*'");
+                        continue;
+                    }
                 }
                 auto parameter = identifier("parameter name");
                 for (auto const& existing : params.children)
                     if (existing.token.text == parameter.token.text) fail("duplicate parameter name");
-                if (accept("=")) {
-                    seen_default = true;
-                    parameter.children.push_back(expression());
-                } else if (seen_default) {
-                    fail("parameter without a default follows parameter with a default");
+                if (vararg) {
+                    parameter.kind = "vararg";
+                    if (at("=")) fail("variadic parameter cannot have a default");
+                } else {
+                    if (seen_star) parameter.kind = "kwonly";
+                    if (accept("=")) {
+                        seen_default = true;
+                        parameter.children.push_back(expression());
+                    } else if (!seen_star && seen_default) {
+                        fail("parameter without a default follows parameter with a default");
+                    }
                 }
                 params.children.push_back(checked(std::move(parameter)));
-                if (!accept(",")) break;
-                if (at(")")) break;
             }
+            if (!accept(",")) break;
         }
         (void)expect(")");
         Node body;

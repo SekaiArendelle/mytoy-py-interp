@@ -728,7 +728,7 @@ void parameter_defaults() {
                         "def f(a=,): pass", "def f(a=1,,): pass", "def f(a==1): pass",
                         "def f(a=1=2): pass", "def f(a=1 b=2): pass",
                         "def f(a=(1, 2): pass", "def f(a=call(1,)): pass extra",
-                        "def f(a=1, *rest): pass", "def f(a=1, **rest): pass",
+                        "def f(a=1, **rest): pass",
                         "def f(a=1, True=2): pass",
                         "def f(a=1, __debug__=2): pass"})
         rejects(source);
@@ -772,8 +772,35 @@ void positional_only_and_keywords() {
                         "def f(a=1, /, b): pass", "def f(a=1, b, /): pass",
                         "def f(a, b=1, /, c): pass", "def f(a, /, a): pass",
                         "def f(a, /, a=1): pass", "def f(a=1, /, a=2): pass",
-                        "def f(a, /, *args): pass", "def f(a, /, **kwargs): pass",
-                        "def f(a, /, *, b): pass", "def f(a, /, __debug__): pass"})
+                        "def f(a, /, **kwargs): pass", "def f(a, /, __debug__): pass"})
+        rejects(source);
+
+    root = mytoy::parse("def f(a, b=1, *args, c, d=2): pass");
+    auto const& variadic = root.children[0].children[1];
+    check(variadic.children.size() == 5 && variadic.children[0].kind == "name" &&
+          variadic.children[1].kind == "name" && variadic.children[2].kind == "vararg" &&
+          variadic.children[2].token.text == "args" && variadic.children[2].children.empty() &&
+          variadic.children[3].kind == "kwonly" && variadic.children[3].token.text == "c" &&
+          variadic.children[3].children.empty() && variadic.children[4].kind == "kwonly" &&
+          variadic.children[4].children.size() == 1 && variadic.children[4].children[0].token.text == "2",
+          "variadic and keyword-only parameter AST shape");
+    root = mytoy::parse("def f(a, *, required, optional=call(1)): pass");
+    auto const& bare_star = root.children[0].children[1];
+    check(bare_star.children.size() == 3 && bare_star.children[1].kind == "kwonly" &&
+          bare_star.children[2].children.size() == 1 && bare_star.children[2].children[0].kind == "call",
+          "bare star introduces keyword-only parameters without an AST node");
+    for (auto source : {"def f(*args): pass", "def f(*args,): pass",
+                        "def f(*, a): pass", "def f(a=1, *args): pass",
+                        "def f(a, /, *, b=2): pass", "def f(*args, a, b=2,): pass"}) {
+        root = mytoy::parse(source);
+        (void)verify_depth(root);
+    }
+    for (auto source : {"def f(*): pass", "def f(*,): pass", "def f(*args=1): pass",
+                        "def f(*args, /): pass", "def f(*, a, /): pass",
+                        "def f(*, *args): pass", "def f(*args, args): pass",
+                        "def f(*args, *more): pass", "def f(*args, **kwargs): pass",
+                        "def f(a, **kwargs): pass", "def f(a, *,): pass",
+                        "def f(a, *args, b, *more): pass", "def f(a, *args, a): pass"})
         rejects(source);
 
     auto call = expression("f(1, x=2, y=g(z=3),)");
@@ -826,7 +853,7 @@ void errors() {
              "x =", "1 = x", "f() = 1", "x[0] = 1",
              "True = 1", "False = 1", "None = 1", "__debug__ = 1", "x: int = 1",
              "def f(a, a): pass", "class A: pass", "return 1", "return",
-             "def f(*a): pass", "def f(**a): pass",
+             "def f(**a): pass",
              "def f(a: int): pass", "def f() -> int: pass",
              "def True(): pass", "def __debug__(): pass", "def f(__debug__): pass",
              "def f(a,,b): pass", "def f(): pass\nreturn 1",
