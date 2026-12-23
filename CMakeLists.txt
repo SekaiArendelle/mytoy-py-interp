@@ -13,6 +13,11 @@ target_compile_features(mytoy INTERFACE cxx_std_23)
 option(MYTOY_BUILD_CLI "Build the interpreter command line" ON)
 option(BUILD_TESTING "Build standalone tests" ON)
 
+# Git Bash may put an incompatible libstdc++ DLL ahead of the compiler's runtime.
+if(MINGW AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    add_link_options(-static-libgcc -static-libstdc++)
+endif()
+
 if(MYTOY_BUILD_CLI)
     add_subdirectory(cli)
 endif()
