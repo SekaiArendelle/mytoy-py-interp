@@ -240,7 +240,7 @@ class Parser {
         if (opening) token = *opening;
         std::vector<Node> children;
         children.push_back(std::move(first));
-        while (!(closing.empty() ? (kind("newline") || kind("eof") || at(";")) : at(closing))) {
+        while (!(closing.empty() ? (kind("newline") || kind("eof") || at(";") || at("=")) : at(closing))) {
             children.push_back(list_item());
             if (!accept(",")) break;
         }
@@ -292,6 +292,24 @@ class Parser {
         fail("expected expression (unsupported syntax or missing operand)");
     }
 
+    void validate_assignment_target(Node const& target) const {
+        if (target.kind == "name" && !reserved(target.token.text) &&
+            target.token.text != "__debug__")
+            return;
+        if (target.kind != "list" && target.kind != "tuple")
+            fail("assignment target must be a writable name, list, or tuple");
+        bool starred = false;
+        for (auto const& child : target.children) {
+            if (child.kind == "unpack") {
+                if (starred) fail("multiple starred targets in assignment");
+                starred = true;
+                validate_assignment_target(child.children[0]);
+            } else {
+                validate_assignment_target(child);
+            }
+        }
+    }
+
     [[nodiscard]] Node simple_statement() {
         if (at("import") || at("from") ||
             (at("lazy") && position_ + 1 < tokens_.size() &&
@@ -332,8 +350,7 @@ class Parser {
             auto token = current();
             std::vector<Node> children;
             do {
-                if (value.kind != "name" || reserved(value.token.text) || value.token.text == "__debug__")
-                    fail("assignment target must be a writable name");
+                validate_assignment_target(value);
                 (void)take();
                 children.push_back(std::move(value));
                 value = tuple_expression();

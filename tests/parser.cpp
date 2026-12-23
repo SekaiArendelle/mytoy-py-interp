@@ -157,8 +157,7 @@ void tuples() {
     for (auto source : {",", "(,)", "(x,,)", "x,,y", "x, ,", "(x y)", "(x,;)",
                         "(*)", "(*items)", "*items", "x, *items if flag else ys",
                         "(**items,)", "(**items)", "x, **items", "(*items if flag else ys,)",
-                        "(a, b) = xs", "a, b = xs", "a, = xs", "a = b, c = xs",
-                        "(*items,) = xs", "a, b += xs", "a = (*items)",
+                        "a, b += xs", "a = (*items)",
                         "def f(): return *items", "def f(): return x,,",
                         "(x, y for y in ys)", "(x,", "'doc',; from __future__ import annotations"})
         rejects(source);
@@ -553,14 +552,79 @@ void assignments_and_assertions() {
 
     for (auto source : {"a = b =", "a = = 1", "a = 1 = 2", "a = True = 1",
                         "a = False = 1", "a = None = 1", "a = __debug__ = 1",
-                        "a = f() = 1", "a = x[0] = 1", "a = [x] = [1]",
+                        "a = f() = 1", "a = x[0] = 1",
                         "a = b + c = 1", "a = (b if c else d) = 1",
-                        "a, b = 1", "a = b, c = 1", "a = *b = 1",
+                        "a = *b = 1",
                         "a = b += 1", "a += b = 1", "a = b: int = 1",
                         "assert", "assert; pass", "assert , x", "assert x,",
                         "assert x,; pass", "assert x, y, z", "assert x, y,",
                         "assert x = y", "assert x, y = z", "assert x y"})
         rejects(source);
+}
+
+void unpack_assignments() {
+    auto root = mytoy::parse("a, [b, *c], (d,) = values");
+    auto const& assign = root.children[0];
+    check(assign.kind == "assign" && assign.children.size() == 2 &&
+          assign.token.text == "=" && assign.children[1].token.text == "values",
+          "unpack assignment retains flat target then rhs contract");
+    auto const& target = assign.children[0];
+    check(target.kind == "tuple" && target.children.size() == 3 &&
+          target.children[0].token.text == "a" && target.children[1].kind == "list" &&
+          target.children[2].kind == "tuple", "nested assignment target containers");
+    auto const& star = target.children[1].children[1];
+    check(star.kind == "unpack" && star.children.size() == 1 &&
+          star.children[0].kind == "name" && star.children[0].token.text == "c",
+          "starred assignment target contract");
+
+    root = mytoy::parse("whole = a, = [b, *rest] = source");
+    auto const& chain = root.children[0];
+    check(chain.children.size() == 4 && chain.children[0].token.text == "whole" &&
+          chain.children[1].kind == "tuple" && chain.children[1].children.size() == 1 &&
+          chain.children[2].kind == "list" && chain.children[3].token.text == "source",
+          "chained unpack targets retain source order");
+    root = mytoy::parse("[] = () = values; a, = xs; pass");
+    check(root.children.size() == 3 && root.children[0].children[0].children.empty() &&
+          root.children[0].children[1].children.empty() &&
+          root.children[1].children[0].children.size() == 1,
+          "empty targets and trailing commas preserve statement boundaries");
+
+    for (auto source : {
+             "(a, b) = xs", "a, b = 1", "[x] = [1]", "a = [x] = [1]",
+             "a = b, c = xs", "(*items,) = xs", "*items, = xs", "[*items] = xs",
+             "[a, *b, c] = xs", "[a, *b,] = xs", "(a) = xs",
+             "[a, [b, *c], *d] = xs", "[*a, (*b,)] = xs",
+             "*[a, b], = xs", "[*(a, *b)] = xs", "[[], (), *()] = xs",
+             "[] = () = []", "[match, case, type, lazy] = xs",
+             "if True: a, b = xs; c, = ys", "def f(): [a, *b] = xs",
+             "a, b = 1, 2", "a, b = *xs, *ys", "a, = b, = 1,",
+             "[\n a,\n *b,\n] = xs"})
+        (void)mytoy::parse(source);
+
+    for (auto source : {
+             "*a = xs", "(*a) = xs", "a, *b, *c = xs", "[*a, *b] = xs",
+             "[a, [*b, *c]] = xs", "[*(a, *b, *c)] = xs",
+             "[1] = xs", "[True] = xs", "[None] = xs", "[False] = xs",
+             "[a, (__debug__,)] = xs", "[a, [f()]] = xs", "[a[0]] = xs",
+             "[a[:]] = xs", "[a + b] = xs", "[a if flag else b] = xs",
+             "[*a + b] = xs", "[*True] = xs", "[*__debug__] = xs",
+             "[a for a in xs] = xs", "[*[a for a in xs]] = xs",
+             "a = [b, 1] = xs", "a = [*b, *c] = xs", "a, =",
+             "a, b += xs", "(a,) -= xs", "[a] *= xs", "[] += xs", "() += xs",
+             "for [a, b] in xs: pass", "[a for [a, b] in xs]"})
+        rejects(source);
+
+    // The star budget belongs to targets, not RHS or other display expressions.
+    (void)expression("[*a, *b]");
+    (void)expression("(*a, *b)");
+    std::string wide = "[";
+    for (int i = 0; i < 1000; ++i) wide += "a,";
+    root = mytoy::parse(wide + "] = xs");
+    check(root.children[0].children[0].children.size() == 1000,
+          "wide assignment target stays shallow");
+    std::string nested = "a";
+    for (int i = 0; i < 300; ++i) nested = "[" + nested + "]";
+    rejects(nested + " = xs");
 }
 
 void errors() {
@@ -570,7 +634,7 @@ void errors() {
              "if True:", "if True:\npass", "if True:\n    # no statement\n",
              "if True: while True: pass", "else: pass", "elif True: pass",
              "if True: pass; else: pass", "pass pass", "pass 1", "break 1",
-             "x =", "1 = x", "[x] = [1]", "f() = 1", "x[0] = 1",
+             "x =", "1 = x", "f() = 1", "x[0] = 1",
              "True = 1", "False = 1", "None = 1", "__debug__ = 1", "x: int = 1",
              "def f(a, a): pass", "class A: pass", "return 1", "return",
              "def f(a=1): pass", "def f(*a): pass", "def f(**a): pass",
@@ -612,6 +676,7 @@ int main() {
         barry_comparisons();
         nesting_limits();
         assignments_and_assertions();
+        unpack_assignments();
         errors();
         std::cout << "parser tests passed\n";
         return EXIT_SUCCESS;
