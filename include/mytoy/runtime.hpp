@@ -748,6 +748,7 @@ struct Environment {
 struct Function {
   Node definition;
   Environment *closure;
+  std::vector<Value> defaults;
 };
 
 enum class Flow { normal, break_loop, continue_loop, return_function };
@@ -893,7 +894,8 @@ class Interpreter {
   Value call(Function const &function, std::vector<Value> const &args,
              Token const &token) {
     auto const &params = function.definition.children.at(1).children;
-    if (params.size() != args.size())
+    auto const required = params.size() - function.defaults.size();
+    if (args.size() < required || args.size() > params.size())
       fail(token, "incorrect positional argument count");
     if (call_depth_ >= 128)
       fail(token, "maximum recursion depth exceeded");
@@ -901,7 +903,8 @@ class Interpreter {
     frame->parent = function.closure;
     collect_locals(function.definition.children.at(2), *frame);
     for (std::size_t i = 0; i < params.size(); ++i)
-      frame->values.emplace(params[i].token.text, args[i]);
+      frame->values.emplace(params[i].token.text,
+                            i < args.size() ? args[i] : function.defaults[i - required]);
     auto next = frame.get();
     frames_.push_back(std::move(frame));
     struct Guard {
@@ -1285,10 +1288,7 @@ class Interpreter {
       if (auto list = std::get_if<List>(&left.data); list && op == "+") {
         auto values = iterable(right, token);
         // Reject direct and indirect cycles before modifying the shared list.
-        std::vector<std::vector<Value> const *> pending;
-        for (auto const &value : values)
-          if (auto nested = sequence_items(value))
-            pending.push_back(nested);
+        std::vector<std::vector<Value> const *> pending{std::addressof(values)};
         std::unordered_set<std::vector<Value> const *> visited;
         while (!pending.empty()) {
           auto current = pending.back();
@@ -1297,9 +1297,12 @@ class Interpreter {
             fail(token, "cyclic lists are not supported");
           if (!visited.insert(current).second)
             continue;
-          for (auto const &value : *current)
+          for (auto const &value : *current) {
             if (auto nested = sequence_items(value))
               pending.push_back(nested);
+            else if (auto fn = std::get_if<std::shared_ptr<Function>>(&value.data))
+              pending.push_back(std::addressof((*fn)->defaults));
+          }
         }
         if (values.size() > (*list)->max_size() - (*list)->size())
           fail(token, "extended list is too large");
@@ -1317,7 +1320,12 @@ class Interpreter {
       }
       scope_->values.insert_or_assign(target.token.text, std::move(left));
     } else if (node.kind == "def") {
-      auto function = std::make_shared<Function>(Function{node, scope_});
+      // Evaluate defaults in the defining scope before rebinding the function name.
+      std::vector<Value> defaults;
+      for (auto const &param : children.at(1).children)
+        if (!param.children.empty())
+          defaults.push_back(eval(param.children.front()));
+      auto function = std::make_shared<Function>(Function{node, scope_, std::move(defaults)});
       scope_->values.insert_or_assign(children.at(0).token.text,
                                       Value(function));
     } else if (node.kind == "return") {

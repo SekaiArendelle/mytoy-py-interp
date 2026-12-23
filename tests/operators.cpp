@@ -88,6 +88,9 @@ int main() {
   output("a = [1]\nb = [a]\nc = b\nb *= 2\na += [2]\nprint(c, b is c)\n",
          "[[1, 2], [1, 2]] True\n");
   error("a = []\na += [a]\n", "cyclic lists");
+  error("a = []\ndef f(x=a): pass\na += [f]\n", "cyclic lists");
+  error("a = []\ndef f(x=(a,)): pass\ndef g(y=f): pass\na += [(g,)]\n",
+        "cyclic lists");
   error("a = []\nb = [a]\na += [b]\n", "cyclic lists");
   error("a = []\nb = [a]\nc = [b]\na += c\n", "cyclic lists");
   error("a = []\na += 1\n", "not iterable");
