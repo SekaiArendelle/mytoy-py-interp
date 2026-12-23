@@ -27,15 +27,32 @@ struct Value;
 struct Environment;
 struct Function;
 using List = std::shared_ptr<std::vector<Value>>;
+using Tuple = std::shared_ptr<std::vector<Value> const>;
 enum class Builtin { print, len, range };
 struct Value {
     using Data =
         std::variant<std::monostate, bool, std::int64_t, double, std::string, List, Builtin,
-                     std::shared_ptr<Function>, Range>;
+                     std::shared_ptr<Function>, Range, Tuple>;
     Data data;
     Value() = default;
     template <class T> explicit Value(T value) : data(std::move(value)) {}
 };
+
+// Non-owning, read-only access shared by mutable lists and immutable tuples.
+inline std::vector<Value> const *sequence_items(Value const &value) {
+    if (auto list = std::get_if<List>(&value.data))
+        return list->get();
+    if (auto tuple = std::get_if<Tuple>(&value.data))
+        return tuple->get();
+    return nullptr;
+}
+
+// Freeze newly built tuple storage without retaining a mutable alias.
+inline Value sequence_result(List items, bool tuple) {
+    if (tuple)
+        return Value(Tuple(std::move(items)));
+    return Value(std::move(items));
+}
 
 [[noreturn]] inline void fail(Token const &token, std::string const &message) {
     throw std::runtime_error(std::to_string(token.line) + ":" + std::to_string(token.column) +
@@ -55,7 +72,8 @@ inline bool truth(Value const &value) {
     case 4:
         return !std::get<std::string>(value.data).empty();
     case 5:
-        return !std::get<List>(value.data)->empty();
+    case 9:
+        return !sequence_items(value)->empty();
     case 8: {
         auto const &range = std::get<Range>(value.data);
         return range.size() != 0;
@@ -168,16 +186,20 @@ inline std::string display(Value const &value, bool repr) {
     }
     case 4:
         return repr ? quote(std::get<std::string>(value.data)) : std::get<std::string>(value.data);
-    case 5: {
-        std::string text = "[";
+    case 5:
+    case 9: {
+        bool tuple = std::holds_alternative<Tuple>(value.data);
+        std::string text = tuple ? "(" : "[";
         bool first = true;
-        for (auto const &item : *std::get<List>(value.data)) {
+        for (auto const &item : *sequence_items(value)) {
             if (!first)
                 text += ", ";
             first = false;
             text += display(item, true);
         }
-        return text + "]";
+        if (tuple && sequence_items(value)->size() == 1)
+            text += ",";
+        return text + (tuple ? ")" : "]");
     }
     default:
         if (auto builtin = std::get_if<Builtin>(&value.data)) {
@@ -254,12 +276,12 @@ inline bool equal(Value const &a, Value const &b, Token const &token) {
         return numeric_compare(a, b, token) == 0;
     if (a.data.index() != b.data.index())
         return false;
-    if (auto x = std::get_if<List>(&a.data)) {
-        auto const &y = *std::get<List>(b.data);
-        if ((*x)->size() != y.size())
+    if (auto x = sequence_items(a)) {
+        auto const &y = *sequence_items(b);
+        if (x->size() != y.size())
             return false;
         for (std::size_t i = 0; i < y.size(); ++i) {
-            if (!equal((**x)[i], y[i], token))
+            if (!equal((*x)[i], y[i], token))
                 return false;
         }
         return true;
@@ -273,14 +295,13 @@ inline int order(Value const &a, Value const &b, Token const &token) {
         if (auto y = std::get_if<std::string>(&b.data))
             return *x < *y ? -1 : *x > *y ? 1 : 0;
     }
-    if (auto x = std::get_if<List>(&a.data)) {
-        if (auto y = std::get_if<List>(&b.data)) {
-            for (std::size_t i = 0; i < (*x)->size() && i < (*y)->size(); ++i) {
-                if (!equal((**x)[i], (**y)[i], token))
-                    return order((**x)[i], (**y)[i], token);
-            }
-            return (*x)->size()<(*y)->size() ? -1 : (*x)->size()>(*y)->size() ? 1 : 0;
+    if (auto x = sequence_items(a); x && a.data.index() == b.data.index()) {
+        auto y = sequence_items(b);
+        for (std::size_t i = 0; i < x->size() && i < y->size(); ++i) {
+            if (!equal((*x)[i], (*y)[i], token))
+                return order((*x)[i], (*y)[i], token);
         }
+        return x->size() < y->size() ? -1 : x->size() > y->size() ? 1 : 0;
     }
     fail(token, "values cannot be ordered");
 }
@@ -295,8 +316,8 @@ inline bool comparison(std::string const &op, Value const &a, Value const &b, To
     }
     if (op == "in" || op == "not in") {
         bool found = false;
-        if (auto list = std::get_if<List>(&b.data)) {
-            for (auto const &item : **list)
+        if (auto items = sequence_items(b)) {
+            for (auto const &item : *items)
                 if (equal(a, item, token)) {
                     found = true;
                     break;
@@ -347,17 +368,18 @@ inline Value repeat(Value const &sequence, std::int64_t count, Token const &toke
             result += *text;
         return Value(std::move(result));
     }
-    if (auto list = std::get_if<List>(&sequence.data)) {
+    if (auto items = sequence_items(sequence)) {
         auto result = std::make_shared<std::vector<Value>>();
-        if (!(*list)->empty() &&
-            static_cast<std::uint64_t>(count) > result->max_size() / (*list)->size())
-            fail(token, "repeated list is too large");
-        if ((*list)->empty())
-            return Value(result);
-        result->reserve((*list)->size() * static_cast<std::size_t>(count));
+        bool tuple = std::holds_alternative<Tuple>(sequence.data);
+        if (!items->empty() &&
+            static_cast<std::uint64_t>(count) > result->max_size() / items->size())
+            fail(token, "repeated sequence is too large");
+        if (items->empty())
+            return sequence_result(std::move(result), tuple);
+        result->reserve(items->size() * static_cast<std::size_t>(count));
         for (std::int64_t i = 0; i < count; ++i)
-            result->insert(result->end(), (*list)->begin(), (*list)->end());
-        return Value(result);
+            result->insert(result->end(), items->begin(), items->end());
+        return sequence_result(std::move(result), tuple);
     }
     fail(token, "invalid operands for repetition");
 }
@@ -367,18 +389,19 @@ inline Value binary(std::string const &op, Value const &a, Value const &b, Token
             if (auto y = std::get_if<std::string>(&b.data))
                 return Value(*x + *y);
         }
-        if (auto x = std::get_if<List>(&a.data)) {
-            if (auto y = std::get_if<List>(&b.data)) {
-                auto result = std::make_shared<std::vector<Value>>(**x);
-                result->insert(result->end(), (*y)->begin(), (*y)->end());
-                return Value(result);
-            }
+        if (auto x = sequence_items(a); x && a.data.index() == b.data.index()) {
+            auto y = sequence_items(b);
+            auto result = std::make_shared<std::vector<Value>>(*x);
+            if (y->size() > result->max_size() - result->size())
+                fail(token, "concatenated sequence is too large");
+            result->insert(result->end(), y->begin(), y->end());
+            return sequence_result(std::move(result), std::holds_alternative<Tuple>(a.data));
         }
     }
     if (op == "*") {
-        if ((a.data.index() == 4 || a.data.index() == 5) && integral(b))
+        if ((a.data.index() == 4 || sequence_items(a)) && integral(b))
             return repeat(a, integer(b, token), token);
-        if ((b.data.index() == 4 || b.data.index() == 5) && integral(a))
+        if ((b.data.index() == 4 || sequence_items(b)) && integral(a))
             return repeat(b, integer(a, token), token);
     }
     if (!numeric(a) || !numeric(b))
@@ -785,8 +808,8 @@ class Interpreter {
   }
 
   std::vector<Value> iterable(Value const &value, Token const &token) {
-    if (auto list = std::get_if<List>(&value.data))
-      return **list;
+    if (auto items = sequence_items(value))
+      return *items;
     if (auto text = std::get_if<std::string>(&value.data)) {
       std::vector<Value> result;
       auto offsets = string_offsets(*text);
@@ -827,7 +850,7 @@ class Interpreter {
       return number(token);
     if (kind == "string")
       return string_literal(token);
-    if (kind == "list") {
+    if (kind == "list" || kind == "tuple") {
       auto result = std::make_shared<std::vector<Value>>();
       for (auto const &item : children) {
         if (item.kind == "unpack") {
@@ -839,7 +862,7 @@ class Interpreter {
           result->push_back(eval(item));
         }
       }
-      return Value(result);
+      return sequence_result(std::move(result), kind == "tuple");
     }
     if (kind == "listcomp") {
       if (children.size() < 2 || (children[0].kind == "unpack" &&
@@ -850,17 +873,17 @@ class Interpreter {
         std::uint64_t index = 0;
 
         Cursor(Value value, Token const &token) : source(std::move(value)) {
-          if (!std::holds_alternative<List>(source.data) &&
+          if (!sequence_items(source) &&
               !std::holds_alternative<Range>(source.data) &&
               !std::holds_alternative<std::string>(source.data))
             fail(token, "value is not iterable");
         }
 
         bool next(Value &value) {
-          if (auto list = std::get_if<List>(&source.data)) {
-            if (index >= (*list)->size())
+          if (auto items = sequence_items(source)) {
+            if (index >= items->size())
               return false;
-            value = (**list)[static_cast<std::size_t>(index++)];
+            value = (*items)[static_cast<std::size_t>(index++)];
             return true;
           }
           if (auto range = std::get_if<Range>(&source.data)) {
@@ -984,18 +1007,18 @@ class Interpreter {
       auto start = children.at(1).kind == "missing" ? Value{} : eval(children[1]);
       auto stop = children.at(2).kind == "missing" ? Value{} : eval(children[2]);
       auto step = children.at(3).kind == "missing" ? Value{} : eval(children[3]);
-      if (auto list = std::get_if<List>(&object.data)) {
-        auto plan = slice_plan((*list)->size(), start, stop, step, token);
+      if (auto items = sequence_items(object)) {
+        auto plan = slice_plan(items->size(), start, stop, step, token);
         auto result = std::make_shared<std::vector<Value>>();
         result->reserve(plan.count);
         for (auto remaining = plan.count; remaining != 0; --remaining) {
-          result->push_back((**list)[plan.position]);
+          result->push_back((*items)[plan.position]);
           // Only advance when another valid position exists; even INT64_MIN
           // strides cannot overflow or underflow the position this way.
           if (remaining > 1)
             plan.advance();
         }
-        return Value(std::move(result));
+        return sequence_result(std::move(result), std::holds_alternative<Tuple>(object.data));
       }
       if (auto text = std::get_if<std::string>(&object.data)) {
         auto offsets = string_offsets(*text);
@@ -1014,16 +1037,16 @@ class Interpreter {
     if (kind == "index") {
       auto object = eval(children.at(0));
       auto index = integer(eval(children.at(1)), token);
-      if (auto list = std::get_if<List>(&object.data)) {
-        auto size = (*list)->size();
+      if (auto items = sequence_items(object)) {
+        auto size = items->size();
         if (index < 0) {
           if (static_cast<std::uint64_t>(-(index + 1)) >= size)
             fail(token, "index out of range");
-          return (**list)[size - static_cast<std::size_t>(-(index + 1)) - 1];
+          return (*items)[size - static_cast<std::size_t>(-(index + 1)) - 1];
         }
         if (static_cast<std::uint64_t>(index) >= size)
           fail(token, "index out of range");
-        return (**list)[static_cast<std::size_t>(index)];
+        return (*items)[static_cast<std::size_t>(index)];
       }
       if (auto text = std::get_if<std::string>(&object.data)) {
         auto offsets = string_offsets(*text);
@@ -1091,8 +1114,8 @@ class Interpreter {
         return Value(static_cast<std::int64_t>(count));
       }
       std::size_t size;
-      if (auto list = std::get_if<List>(&args[0].data))
-        size = (*list)->size();
+      if (auto items = sequence_items(args[0]))
+        size = items->size();
       else if (auto text = std::get_if<std::string>(&args[0].data))
         size = string_offsets(*text).size() - 1;
       else
@@ -1143,21 +1166,21 @@ class Interpreter {
       if (auto list = std::get_if<List>(&left.data); list && op == "+") {
         auto values = iterable(right, token);
         // Reject direct and indirect cycles before modifying the shared list.
-        std::vector<List> pending;
+        std::vector<std::vector<Value> const *> pending;
         for (auto const &value : values)
-          if (auto nested = std::get_if<List>(&value.data))
-            pending.push_back(*nested);
+          if (auto nested = sequence_items(value))
+            pending.push_back(nested);
         std::unordered_set<std::vector<Value> const *> visited;
         while (!pending.empty()) {
-          auto current = std::move(pending.back());
+          auto current = pending.back();
           pending.pop_back();
-          if (current == *list)
+          if (current == list->get())
             fail(token, "cyclic lists are not supported");
-          if (!visited.insert(current.get()).second)
+          if (!visited.insert(current).second)
             continue;
           for (auto const &value : *current)
-            if (auto nested = std::get_if<List>(&value.data))
-              pending.push_back(*nested);
+            if (auto nested = sequence_items(value))
+              pending.push_back(nested);
         }
         if (values.size() > (*list)->max_size() - (*list)->size())
           fail(token, "extended list is too large");
@@ -1206,9 +1229,9 @@ class Interpreter {
     } else if (node.kind == "for") {
       auto iterable = eval(children.at(1));
       bool broken = false;
-      if (auto list = std::get_if<List>(&iterable.data)) {
-        for (std::size_t i = 0; i < (*list)->size(); ++i) {
-          scope_->values.insert_or_assign(children.at(0).token.text, (**list)[i]);
+      if (auto items = sequence_items(iterable)) {
+        for (std::size_t i = 0; i < items->size(); ++i) {
+          scope_->values.insert_or_assign(children.at(0).token.text, (*items)[i]);
           auto flow = exec(children.at(2), true);
           if (flow == Flow::return_function) return flow;
           if (flow == Flow::break_loop) { broken = true; break; }
