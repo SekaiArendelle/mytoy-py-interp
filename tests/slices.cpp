@@ -23,12 +23,14 @@ void output(std::string_view source, std::string_view expected) {
     ++failures;
 }
 
-void error(std::string_view source, std::string_view message = {}) {
+void error(std::string_view source, std::string_view message = {},
+           std::string_view expected_output = {}) {
     std::ostringstream out;
     try {
         mytoy::run(source, out);
     } catch (std::runtime_error const& ex) {
-        if (std::string_view(ex.what()).find(message) != std::string_view::npos)
+        if (out.str() == expected_output &&
+            std::string_view(ex.what()).find(message) != std::string_view::npos)
             return;
         std::cerr << "Unexpected slice diagnostic: " << ex.what() << '\n';
     } catch (std::exception const& ex) {
@@ -120,6 +122,7 @@ int main() {
     error("print([][::0])\n", "zero");
     error("print(''[::False])\n", "zero");
     error("print([1][1.0:])\n");
+    error("[1][1.0:print('stop'):print('step')]\n", "", "stop\nstep\n");
     error("print([1][:1.0])\n");
     error("print([1][::1.0])\n");
     error("print('abc'['1':])\n");
