@@ -57,6 +57,42 @@ static_assert(!Range{0, 0, -1}.at(-1));
 static_assert(!Range{lo, hi, -1}.contains(0));
 static_assert(!Range{hi, lo, 1}.contains(0));
 
+static_assert(noexcept(Range{0, 1, 1}.slice_boundary(0, false)));
+static_assert(Range{0, 5, 2}.slice_boundary(3, false) == 6);
+static_assert(Range{5, 0, -2}.slice_boundary(3, false) == -1);
+static_assert(Range{0, 5, 2}.slice_boundary(0, true) == -2);
+static_assert(Range{5, 0, -2}.slice_boundary(0, true) == 7);
+static_assert(Range{0, 5, 2}.slice_boundary(3, true) == 4);
+static_assert(Range{5, 0, -2}.slice_boundary(3, true) == 1);
+// Empty ranges still map their endpoints rather than canonicalizing to zero.
+static_assert(Range{5, 0, 1}.slice_boundary(0, false) == 5);
+static_assert(Range{5, 0, 1}.slice_boundary(0, true) == 4);
+static_assert(Range{0, 5, -2}.slice_boundary(0, false) == 0);
+static_assert(Range{0, 5, -2}.slice_boundary(0, true) == 2);
+static_assert(Range{lo, hi, 1}.slice_boundary(umax, false) == hi);
+static_assert(Range{hi, lo, -1}.slice_boundary(umax, false) == lo);
+static_assert(Range{lo, hi, 1}.slice_boundary(umax, true) == hi - 1);
+static_assert(Range{hi, lo, -1}.slice_boundary(umax, true) == lo + 1);
+static_assert(Range{lo, hi, 1}.slice_boundary(0, false) == lo);
+static_assert(Range{hi, lo, -1}.slice_boundary(0, false) == hi);
+static_assert(!Range{lo, hi, 1}.slice_boundary(0, true));
+static_assert(!Range{hi, lo, -1}.slice_boundary(0, true));
+static_assert(Range{hi, hi, 1}.slice_boundary(0, true) == hi - 1);
+static_assert(Range{lo, lo, -1}.slice_boundary(0, true) == lo + 1);
+static_assert(Range{lo, lo, lo}.slice_boundary(0, true) == 0);
+static_assert(Range{-1, -1, lo}.slice_boundary(0, true) == hi);
+static_assert(!Range{0, 0, lo}.slice_boundary(0, true));
+static_assert(Range{hi, lo, lo}.slice_boundary(1, false) == -1);
+static_assert(!Range{hi, lo, lo}.slice_boundary(2, false));
+static_assert(Range{hi, lo, lo}.slice_boundary(2, true) == -1);
+static_assert(Range{lo, hi, hi}.slice_boundary(2, false) == hi - 1);
+static_assert(!Range{lo, hi, hi}.slice_boundary(3, false));
+static_assert(Range{lo, hi, hi}.slice_boundary(3, true) == hi - 1);
+static_assert(!Range{lo, hi, 2}.slice_boundary(std::uint64_t{1} << 63, false));
+static_assert(!Range{hi, lo, -2}.slice_boundary(std::uint64_t{1} << 63, false));
+static_assert(Range{lo, hi, 2}.slice_boundary(std::uint64_t{1} << 63, true) == hi - 1);
+static_assert(Range{hi, lo, -2}.slice_boundary(std::uint64_t{1} << 63, true) == lo + 1);
+
 void check(bool condition) {
     if (!condition) {
         std::cerr << "Range test failed\n";
@@ -90,6 +126,11 @@ int main() {
                     check(range.contains(value) == (found != expected.end()));
                 }
                 auto length = static_cast<std::int64_t>(expected.size());
+                for (std::uint64_t offset = 0; offset <= range.size(); ++offset) {
+                    auto position = static_cast<std::int64_t>(offset);
+                    check(range.slice_boundary(offset, false) == start + position * step);
+                    check(range.slice_boundary(offset, true) == start + (position - 1) * step);
+                }
                 for (std::int64_t index = -length - 2; index <= length + 2; ++index) {
                     auto normalized = index < 0 ? length + index : index;
                     std::optional<std::int64_t> element;

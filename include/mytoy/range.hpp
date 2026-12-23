@@ -2,6 +2,7 @@
 
 #include <bit>
 #include <cstdint>
+#include <limits>
 #include <optional>
 
 namespace mytoy::runtime_detail {
@@ -53,6 +54,26 @@ struct Range {
         auto bits = static_cast<std::uint64_t>(start) +
                     position * static_cast<std::uint64_t>(step);
         return std::bit_cast<std::int64_t>(bits);
+    }
+
+    // offset <= size(); reverse endpoints encode index + 1, including the
+    // before-first sentinel at zero. Bound the unsigned displacement before
+    // multiplying: a valid endpoint can be farther than INT64_MAX from start.
+    [[nodiscard]] constexpr std::optional<std::int64_t>
+    slice_boundary(std::uint64_t offset, bool reverse) const noexcept {
+        bool before_first = reverse && offset == 0;
+        auto magnitude = before_first ? std::uint64_t{1} : offset - (reverse ? 1 : 0);
+        bool increasing = (step > 0) != before_first;
+        auto stride = step > 0 ? static_cast<std::uint64_t>(step)
+                               : std::uint64_t{0} - static_cast<std::uint64_t>(step);
+        auto origin = static_cast<std::uint64_t>(start);
+        auto room = increasing
+                        ? static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()) - origin
+                        : origin - static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::min());
+        if (magnitude > room / stride)
+            return std::nullopt;
+        auto distance = magnitude * stride;
+        return std::bit_cast<std::int64_t>(increasing ? origin + distance : origin - distance);
     }
 
     [[nodiscard]] constexpr bool operator==(Range const &other) const noexcept {
