@@ -10,6 +10,9 @@ read-only as a syntax reference.
 
 - Indentation-based blocks, comments, numeric and string literals, booleans,
   `None`, names, lists, grouping, calls, and indexing.
+- One-dimensional list and string slices, including `items[1::2]` and `text[::-1]`.
+  List slices are shallow copies; string slices count Unicode code points.
+  Range slicing and slice assignment are not supported.
 - Arithmetic, bitwise and Boolean operators, chained comparisons, membership,
   identity tests, and conditional expressions.
 - Single-name assignment and augmented name assignment such as `total += item`.
