@@ -111,6 +111,65 @@ int main() {
            "[0, 1, 2, 3, 4] [4, 3, 2, 1, 0] [] []\n"
            "[4] [0] []\na c c\n");
 
+    // Preserve mapped endpoints, not a stop reconstructed from the slice length.
+    output("r = range(2, 12, 3)\n"
+           "print(r[:], r[::2], r[::-1], r[1:3])\n"
+           "print(r[3:1], r[1:3:-1], r[2:2:-2])\n"
+           "print(range(7, 2)[:], range(7, 2)[::-1])\n"
+           "print(range(10, -1, -3)[:], range(10, -1, -3)[::-1])\n",
+           "range(2, 14, 3) range(2, 14, 6) range(11, -1, -3) range(5, 11, 3)\n"
+           "range(11, 5, 3) range(5, 11, -3) range(8, 8, -6)\n"
+           "range(7, 7) range(6, 6, -1)\n"
+           "range(10, -2, -3) range(1, 13, 3)\n");
+
+    output("r = range(10)\n"
+           "print(r[None:None:None], r[False:True], r[True::True])\n"
+           "print(r[-100:100:3], r[100:-100:-3], r[:-1:-1])\n"
+           "print(r[::-1][1::3], r[1:9:2][::-1][1:])\n"
+           "s = r[1:9:2]\nprint([*s], len(s), s[0], s[-1], 5 in s, 6 in s)\n"
+           "print(s == range(1, 8, 2), [*range(0)[::-1]])\n",
+           "range(0, 10) range(0, 1) range(1, 10)\n"
+           "range(0, 10, 3) range(9, -1, -3) range(9, 9, -1)\n"
+           "range(8, -1, -3) range(5, -1, -2)\n"
+           "[1, 3, 5, 7] 4 1 7 True False\n"
+           "True []\n");
+
+    // These slices must remain lazy even when their length exceeds INT64_MAX.
+    output("lo = -9223372036854775808\nhi = 9223372036854775807\n"
+           "r = range(lo, hi)\ns = r[::2]\n"
+           "print(r[:], s, s[0], s[-1])\n"
+           "print(r[hi:], r[lo:hi], r[-3:])\n"
+           "print(r[-3:][::-1], [*r[-3:]])\n"
+           "print(range(hi, lo, -1)[::2])\n"
+           "print(range(5)[::hi], range(5)[::lo])\n"
+           "print(range(5)[lo:hi], range(5)[hi:lo:-1])\n",
+           "range(-9223372036854775808, 9223372036854775807) "
+           "range(-9223372036854775808, 9223372036854775807, 2) "
+           "-9223372036854775808 9223372036854775806\n"
+           "range(-1, 9223372036854775807) "
+           "range(-1, -1) range(9223372036854775804, 9223372036854775807)\n"
+           "range(9223372036854775806, 9223372036854775803, -1) "
+           "[9223372036854775804, 9223372036854775805, 9223372036854775806]\n"
+           "range(9223372036854775807, -9223372036854775808, -2)\n"
+           "range(0, 5, 9223372036854775807) range(4, -1, -9223372036854775808)\n"
+           "range(0, 5) range(4, -1, -1)\n");
+
+    error("print(range(5)[::0])\n", "zero");
+    error("print(range(0)[::False])\n", "zero");
+    error("print(range(5)[1.0:])\n");
+    error("print(range(5)[:'2'])\n");
+    error("print(range(5)[::[]])\n");
+    error("print(range(5)[:][5])\n");
+    // Start, stop, and step arithmetic is checked even for empty slices.
+    error("print(range(9223372036854775806, 9223372036854775807, 2)[1:0])\n",
+          "overflow");
+    error("print(range(9223372036854775806, 9223372036854775807, 2)[:])\n",
+          "overflow");
+    error("print(range(-9223372036854775808, 0)[::-1])\n", "overflow");
+    error("print(range(0, 1, 9223372036854775807)[::2])\n", "overflow");
+    error("print(range(0, -1, -9223372036854775808)[0:0:-1])\n", "overflow");
+    error("print(range(0, 0, 9223372036854775807)[::2])\n", "overflow");
+
     // Each expression is evaluated exactly once, from base through step.
     output("def mark(label, value):\n    print(label)\n    return value\n"
            "print(mark('base', [0, 1, 2, 3])[mark('start', 1):"

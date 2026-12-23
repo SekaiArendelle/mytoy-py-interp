@@ -687,8 +687,8 @@ struct SlicePlan {
     }
 };
 
-inline std::size_t slice_endpoint(Value const &value, std::size_t length,
-                                  bool reverse, std::size_t fallback,
+inline std::uint64_t slice_endpoint(Value const &value, std::uint64_t length,
+                                  bool reverse, std::uint64_t fallback,
                                   Token const &token) {
     if (std::holds_alternative<std::monostate>(value.data))
         return fallback;
@@ -697,32 +697,47 @@ inline std::size_t slice_endpoint(Value const &value, std::size_t length,
         auto magnitude = static_cast<std::uint64_t>(-(bound + 1)) + 1;
         if (magnitude > length)
             return 0;
-        auto position = length - static_cast<std::size_t>(magnitude);
+        auto position = length - magnitude;
         return reverse ? position + 1 : position;
     }
     if (static_cast<std::uint64_t>(bound) >= length)
         return length;
-    auto position = static_cast<std::size_t>(bound);
+    auto position = static_cast<std::uint64_t>(bound);
     return reverse ? position + 1 : position;
 }
 
-inline SlicePlan slice_plan(std::size_t length, Value const &start,
-                            Value const &stop, Value const &step,
-                            Token const &token) {
+// Reverse bounds are shifted up by one to encode the -1 sentinel unsigned.
+struct SliceBounds {
+    std::uint64_t first, last;
+    std::int64_t increment;
+};
+
+inline SliceBounds slice_bounds(std::uint64_t length, Value const &start,
+                                Value const &stop, Value const &step,
+                                Token const &token) {
     auto increment = std::holds_alternative<std::monostate>(step.data)
                          ? std::int64_t{1} : integer(step, token);
     if (increment == 0)
         fail(token, "slice step cannot be zero");
     bool reverse = increment < 0;
-    auto stride = reverse ? static_cast<std::uint64_t>(-(increment + 1)) + 1
-                          : static_cast<std::uint64_t>(increment);
     auto first = slice_endpoint(start, length, reverse, reverse ? length : 0, token);
     auto last = slice_endpoint(stop, length, reverse, reverse ? 0 : length, token);
+    return {first, last, increment};
+}
+
+inline SlicePlan slice_plan(std::size_t length, Value const &start,
+                            Value const &stop, Value const &step,
+                            Token const &token) {
+    auto [first, last, increment] = slice_bounds(length, start, stop, step, token);
+    bool reverse = increment < 0;
+    auto stride = reverse ? static_cast<std::uint64_t>(-(increment + 1)) + 1
+                          : static_cast<std::uint64_t>(increment);
     auto distance = reverse ? (first > last ? first - last : 0)
                             : (last > first ? last - first : 0);
     auto count = distance == 0 ? std::size_t{0}
                               : static_cast<std::size_t>(1 + (distance - 1) / stride);
-    return {reverse && first != 0 ? first - 1 : first, count, stride, reverse};
+    auto position = reverse && first != 0 ? first - 1 : first;
+    return {static_cast<std::size_t>(position), count, stride, reverse};
 }
 
 struct Environment {
@@ -1106,6 +1121,14 @@ class Interpreter {
       auto start = children.at(1).kind == "missing" ? Value{} : eval(children[1]);
       auto stop = children.at(2).kind == "missing" ? Value{} : eval(children[2]);
       auto step = children.at(3).kind == "missing" ? Value{} : eval(children[3]);
+      if (auto range = std::get_if<Range>(&object.data)) {
+        auto [first, last, increment] = slice_bounds(range->size(), start, stop, step, token);
+        auto begin = range->slice_boundary(first, increment < 0);
+        auto end = range->slice_boundary(last, increment < 0);
+        if (!begin || !end)
+          fail(token, "integer overflow in range slice");
+        return Value(Range{*begin, *end, multiply(range->step, increment, token)});
+      }
       if (auto items = sequence_items(object)) {
         auto plan = slice_plan(items->size(), start, stop, step, token);
         auto result = std::make_shared<std::vector<Value>>();

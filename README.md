@@ -15,7 +15,9 @@ read-only as a syntax reference.
 - One-dimensional list, tuple and string slices, including `items[1::2]` and
   `text[::-1]`. List and tuple slices retain their type and share their elements;
   string slices count Unicode code points.
-  Range slicing and slice assignment are not supported.
+  Slicing a `range` returns another `range` without materializing its elements.
+  For example, `range(10)[1:8:3]` returns `range(1, 8, 3)`. The resulting start,
+  stop and step must fit in signed 64-bit integers. Slice assignment is not supported.
 - Arithmetic, bitwise and Boolean operators, chained comparisons, membership,
   identity tests, and conditional expressions.
 - Assignment to names, including chained assignment (`a = b = []`) and augmented
