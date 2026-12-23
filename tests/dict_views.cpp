@@ -119,6 +119,80 @@ print(k == e.keys(), i == e.items(), v == v)
 )", "True True True\nTrue True True\nTrue True False False\nTrue True False\n"
     "True True False False False\nFalse False False\nFalse False True\n");
 
+    for (auto const setup : {
+             "a = {'a': 1}.keys()\nb = {'a', 'b'}\n",
+             "a = {'a': 1}.keys()\nb = {'a': 2, 'b': 3}.keys()\n",
+             "a = {'a': 1}.items()\nb = {('a', 1), ('b', 2)}\n",
+             "a = {'a': 1}.items()\nb = {'a': 1, 'b': 2}.items()\n",
+             "a = {('a', 1): 0}.keys()\nb = {'a': 1, 'b': 2}.items()\n"}) {
+        expect_output("view ordering proper subset in both directions",
+                      std::string{setup} +
+                          "print(a < b, a <= b, a > b, a >= b)\n"
+                          "print(b < a, b <= a, b > a, b >= a)\n",
+                      "True True False False\nFalse False True True\n");
+    }
+
+    for (auto const setup : {
+             "a = {}.keys()\nb = set()\n",
+             "a = {}.items()\nb = set()\n",
+             "a = {}.keys()\nb = {}.items()\n",
+             "a = {'a': 1}.keys()\nb = {'a': 2}.keys()\n",
+             "a = {'a': 1}.items()\nb = {('a', 1)}\n"}) {
+        expect_output("equal and empty view ordering in both directions",
+                      std::string{setup} +
+                          "print(a < b, a <= b, a > b, a >= b)\n"
+                          "print(b < a, b <= a, b > a, b >= a)\n",
+                      "False True False True\nFalse True False True\n");
+    }
+
+    for (auto const setup : {
+             "a = {'a': 1}.keys()\nb = {'b'}\n",
+             "a = {'a': 1}.keys()\nb = {'b': 1, 'c': 2}.keys()\n",
+             "a = {'a': 1}.items()\nb = {('a', 2)}\n",
+             "a = {'a': 1}.items()\nb = {'a': 2, 'b': 3}.items()\n"}) {
+        expect_output("incomparable view ordering in both directions",
+                      std::string{setup} +
+                          "print(a < b, a <= b, a > b, a >= b)\n"
+                          "print(b < a, b <= a, b > a, b >= a)\n",
+                      "False False False False\nFalse False False False\n");
+    }
+
+    expect_output("items ordering permits unhashable values", R"(a = {'x': [1]}.items()
+b = {'x': [1], 'y': {'z': 2}}.items()
+c = {'x': [1]}.items()
+d = {'x': [2]}.items()
+print(a < b, a <= b, a > b, a >= b)
+print(b < a, b <= a, b > a, b >= a)
+print(a < c, a <= c, a > c, a >= c)
+print(a < d, a <= d, a > d, a >= d)
+)", "True True False False\nFalse False True True\n"
+    "False True False True\nFalse False False False\n");
+
+    for (auto const op : {" < ", " <= ", " > ", " >= "}) {
+        for (auto const view : {"{}.keys()", "{}.items()"}) {
+            for (auto const other : {"{}.values()", "[]", "{}"}) {
+                expect_error("view ordering rejects non-set operand",
+                             std::string{view} + op + other + "\n");
+                expect_error("reflected view ordering rejects non-set operand",
+                             std::string{other} + op + view + "\n");
+            }
+        }
+    }
+
+    expect_output("view comparisons check size before probing", R"(i = {'x': []}.items()
+s = {('x', 0)}
+print(i < s, s > i, i <= set(), set() >= i)
+print(i >= s, s <= i, i > s)
+d = {1: 2}
+k = d.keys()
+print(set() < k < {1, 2}, [k] < [{1, 2}])
+d[2] = 3
+print(k < {1, 2}, k >= {1, 2})
+)", "False False False False\nFalse False False\nTrue True\nFalse True\n");
+    for (auto const expr : {"i <= s", "s >= i", "i == s", "s != i"})
+        expect_error("items probing set requires hashable pairs",
+                     std::string{"i = {'x': []}.items()\ns = {('x', 0)}\n"} + expr + "\n", "unhashable");
+
     expect_output("items equality permits unhashable values", R"(a = {'x': [1], 'y': {'z': 2}}
 b = {'y': {'z': 2}, 'x': [1]}
 print(a.items() == b.items(), a.items() != b.items())

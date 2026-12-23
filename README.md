@@ -71,8 +71,8 @@ read-only as a syntax reference.
   storage but shared references to the objects they contain.
 - Dictionary views stay linked to the original dictionary. They support length,
   truth testing, membership and iteration in insertion order. Items are key/value
-  tuples. Keys and items support equality with sets and each other, but not
-  ordering or set algebra yet. Values views compare by identity.
+  tuples. Keys and items support equality and subset/superset comparisons
+  with sets and each other, but not set algebra yet. Values views compare by identity.
 - Arithmetic, bitwise and Boolean operators, chained comparisons, membership,
   identity tests, and conditional expressions. `is` tracks aliases, not equality;
   the interpreter does not emulate CPython literal pooling or small-integer caching.

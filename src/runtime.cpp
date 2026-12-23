@@ -423,19 +423,33 @@ bool view_contains(DictionaryView const &view, Value const &item, Token const &t
     return false;
 }
 
-bool view_equal(DictionaryView const &view, Value const &other, Token const &token) {
-    auto n = view.owner->keys.size();
-    if (auto set = std::get_if<Set>(&other.data)) {
-        if (n != (*set)->items.size()) return false;
+bool set_like(Value const &value) {
+    return std::holds_alternative<Set>(value.data) || set_view(value);
+}
+
+std::size_t set_like_size(Value const &value) {
+    if (auto set = std::get_if<Set>(&value.data)) return (*set)->items.size();
+    return std::get<View>(value.data)->owner->keys.size();
+}
+
+// Probe in the requested direction: items views can compare unhashable values
+// directly, whereas probing a set or a keys view requires hashing the pair.
+bool contained_in(Value const &a, Value const &b, Token const &token) {
+    if (auto set = std::get_if<Set>(&a.data)) {
+        if (auto rhs = std::get_if<Set>(&b.data)) return subset(**set, **rhs, token);
+        auto const &view = *std::get<View>(b.data);
         for (auto const &item : (*set)->items)
             if (!view_contains(view, item, token)) return false;
         return true;
     }
-    if (!set_view(other)) return false;
-    auto const &rhs = *std::get<View>(other.data);
-    if (n != rhs.owner->keys.size()) return false;
-    for (std::size_t i = 0; i < n; ++i)
-        if (!view_contains(rhs, view_item(view, i), token)) return false;
+    auto const &view = *std::get<View>(a.data);
+    auto rhs = std::get_if<Set>(&b.data);
+    for (std::size_t i = 0; i < view.owner->keys.size(); ++i) {
+        auto item = view_item(view, i);
+        if (rhs) {
+            if (!set_contains(**rhs, item, item_hash(item, token), token)) return false;
+        } else if (!view_contains(*std::get<View>(b.data), item, token)) return false;
+    }
     return true;
 }
 
@@ -462,8 +476,10 @@ void merge_entries(Dictionary &target, Dictionary const &source, Token const &to
 bool equal(Value const &a, Value const &b, Token const &token) {
     if (numeric(a) && numeric(b))
         return numeric_compare(a, b, token) == 0;
-    if (set_view(a)) return view_equal(*std::get<View>(a.data), b, token);
-    if (set_view(b)) return view_equal(*std::get<View>(b.data), a, token);
+    if (set_view(a) || set_view(b)) {
+        if (!set_like(a) || !set_like(b) || set_like_size(a) != set_like_size(b)) return false;
+        return set_view(a) ? contained_in(a, b, token) : contained_in(b, a, token);
+    }
     if (a.data.index() != b.data.index())
         return false;
     if (auto x = sequence_items(a)) {
@@ -498,30 +514,7 @@ bool equal(Value const &a, Value const &b, Token const &token) {
     }
     return a.data == b.data;
 }
-int order(Value const &a, Value const &b, Token const &token) {
-    if (numeric(a) && numeric(b))
-        return numeric_compare(a, b, token);
-    if (auto set = std::get_if<Set>(&a.data); set && std::holds_alternative<Set>(b.data)) {
-        auto const &x = **set;
-        auto const &y = *std::get<Set>(b.data);
-        if (subset(x, y, token)) return x.items.size() == y.items.size() ? 0 : -1;
-        if (subset(y, x, token)) return 1;
-        return 2; // Incomparable, like NaN: all four ordering comparisons are false.
-    }
-    if (auto x = std::get_if<std::string>(&a.data)) {
-        if (auto y = std::get_if<std::string>(&b.data))
-            return *x < *y ? -1 : *x > *y ? 1 : 0;
-    }
-    if (auto x = sequence_items(a); x && a.data.index() == b.data.index()) {
-        auto y = sequence_items(b);
-        for (std::size_t i = 0; i < x->size() && i < y->size(); ++i) {
-            if (!same_item((*x)[i], (*y)[i], token))
-                return order((*x)[i], (*y)[i], token);
-        }
-        return x->size() < y->size() ? -1 : x->size() > y->size() ? 1 : 0;
-    }
-    fail(token, "values cannot be ordered");
-}
+
 bool comparison(std::string const &op, Value const &a, Value const &b, Token const &token) {
     if (op == "==")
         return equal(a, b, token);
@@ -565,7 +558,30 @@ bool comparison(std::string const &op, Value const &a, Value const &b, Token con
         }
         return op == "in" ? found : !found;
     }
-    int result = order(a, b, token);
+    if (set_like(a) && set_like(b)) {
+        bool reverse = op == ">" || op == ">=";
+        auto const &small = reverse ? b : a;
+        auto const &large = reverse ? a : b;
+        auto n = set_like_size(small), m = set_like_size(large);
+        if (n > m || (n == m && (op == "<" || op == ">"))) return false;
+        return contained_in(small, large, token);
+    }
+    int result;
+    if (numeric(a) && numeric(b)) {
+        result = numeric_compare(a, b, token);
+    } else if (auto text = std::get_if<std::string>(&a.data); text && a.data.index() == b.data.index()) {
+        auto const &other = std::get<std::string>(b.data);
+        result = *text < other ? -1 : *text > other ? 1 : 0;
+    } else if (auto x = sequence_items(a); x && a.data.index() == b.data.index()) {
+        auto y = sequence_items(b);
+        for (std::size_t i = 0; i < x->size() && i < y->size(); ++i) {
+            if (!same_item((*x)[i], (*y)[i], token))
+                return comparison(op, (*x)[i], (*y)[i], token);
+        }
+        result = x->size() < y->size() ? -1 : x->size() > y->size() ? 1 : 0;
+    } else {
+        fail(token, "values cannot be ordered");
+    }
     if (result == 2)
         return false;
     if (op == "<")
