@@ -8,6 +8,7 @@
 #include <iostream>
 #include <sstream>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 
 namespace {
@@ -106,6 +107,33 @@ xs = [9]
 print([*xs for xs in [[1], [2, 3]]])
 print(xs)
 )", "[1, 0, 2, 0]\n[]\n[1, 2, 3]\n[9]\n");
+
+    std::string deep_comprehension = "print([x";
+    for (int clause = 0; clause < 4000; ++clause) {
+        deep_comprehension += " for x in [0]";
+    }
+    deep_comprehension += "])\n";
+    expect_output("4000 consecutive clauses execute iteratively",
+                  deep_comprehension, "[0]\n");
+
+    expect_output("outer iterable uses enclosing scope", R"(y = [1, 2]
+print([y for x in y for y in [x + 10]])
+print(y)
+def collect(x):
+    return [x for x in x]
+print(collect([3, 4]))
+)", "[11, 12]\n[1, 2]\n[3, 4]\n");
+
+    expect_output("list iterator observes append through augmented assignment", R"(xs = [1, 2]
+def grow(items):
+    items += [3]
+    return True
+print([x for x in xs if x != 1 or grow(xs)])
+print(xs)
+)", "[1, 2, 3]\n[1, 2, 3]\n");
+
+    expect_error("later target is local even before its clause",
+                 "y = 9\nprint([y for x in [1] if y for y in [2]])\n");
 
     expect_error("new target does not leak",
                  "result = [item for item in [1]]\nprint(item)\n");
