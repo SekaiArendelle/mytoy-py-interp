@@ -23,13 +23,15 @@ read-only as a syntax reference.
 - Tuple and list unpacking in assignments, including swaps (`a, b = b, a`) and
   nested targets (`[key, (first, *rest)] = record`). Each level accepts at most
   one starred target, which receives a new list (at most 1,000,000 items).
-  Loop targets remain plain names.
+  The same targets work in `for` loops and list comprehensions, for example
+  `for key, *values in rows:` and `[x + y for x, y in pairs]`.
 - `assert condition` and `assert condition, message`. The message is evaluated
   only if the condition is false. A failed assertion stops the script.
 - `if`/`elif`/`else`, `while`/`else`, `for`/`else`, `break`, `continue`, and `pass`.
   For loops support lists, tuples, `range`, and UTF-8 strings (one Unicode code point
-  per iteration, not one byte or grapheme cluster).
-- List comprehensions with single-name targets, filters, and nested/dependent
+  per iteration, not one byte or grapheme cluster). A loop can use a bare tuple
+  (`for x in 1, 2:`); a comprehension requires parentheses around that tuple.
+- List comprehensions with filters and nested/dependent
   `for` clauses: `[x + y for x in range(3) for y in range(x) if y > 0]`.
   Comprehension targets do not leak into the enclosing scope.
 - Python 3.15 PEP 798 starred list comprehensions (`[*xs for xs in groups]`)
@@ -53,7 +55,7 @@ full Unicode identifier validation or normalization.
 No `global`/`nonlocal`, default or keyword arguments, variadic parameters,
 import execution, classes, exceptions, set/dict
 comprehensions, generators, async syntax, pattern matching, or f-/t-strings yet.
-Comprehension targets are plain names; PEP 798 support is limited to lists.
+PEP 798 support is limited to lists.
 There is no Python standard
 library, C API, package ecosystem, or interactive REPL. See
 [the syntax checklist](docs/grammar.md) for the broader target; unchecked items
