@@ -11,7 +11,7 @@ read-only as a syntax reference.
 - Indentation-based blocks, comments, numeric and string literals, booleans,
   `None`, names, lists, tuples, grouping, calls, and indexing.
 - Tuple displays such as `()`, `(x,)`, `(*items, last)` and `pair = x, y`.
-  `(x)` is grouping, not a singleton tuple. The `tuple()` constructor is not supported.
+  `(x)` is grouping, not a singleton tuple.
 - One-dimensional list, tuple and string slices, including `items[1::2]` and
   `text[::-1]`. List and tuple slices retain their type and share their elements;
   string slices count Unicode code points.
@@ -69,7 +69,9 @@ read-only as a syntax reference.
   `lazy import` / `lazy from ... import` via `--check` only. This does not load
   modules or implement lazy-import execution.
 - Built-ins: `print`, `len`, and `range(stop)`, `range(start, stop)`,
-  `range(start, stop, step)`.
+  `range(start, stop, step)`. `list()` and `tuple()` accept zero arguments or
+  one iterable. Both make shallow conversions; `tuple(t)` returns `t` unchanged
+  if it is already a tuple. Converting a range is limited to 1,000,000 items.
 
 ### Limitations
 
@@ -85,7 +87,7 @@ comprehensions, generators, async syntax, or pattern matching yet. The lexer
 keeps each f-string or t-string as one token, including same-quote strings and
 multiline replacement fields. `--check` does not validate the expressions
 inside those fields, and the interpreter cannot evaluate these literals yet.
-PEP 798 support is limited to lists.
+PEP 798 unpacking is supported in list and dictionary comprehensions.
 There is no Python standard
 library, C API, package ecosystem, or interactive REPL. See
 [the syntax checklist](docs/grammar.md) for the broader target; unchecked items
