@@ -20,14 +20,16 @@ struct Value;
 struct Environment;
 struct Function;
 struct Dictionary;
+struct SetStorage;
+using Set = std::shared_ptr<SetStorage>;
 using Dict = std::shared_ptr<Dictionary>;
 using List = std::shared_ptr<std::vector<Value>>;
 using Tuple = std::shared_ptr<std::vector<Value> const>;
-enum class Builtin { print, len, range, list, tuple, dict, count };
+enum class Builtin { print, len, range, list, tuple, dict, set, count };
 struct Value {
     using Data =
         std::variant<std::monostate, bool, std::int64_t, double, std::string, List, Builtin,
-                     std::shared_ptr<Function>, Range, Tuple, Dict>;
+                     std::shared_ptr<Function>, Range, Tuple, Dict, Set>;
     Data data;
     // Copies preserve identity, even for objects stored inline (including NaNs).
     // Only None, bool and the built-ins are canonical singletons.
@@ -42,6 +44,11 @@ struct Value {
         static std::atomic<std::uint64_t> next{3 + static_cast<unsigned>(Builtin::count)};
         return next.fetch_add(1, std::memory_order_relaxed);
     }
+};
+
+struct SetStorage {
+    std::vector<Value> items;
+    std::unordered_multimap<std::size_t, std::size_t> positions;
 };
 
 // Matching indices keep values aligned with keys in first-insertion order.
@@ -93,6 +100,8 @@ class Interpreter {
   std::vector<Value> iterable(Value const &value, Token const &token);
   static Value construct_dict(std::vector<Value> const &args, Keywords const &keywords,
                               Token const &token);
+  static void extend_set(SetStorage &set, Value source, Token const &token);
+  void add_set_item(SetStorage &set, Node const &item);
   void add_entry(Dictionary &dict, Node const &entry);
   Value comprehension(Node const &node);
   Value eval(Node const &node);

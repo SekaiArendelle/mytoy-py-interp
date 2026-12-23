@@ -5,6 +5,7 @@
 #include <bit>
 #include <charconv>
 #include <cmath>
+#include <functional>
 #include <limits>
 #include <ostream>
 #include <stdexcept>
@@ -24,10 +25,12 @@ std::vector<Value> const *sequence_items(Value const &value) {
     return nullptr;
 }
 
-// Dictionaries iterate over keys but do not support sequence operations.
+// Dictionaries and sets are iterable but do not support sequence operations.
 std::vector<Value> const *iteration_items(Value const &value) {
     if (auto dict = std::get_if<Dict>(&value.data))
         return &(*dict)->keys;
+    if (auto set = std::get_if<Set>(&value.data))
+        return &(*set)->items;
     return sequence_items(value);
 }
 
@@ -58,6 +61,7 @@ bool truth(Value const &value) {
     case 5:
     case 9:
     case 10:
+    case 11:
         return !iteration_items(value)->empty();
     case 8: {
         auto const &range = std::get<Range>(value.data);
@@ -174,19 +178,23 @@ std::string display(Value const &value, bool repr) {
     case 4:
         return repr ? quote(std::get<std::string>(value.data)) : std::get<std::string>(value.data);
     case 5:
-    case 9: {
+    case 9:
+    case 11: {
+        auto const &items = *iteration_items(value);
+        bool set = std::holds_alternative<Set>(value.data);
+        if (set && items.empty()) return "set()";
         bool tuple = std::holds_alternative<Tuple>(value.data);
-        std::string text = tuple ? "(" : "[";
+        std::string text = tuple ? "(" : set ? "{" : "[";
         bool first = true;
-        for (auto const &item : *sequence_items(value)) {
+        for (auto const &item : items) {
             if (!first)
                 text += ", ";
             first = false;
             text += display(item, true);
         }
-        if (tuple && sequence_items(value)->size() == 1)
+        if (tuple && items.size() == 1)
             text += ",";
-        return text + (tuple ? ")" : "]");
+        return text + (tuple ? ")" : set ? "}" : "]");
     }
     case 10: {
         auto const &dict = *std::get<Dict>(value.data);
@@ -204,6 +212,7 @@ std::string display(Value const &value, bool repr) {
             if (*builtin == Builtin::list) return "<class 'list'>";
             if (*builtin == Builtin::tuple) return "<class 'tuple'>";
             if (*builtin == Builtin::dict) return "<class 'dict'>";
+            if (*builtin == Builtin::set) return "<class 'set'>";
             return "<class 'range'>";
         }
         if (auto range = std::get_if<Range>(&value.data)) {
@@ -277,11 +286,48 @@ bool same_item(Value const &a, Value const &b, Token const &token) {
     return a.identity == b.identity || equal(a, b, token);
 }
 void validate_key(Value const &key, Token const &token) {
-    if (std::holds_alternative<List>(key.data) || std::holds_alternative<Dict>(key.data))
-        fail(token, "unhashable dictionary key");
+    if (std::holds_alternative<List>(key.data) || std::holds_alternative<Dict>(key.data) ||
+        std::holds_alternative<Set>(key.data))
+        fail(token, "unhashable key or set element");
     if (auto tuple = std::get_if<Tuple>(&key.data))
         for (auto const &item : **tuple)
             validate_key(item, token);
+}
+
+// Equal numeric types must share a bucket. Rounding collisions for large
+// integers are resolved by same_item, never by comparing the hash alone.
+std::size_t item_hash(Value const &key, Token const &token) {
+    if (numeric(key)) return std::hash<double>{}(real(key, token));
+    if (auto text = std::get_if<std::string>(&key.data)) return std::hash<std::string>{}(*text);
+    if (auto tuple = std::get_if<Tuple>(&key.data)) {
+        std::size_t hash = (*tuple)->size();
+        for (auto const &item : **tuple)
+            hash = hash * 1000003u + item_hash(item, token);
+        return hash;
+    }
+    if (auto range = std::get_if<Range>(&key.data)) {
+        auto n = range->size();
+        std::size_t hash = static_cast<std::size_t>(n);
+        if (n) hash = hash * 1000003u + static_cast<std::size_t>(range->start);
+        if (n > 1) hash = hash * 1000003u + static_cast<std::size_t>(range->step);
+        return hash;
+    }
+    validate_key(key, token);
+    return std::hash<std::uint64_t>{}(key.identity);
+}
+
+bool set_contains(SetStorage const &set, Value const &key, std::size_t hash, Token const &token) {
+    auto [it, end] = set.positions.equal_range(hash);
+    for (; it != end; ++it)
+        if (same_item(set.items[it->second], key, token)) return true;
+    return false;
+}
+
+void insert_item(SetStorage &set, Value item, Token const &token) {
+    auto hash = item_hash(item, token);
+    if (set_contains(set, item, hash, token)) return;
+    set.positions.emplace(hash, set.items.size());
+    set.items.push_back(std::move(item));
 }
 
 std::size_t key_index(Dictionary const &dict, Value const &key, Token const &token) {
@@ -315,6 +361,13 @@ bool equal(Value const &a, Value const &b, Token const &token) {
             if (!same_item((*x)[i], y[i], token))
                 return false;
         }
+        return true;
+    }
+    if (auto set = std::get_if<Set>(&a.data)) {
+        auto const &y = *std::get<Set>(b.data);
+        if ((*set)->items.size() != y.items.size()) return false;
+        for (auto const &item : (*set)->items)
+            if (!set_contains(y, item, item_hash(item, token), token)) return false;
         return true;
     }
     if (auto dict = std::get_if<Dict>(&a.data)) {
@@ -361,6 +414,10 @@ bool comparison(std::string const &op, Value const &a, Value const &b, Token con
         bool found = false;
         if (auto dict = std::get_if<Dict>(&b.data)) {
             found = key_index(**dict, a, token) != (*dict)->keys.size();
+        } else if (auto set = std::get_if<Set>(&b.data)) {
+            // A set probe is treated as a frozenset, which we cannot yet store.
+            found = !std::holds_alternative<Set>(a.data) &&
+                    set_contains(**set, a, item_hash(a, token), token);
         } else if (auto items = sequence_items(b)) {
             for (auto const &item : *items)
                 if (same_item(a, item, token)) {
@@ -861,11 +918,10 @@ void reject_cycle(Value const &object, std::vector<Value> const &values, Token c
     if (!visited.insert(current).second)
       continue;
     for (auto const &value : *current) {
-      if (auto nested = sequence_items(value))
+      if (auto nested = iteration_items(value)) {
         pending.push_back(nested);
-      else if (auto dict = std::get_if<Dict>(&value.data)) {
-        pending.push_back(&(*dict)->keys);
-        pending.push_back(&(*dict)->values);
+        if (auto dict = std::get_if<Dict>(&value.data))
+          pending.push_back(&(*dict)->values);
       } else if (auto fn = std::get_if<std::shared_ptr<Function>>(&value.data))
         pending.push_back(std::addressof((*fn)->defaults));
     }
@@ -1073,6 +1129,8 @@ Value Interpreter::lookup(Token const &token) {
     return Value(Builtin::tuple);
   if (token.text == "dict")
     return Value(Builtin::dict);
+  if (token.text == "set")
+    return Value(Builtin::set);
   fail(token, "undefined name '" + token.text + "'");
 }
 
@@ -1236,6 +1294,22 @@ std::vector<Value> Interpreter::iterable(Value const &value, Token const &token)
   fail(token, "value is not iterable");
 }
 
+void Interpreter::extend_set(SetStorage &set, Value source, Token const &token) {
+  if (auto range = std::get_if<Range>(&source.data); range && range->size() > 1'000'000)
+    fail(token, "range too large for set");
+  Cursor cursor(std::move(source), token);
+  Value item;
+  while (cursor.next(item))
+    insert_item(set, std::move(item), token);
+}
+
+void Interpreter::add_set_item(SetStorage &set, Node const &item) {
+  if (item.kind == "unpack")
+    extend_set(set, eval(item.children.at(0)), item.token);
+  else
+    insert_item(set, eval(item), item.token);
+}
+
 Value Interpreter::construct_dict(std::vector<Value> const &args, Keywords const &keywords,
                                   Token const &token) {
   if (args.size() > 1)
@@ -1309,7 +1383,10 @@ Value Interpreter::comprehension(Node const &node) {
   } guard{*this, previous};
   List result;
   Dict dict;
-  if (node.kind == "dictcomp")
+  Set set;
+  if (node.kind == "setcomp")
+    set = std::make_shared<SetStorage>();
+  else if (node.kind == "dictcomp")
     dict = std::make_shared<Dictionary>();
   else
     result = std::make_shared<std::vector<Value>>();
@@ -1338,6 +1415,8 @@ Value Interpreter::comprehension(Node const &node) {
     auto const &head = children[0];
     if (dict) {
       add_entry(*dict, head);
+    } else if (set) {
+      add_set_item(*set, head);
     } else if (head.kind == "unpack") {
       Cursor unpacked(eval(head.children[0]), head.token);
       while (unpacked.next(value))
@@ -1346,6 +1425,8 @@ Value Interpreter::comprehension(Node const &node) {
       result->push_back(eval(head));
     }
   }
+  if (set)
+    return Value(std::move(set));
   return dict ? Value(std::move(dict)) : Value(std::move(result));
 }
 
@@ -1366,6 +1447,12 @@ Value Interpreter::eval(Node const &node) {
     return number(token);
   if (kind == "string")
     return string_literal(token);
+  if (kind == "set") {
+    auto set = std::make_shared<SetStorage>();
+    for (auto const &item : children)
+      add_set_item(*set, item);
+    return Value(std::move(set));
+  }
   if (kind == "dict") {
     auto dict = std::make_shared<Dictionary>();
     for (auto const &entry : children)
@@ -1386,7 +1473,7 @@ Value Interpreter::eval(Node const &node) {
     }
     return sequence_result(std::move(result), kind == "tuple");
   }
-  if (kind == "listcomp" || kind == "dictcomp")
+  if (kind == "listcomp" || kind == "dictcomp" || kind == "setcomp")
     return comprehension(node);
   if (kind == "unary") {
     if (token.text == "-" && children.at(0).kind == "number")
@@ -1522,6 +1609,14 @@ Value Interpreter::eval(Node const &node) {
       return construct_dict(args, keywords, token);
     if (!keywords.empty())
       fail(token, "keyword arguments are not supported for this built-in");
+    if (*builtin == Builtin::set) {
+      if (args.size() > 1)
+        fail(token, "set expects at most one argument");
+      auto set = std::make_shared<SetStorage>();
+      if (!args.empty())
+        extend_set(*set, std::move(args[0]), token);
+      return Value(std::move(set));
+    }
     if (*builtin == Builtin::print) {
       for (std::size_t i = 0; i < args.size(); ++i) {
         if (i)
