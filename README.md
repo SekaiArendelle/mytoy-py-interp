@@ -19,7 +19,8 @@ read-only as a syntax reference.
   For example, `range(10)[1:8:3]` returns `range(1, 8, 3)`. The resulting start,
   stop and step must fit in signed 64-bit integers. Slice assignment is not supported.
 - Arithmetic, bitwise and Boolean operators, chained comparisons, membership,
-  identity tests, and conditional expressions.
+  identity tests, and conditional expressions. `is` tracks aliases, not equality;
+  the interpreter does not emulate CPython literal pooling or small-integer caching.
 - Assignment to names, including chained assignment (`a = b = []`) and augmented
   assignment (`total += item`). Chained assignment evaluates the right side once.
 - Tuple and list unpacking in assignments, including swaps (`a, b = b, a`) and
@@ -52,7 +53,8 @@ read-only as a syntax reference.
 ### Limitations
 
 Integers are signed 64-bit (`int64`), not arbitrary precision; integer overflow
-is an error. Floating-point behavior and other runtime details are not a promise
+is an error. Decimal float literals can round to signed zero or infinity.
+Floating-point behavior and other runtime details are not a promise
 of CPython compatibility. Unicode identifier recognition is approximate, not
 full Unicode identifier validation or normalization.
 
