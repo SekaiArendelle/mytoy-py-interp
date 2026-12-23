@@ -249,7 +249,7 @@ class Parser {
     [[nodiscard]] Node comprehension_for() {
         auto token = expect("for");
         std::vector<Node> children;
-        children.push_back(identifier("comprehension variable"));
+        children.push_back(for_target());
         (void)expect("in");
         // Bare conditionals are excluded here: 'if' begins the next filter.
         children.push_back(disjunction());
@@ -290,6 +290,48 @@ class Parser {
             return checked({"list", std::move(token), std::move(children)});
         }
         fail("expected expression (unsupported syntax or missing operand)");
+    }
+
+    [[nodiscard]] Node target_atom() {
+        if (!at("(") && !at("[")) return identifier("assignment target");
+        auto opening = take();
+        auto const list = opening.text == "[";
+        auto const closing = list ? "]" : ")";
+        if (accept(closing)) return {list ? "list" : "tuple", std::move(opening), {}};
+        auto result = target_sequence(closing, &opening, list);
+        (void)expect(closing);
+        return result;
+    }
+    [[nodiscard]] Node target_item() {
+        check_depth();
+        DepthGuard guard(recursion_depth_);
+        if (at("*")) {
+            auto token = take();
+            return checked({"unpack", std::move(token), {target_atom()}});
+        }
+        return target_atom();
+    }
+    [[nodiscard]] Node target_sequence(std::string_view closing, Token const* opening = nullptr,
+                                       bool list = false) {
+        auto first = target_item();
+        if (!list && !at(",")) {
+            if (first.kind == "unpack") fail("starred target requires a list or tuple");
+            return first;
+        }
+        auto token = opening ? *opening : current();
+        std::vector<Node> children;
+        children.push_back(std::move(first));
+        while (accept(",")) {
+            if (at(closing)) break;
+            children.push_back(target_item());
+        }
+        return checked({list ? "list" : "tuple", std::move(token), std::move(children)});
+    }
+    [[nodiscard]] Node for_target() {
+        // Parse targets separately from expressions so comparison parsing cannot consume 'in'.
+        auto result = target_sequence("in");
+        validate_assignment_target(result);
+        return result;
     }
 
     void validate_assignment_target(Node const& target) const {
@@ -480,7 +522,7 @@ class Parser {
     }
     [[nodiscard]] Node for_statement() {
         auto token = expect("for");
-        auto target = identifier("loop variable");
+        auto target = for_target();
         (void)expect("in");
         auto iterable = expression();
         Node body;

@@ -273,9 +273,56 @@ void list_comprehensions() {
              "[x for x in xs, y]", "[x for x in xs if y else z]",
              "[x for x in xs if y,]", "[x for x in xs for]",
              "[x for True in xs]", "[x for __debug__ in xs]",
-             "[x for x, y in xs]", "[x for (x) in xs]", "[x for x[0] in xs]",
+             "[x for x[0] in xs]",
              "[x for *x in xs]", "[x async for x in xs]"})
         rejects(source);
+}
+
+void for_targets() {
+    auto root = mytoy::parse("for a, [b, *c], (d,), in rows: pass\nelse: pass");
+    auto const& loop = root.children[0];
+    auto const& target = loop.children[0];
+    check(loop.kind == "for" && loop.children.size() == 4 &&
+          loop.children[1].token.text == "rows", "unpacking preserves for layout and delimiter");
+    check(target.kind == "tuple" && target.token.text == "," && target.token.column == 6 &&
+          target.children.size() == 3, "bare target tuple uses first comma location");
+    check(target.children[0].kind == "name" && target.children[0].token.text == "a" &&
+          target.children[1].kind == "list" && target.children[1].token.text == "[" &&
+          target.children[1].children[1].kind == "unpack" &&
+          target.children[1].children[1].children[0].token.text == "c" &&
+          target.children[2].kind == "tuple" && target.children[2].children.size() == 1,
+          "nested targets use assignment list tuple and unpack contract");
+
+    auto node = expression("[a for (a, [b, *c],) in rows if a in allowed for d, in c]");
+    check(node.children.size() == 3 && node.children[1].children.size() == 3 &&
+          node.children[1].children[0].kind == "tuple" &&
+          node.children[1].children[0].token.text == "(" &&
+          node.children[1].children[0].children[1].children[1].kind == "unpack" &&
+          node.children[1].children[1].token.text == "rows" &&
+          node.children[1].children[2].kind == "compare" &&
+          node.children[2].children[0].kind == "tuple" &&
+          node.children[2].children[0].children.size() == 1,
+          "comprehension targets preserve clause and filter layout");
+
+    for (auto target_text : {"x", "(x)", "((x))", "x,", "*x,", "[*x]", "(x,)",
+                             "[a, (b, *c), *d,]", "*(a, b),", "[]", "()",
+                             "a, [b,],", "[a, *[b, *c]]"}) {
+        auto const text = std::string(target_text);
+        (void)mytoy::parse("for " + text + " in rows: pass");
+        (void)expression("[0 for " + text + " in rows]");
+    }
+    for (auto target_text : {"*x", "(*x)", "a, *b, *c", "[a, *b, *c]",
+                             "[a, (b, *c, *d)]", "True", "[None]", "(__debug__,)",
+                             "x[0]", "[x[0]]", "x.y", "(x.y,)", "f()", "(1,)",
+                             "a + b", "a if b else c", "[a for a in xs]", "**x,",
+                             "a,,b", "(a b)", "[a,,]", ""}) {
+        auto const text = std::string(target_text);
+        rejects("for " + text + " in rows: pass");
+        rejects("[0 for " + text + " in rows]");
+    }
+    auto const deep = std::string(300, '[') + "x" + std::string(300, ']');
+    rejects("for " + deep + " in rows: pass");
+    rejects("[0 for " + deep + " in rows]");
 }
 
 void statements() {
@@ -610,8 +657,7 @@ void unpack_assignments() {
              "[*a + b] = xs", "[*True] = xs", "[*__debug__] = xs",
              "[a for a in xs] = xs", "[*[a for a in xs]] = xs",
              "a = [b, 1] = xs", "a = [*b, *c] = xs", "a, =",
-             "a, b += xs", "(a,) -= xs", "[a] *= xs", "[] += xs", "() += xs",
-             "for [a, b] in xs: pass", "[a for [a, b] in xs]"})
+             "a, b += xs", "(a,) -= xs", "[a] *= xs", "[] += xs", "() += xs"})
         rejects(source);
 
     // The star budget belongs to targets, not RHS or other display expressions.
@@ -644,7 +690,7 @@ void errors() {
              "while True:\n    def f(): break\n", "for x in []:\n    def f(): continue\n",
              "def f():\n    for x in []:\n        def g(): break\n",
              "for x in []: pass\nelse: continue", "for x in []: pass\nbreak",
-             "for True in []: pass", "for __debug__ in []: pass", "for x, y in []: pass",
+             "for True in []: pass", "for __debug__ in []: pass",
              "for x[0] in []: pass", "for x in: pass", "for x in []:",
              "1 += 2", "True += 2", "__debug__ += 2", "f() += 2", "x[0] += 2",
              "x +=", "x += 1 = 2", "def f(): global x", "def f(): nonlocal x",
@@ -671,6 +717,7 @@ int main() {
         tuples();
         slicing();
         list_comprehensions();
+        for_targets();
         statements();
         import_statements();
         barry_comparisons();
