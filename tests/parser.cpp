@@ -223,7 +223,12 @@ void slicing() {
                         "a[\n :\n :\n -1\n]", "a[b[:]:c[::2]:d[0]]",
                         "a[::0]", "a[True:False:None]"})
         (void)expression(source);
-    for (auto source : {"a[]", "a[:::]", "a[1:2:3:4]", "a[1,2]", "a[:,]",
+    for (auto source : {"a[1,2]", "a[1,]", "a[*xs]", "a[1, *xs, y := 3,]", "a[*xs if b else ys]"}) {
+        node = expression(source);
+        check(node.kind == "index" && node.children[1].kind == "tuple", "tuple subscript key");
+    }
+    for (auto source : {"a[,]", "a[1,,2]", "a[*]", "a[*xs:]", "a[**xs]",
+                        "a[]", "a[:::]", "a[1:2:3:4]", "a[:,]",
                         "a[1:,2]", "a[1:2,]", "a[:,:]", "a[::,]", "a[:+]",
                         "a[1:2:", "a[1:2", "a[:]=b", "a[:]+=b", "del a[:]"})
         rejects(source);

@@ -237,8 +237,15 @@ class Parser {
             } else {
                 bool bare_walrus_start = kind("name") && tokens_.at(position_ + 1).text == ":=";
                 auto start = at(":") ? Node{"missing", current(), {}}
-                                      : (bare_walrus_start ? named_expression() : expression());
-                if (!accept(":")) {
+                                      : subscript_item();
+                bool const tuple_key = at(",") || start.kind == "unpack";
+                if (tuple_key) {
+                    std::vector<Node> keys;
+                    keys.push_back(std::move(start));
+                    while (accept(",") && !at("]")) keys.push_back(subscript_item());
+                    start = checked({"tuple", token, std::move(keys)});
+                }
+                if (tuple_key || !accept(":")) {
                     (void)expect("]");
                     result = checked({"index", std::move(token), {std::move(result), std::move(start)}});
                     continue;
@@ -254,6 +261,11 @@ class Parser {
             }
         }
         return result;
+    }
+    [[nodiscard]] Node subscript_item() {
+        if (!at("*")) return named_expression();
+        auto star = take();
+        return checked({"unpack", std::move(star), {expression()}});
     }
     [[nodiscard]] Node list_item(bool allow_named = true) {
         check_depth();

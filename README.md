@@ -12,6 +12,8 @@ read-only as a syntax reference.
   `None`, names, lists, tuples, grouping, calls, and indexing.
 - Tuple displays such as `()`, `(x,)`, `(*items, last)` and `pair = x, y`.
   `(x)` is grouping, not a singleton tuple.
+  Dictionary tuple keys support comma and starred subscripts such as
+  `d[x, y]`, `d[x,]` and `d[*keys]`. Mixed slice/tuple subscripts are not supported.
 - One-dimensional list, tuple and string slices, including `items[1::2]` and
   `text[::-1]`. List and tuple slices retain their type and share their elements;
   string slices count Unicode code points.

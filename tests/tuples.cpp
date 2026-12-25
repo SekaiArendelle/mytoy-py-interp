@@ -105,6 +105,17 @@ print(a[:2] == (0, 1), a[:2] == [0, 1])
     "(0, 1, 2, 3, 4) (4, 3, 2, 1, 0) (0, 2, 4) (4, 2)\n"
     "(0, 1, 2, 3, 4) () () ()\n(4, 3, 2, 1, 0) 1 7\nTrue False\n");
 
+    expect_output("tuple subscription keys", R"(d = {}
+d[1, 2] = 7
+d[1,] = 3
+d[*[]] = 5
+keys = [1, 2]
+d[*keys] += 10
+print(d[1, 2,], d[(1,)], d[()], d[a := 1, a + 1])
+del d[1, *[2]]
+print(len(d), (1, 2) in d)
+)", "17 3 5 17\n2 False\n");
+    expect_error("sequence rejects tuple key", "print([1][0,])\n");
     expect_output("concatenation repetition and rebinding", R"(a = (1,)
 b = a
 print(a + (2, 3), () + a, a + ())
