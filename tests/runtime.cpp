@@ -44,6 +44,20 @@ void error(std::string_view source, std::string_view message = {}) {
 
 int main() {
     output("", "");
+    output(R"(print(all([]), any(()), all('abc'), any(''))
+print(all([1, 'x', [0]]), any([None, 0, '', [], {}]))
+d = {0: 1}
+print(all(d), any(d.values()), all(d.items()), any({0, 1}))
+print(all(range(9223372036854775807)), any(range(9223372036854775807)))
+f = any
+any = 0
+print(all, f, f(*[(0, 1)]), any)
+)", "True False True False\nTrue False\nFalse True True True\nFalse True\n"
+    "<built-in function all> <built-in function any> True 0\n");
+    error("all()", "one argument");
+    error("any([], [])", "one argument");
+    error("all(iterable=[])", "keyword");
+    error("any(None)", "not iterable");
     output(R"(emit = print
 emit(1, 2, 3, sep='::', end='!')
 print(*['a', 'b'], **{'sep': '', 'end': ''})

@@ -34,7 +34,7 @@ struct DictionaryView {
 using View = std::shared_ptr<DictionaryView const>;
 using List = std::shared_ptr<std::vector<Value>>;
 using Tuple = std::shared_ptr<std::vector<Value> const>;
-enum class Builtin { print, len, range, list, tuple, dict, set, count };
+enum class Builtin { print, len, range, list, tuple, dict, set, all, any, count };
 struct Value {
     using Data =
         std::variant<std::monostate, bool, std::int64_t, double, std::string, List, Builtin,

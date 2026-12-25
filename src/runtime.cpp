@@ -226,6 +226,8 @@ std::string display(Value const &value, bool repr) {
     default:
         if (auto builtin = std::get_if<Builtin>(&value.data)) {
             if (*builtin == Builtin::print) return "<built-in function print>";
+            if (*builtin == Builtin::all) return "<built-in function all>";
+            if (*builtin == Builtin::any) return "<built-in function any>";
             if (*builtin == Builtin::len) return "<built-in function len>";
             if (*builtin == Builtin::list) return "<class 'list'>";
             if (*builtin == Builtin::tuple) return "<class 'tuple'>";
@@ -1508,6 +1510,10 @@ Value Interpreter::lookup(Token const &token) {
   }
   if (token.text == "print")
     return Value(Builtin::print);
+  if (token.text == "all")
+    return Value(Builtin::all);
+  if (token.text == "any")
+    return Value(Builtin::any);
   if (token.text == "len")
     return Value(Builtin::len);
   if (token.text == "range")
@@ -2260,6 +2266,18 @@ Value Interpreter::eval(Node const &node) {
     }
     if (!keywords.empty())
       fail(token, "keyword arguments are not supported for this built-in");
+    if (*builtin == Builtin::all || *builtin == Builtin::any) {
+      bool const want_all = *builtin == Builtin::all;
+      if (args.size() != 1)
+        fail(token, want_all ? "all expects one argument" : "any expects one argument");
+      Cursor cursor(std::move(args.front()), token);
+      Value item;
+      while (cursor.next(item)) {
+        if (truth(item) != want_all)
+          return Value(!want_all);
+      }
+      return Value(want_all);
+    }
     if (*builtin == Builtin::set) {
       if (args.size() > 1)
         fail(token, "set expects at most one argument");
