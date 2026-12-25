@@ -230,7 +230,7 @@ void slicing() {
     for (auto source : {"a[,]", "a[1,,2]", "a[*]", "a[*xs:]", "a[**xs]",
                         "a[]", "a[:::]", "a[1:2:3:4]", "a[:,]",
                         "a[1:,2]", "a[1:2,]", "a[:,:]", "a[::,]", "a[:+]",
-                        "a[1:2:", "a[1:2", "a[:]=b", "a[:]+=b", "del a[:]"})
+                        "a[1:2:", "a[1:2", "a[:]=b", "a[:]+=b"})
         rejects(source);
 }
 
@@ -354,6 +354,8 @@ void statements() {
           assign.children[0].kind == "name" && assign.children[1].kind == "number", "assignment shape");
     check(root.children[2].kind == "expr" && root.children[3].kind == "pass", "simple statement shapes");
 
+    root = mytoy::parse("del x[:]\n");
+    check(root.children[0].children[0].kind == "slice", "delete slice target");
     root = mytoy::parse("del (a, [b, (c, d)]), items[0], ()\n");
     auto const& deletion = root.children[0];
     check(deletion.kind == "del" && deletion.children.size() == 5 &&
@@ -1156,7 +1158,7 @@ void errors() {
              "for x[:] in []: pass", "for x in: pass", "for x in []:",
              "1 += 2", "True += 2", "__debug__ += 2", "f() += 2", "x[:] += 2",
              "x +=", "x += 1 = 2", "def f(): nonlocal x",
-             "try: pass", "raise x", "del x[:]", "del x.attr",
+             "try: pass", "raise x", "del x.attr",
              "del True", "del False", "del None", "del __debug__",
              "del (True)", "del (None)", "del [a, *b]", "del (a, b + 1)",
              "del [f()]", "del [x for x in xs]",

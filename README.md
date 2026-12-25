@@ -87,7 +87,7 @@ read-only as a syntax reference.
   Chained assignment evaluates the right side once. Augmented assignment
   evaluates the container and key once, before the right side. `del` removes names,
   list items by index, and dictionary entries by key. Nested tuple/list delete targets
-  are supported; deleting slices and attributes is not. Mutations that create cyclic
+  and list slice deletion (including negative strides) are supported. Mutations that create cyclic
   lists or dictionaries are rejected.
 - Tuple and list unpacking in assignments, including swaps (`a, b = b, a`) and
   nested targets (`[key, (first, *rest)] = record`). Each level accepts at most
@@ -145,7 +145,7 @@ full Unicode identifier validation or normalization.
 
 No keyword arguments to built-ins other than `dict` and `dict.update`,
 import execution, classes, exceptions, generators, async syntax, or pattern matching yet. `del` does
-not support slices or attributes. The lexer
+not support attributes. The lexer
 keeps each f-string or t-string as one token, including same-quote strings and
 multiline replacement fields. `--check` does not validate the expressions
 inside those fields, and the interpreter cannot evaluate these literals yet.

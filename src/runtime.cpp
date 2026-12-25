@@ -1989,6 +1989,15 @@ Value Interpreter::comprehension(Node const &node) {
   return dict ? Value(std::move(dict)) : Value(std::move(result));
 }
 
+Interpreter::SliceOperands Interpreter::eval_slice_operands(Node const &node) {
+  auto bound = [&](Node const &part) {
+    return part.kind == "missing" ? Value{} : eval(part);
+  };
+  auto const &parts = node.children;
+  // Evaluate all operands left to right before validating the bounds.
+  return {eval(parts.at(0)), bound(parts.at(1)), bound(parts.at(2)), bound(parts.at(3))};
+}
+
 Value Interpreter::eval(Node const &node) {
   auto const &token = node.token;
   auto const &children = node.children;
@@ -2087,11 +2096,7 @@ Value Interpreter::eval(Node const &node) {
     return value;
   }
   if (kind == "slice") {
-    auto object = eval(children.at(0));
-    // Evaluate every supplied expression before validating slice components.
-    auto start = children.at(1).kind == "missing" ? Value{} : eval(children[1]);
-    auto stop = children.at(2).kind == "missing" ? Value{} : eval(children[2]);
-    auto step = children.at(3).kind == "missing" ? Value{} : eval(children[3]);
+    auto [object, start, stop, step] = eval_slice_operands(node);
     if (auto range = std::get_if<Range>(&object.data)) {
       auto [first, last, increment] = slice_bounds(range->size(), start, stop, step, token);
       auto begin = range->slice_boundary(first, increment < 0);
@@ -2292,6 +2297,26 @@ Flow Interpreter::exec(Node const &node, bool in_loop) {
           fail(target.token, "name '" + target.token.text + "' is not defined");
         }
         owner->values.erase(found);
+        continue;
+      }
+      if (target.kind == "slice") {
+        auto [object, start, stop, step] = eval_slice_operands(target);
+        auto list = std::get_if<List>(&object.data);
+        if (!list) fail(target.token, "object does not support slice deletion");
+        auto &items = **list;
+        auto plan = slice_plan(items.size(), start, stop, step, target.token);
+        if (!plan.count) continue;
+        // Remove in ascending index order, compacting the surviving tail once.
+        if (plan.reverse) plan.position -= (plan.count - 1) * plan.stride;
+        auto write = plan.position;
+        for (auto read = write; read < items.size(); ++read) {
+          if (plan.count && read == plan.position) {
+            if (--plan.count) plan.position += plan.stride;
+          } else {
+            items[write++] = std::move(items[read]);
+          }
+        }
+        items.resize(write);
         continue;
       }
       auto object = eval(target.children.at(0));

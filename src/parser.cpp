@@ -459,7 +459,7 @@ class Parser {
             targets.push_back(std::move(target));
             return;
         }
-        if (target.kind == "index") {
+        if (target.kind == "index" || target.kind == "slice") {
             targets.push_back(std::move(target));
             return;
         }
@@ -468,7 +468,7 @@ class Parser {
                 append_delete_targets(std::move(child), targets);
             return;
         }
-        fail("del target must be a writable name, index, list, or tuple");
+        fail("del target must be a writable name, index, slice, list, or tuple");
     }
 
     [[nodiscard]] Node simple_statement() {

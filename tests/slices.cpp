@@ -176,6 +176,29 @@ int main() {
            "mark('stop', 4):mark('step', 2)])\n",
            "base\nstart\nstop\nstep\n[1, 3]\n");
 
+    output(R"(a = list(range(10))
+b = a
+del a[8:1:-3]
+print(b)
+del [a[1:3], a[::2]]
+print(b)
+del a[9:1], a[1:9:-1]
+print(a)
+del a[::-9223372036854775808]
+print(a)
+del a[:]
+print(b)
+)", "[0, 1, 3, 4, 6, 7, 9]\n[4, 7]\n[4, 7]\n[4]\n[]\n");
+    output(R"(a = [1, 2, 3]
+def mark(label, value):
+    print(label)
+    return value
+del mark('base', a)[mark('start', 0):mark('stop', 3):mark('step', 2)]
+print(a)
+)", "base\nstart\nstop\nstep\n[2]\n");
+    error("del [1, 2][::0]\n", "zero");
+    error("del (1, 2)[:]\n", "slice deletion");
+    error("del [1, 2][1.0:]\n");
     error("print([1, 2][::0])\n", "zero");
     error("print('abc'[::0])\n", "zero");
     error("print([][::0])\n", "zero");
