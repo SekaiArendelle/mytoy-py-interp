@@ -43,6 +43,25 @@ void error(std::string_view source, std::string_view message = {}) {
 } // namespace
 
 int main() {
+    output("print(('ab'.ljust(4), 'ab'.rjust(4), 'ab'.center(4)))\n", "('ab  ', '  ab', ' ab ')\n");
+    output("print('ab'.center(5, '.'), 'abc'.center(6, '.'), ''.center(3, '+'))\n",
+           "..ab. .abc.. +++\n");
+    output("s = '\xe7\x8c\xab'\nf = s.rjust\ns = ''\nprint(f(*[3, '\xc3\xa9']), 'x'.ljust(2, '\xe7\x8c\xab'))\n",
+           "\xc3\xa9\xc3\xa9\xe7\x8c\xab x\xe7\x8c\xab\n");
+    output("s = 'ab'\nprint(s.ljust(2) is s, s.rjust(-9223372036854775808) is s, s.center(True) is s)\n",
+           "True True True\n");
+    output("c = '\xe7\x8c\xab'\ns = 'e\xcc\x81'\nprint(s.center(5, c) == c+c+s+c, c.center(4, c) == c*4, "
+           "'x'.center(4, c) == c+'x'+c+c, s.rjust(3, c) == c+s)\n", "True True True True\n");
+    error("'x'.ljust()", "one or two arguments");
+    error("'x'.rjust(3, '.', '.')", "one or two arguments");
+    error("'x'.center(width=3)", "keyword");
+    error("'x'.ljust(3.5)", "expected an integer");
+    error("'x'.rjust(0, '')", "single character");
+    error("'x'.center(3, 'ab')", "single character");
+    error("'x'.ljust(3, None)", "single character");
+    error("'x'.center(9223372036854775807, '\xe7\x8c\xab')", "padded string is too large");
+    error("[].center(3)", "no attribute");
+
     output("print([s.zfill(4) for s in ['', '1', '+1', '-1', '-', 'a+b', 'abcd', 'abcde']])\n",
            "['0000', '0001', '+001', '-001', '-000', '0a+b', 'abcd', 'abcde']\n");
     output("s = '-\xe7\x8c\xab'\nprint(s.zfill(4), len(s.zfill(4)), s.zfill(2) is s)\n",

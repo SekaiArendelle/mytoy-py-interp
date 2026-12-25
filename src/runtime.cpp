@@ -1193,6 +1193,10 @@ Value integer_ratio(Value const &receiver, Token const &token) {
   return pair_tuple(Value(static_cast<std::int64_t>(numerator)), Value(denominator));
 }
 
+bool is_alignment(std::string_view name) {
+  return name == "ljust" || name == "rjust" || name == "center";
+}
+
 Value attribute(Value receiver, Token const &token) {
   auto const &name = token.text;
   if (numeric(receiver)) {
@@ -1211,7 +1215,7 @@ Value attribute(Value receiver, Token const &token) {
   }
   bool string_method = name == "removeprefix" || name == "removesuffix" ||
                        name == "partition" || name == "rpartition" || name == "isascii" ||
-                       name == "splitlines" || name == "zfill";
+                       name == "splitlines" || name == "zfill" || is_alignment(name);
   bool list_method = name == "append" || name == "extend" || name == "pop";
   bool dict_method = name == "get" || name == "keys" || name == "values" || name == "items" ||
                      name == "pop" || name == "setdefault" || name == "update" ||
@@ -1304,9 +1308,43 @@ Value split_lines(std::string const &text, bool keepends) {
   return Value(lines);
 }
 
+Value align_string(BoundMethod const &method, std::vector<Value> const &args, Token const &token) {
+  if (args.empty() || args.size() > 2) fail(token, method.name + " expects one or two arguments");
+  auto width = integer(args[0], token);
+  std::string_view fill = " ";
+  if (args.size() == 2) {
+    auto ch = std::get_if<std::string>(&args[1].data);
+    if (!ch || string_length(*ch) != 1) fail(token, "fill character must be a single character");
+    fill = *ch;
+  }
+  auto const &text = std::get<std::string>(method.receiver.data);
+  auto length = string_length(text);
+  if (width <= length) return method.receiver;
+  auto padding = static_cast<std::uint64_t>(width - length);
+  if (padding > (text.max_size() - text.size()) / fill.size()) fail(token, "padded string is too large");
+  auto count = static_cast<std::size_t>(padding);
+  auto left = method.name == "rjust" ? count : 0;
+  if (method.name == "center") {
+    // With uneven padding, the extra character goes on the left for odd target widths.
+    left = count / 2;
+    if (count % 2 && width % 2) ++left;
+  }
+  std::string result;
+  result.reserve(text.size() + count * fill.size());
+  auto append_fill = [&](std::size_t n) {
+    if (fill.size() == 1) result.append(n, fill.front());
+    else for (std::size_t i = 0; i < n; ++i) result.append(fill);
+  };
+  append_fill(left);
+  result += text;
+  append_fill(count - left);
+  return Value(std::move(result));
+}
+
 Value call_method(BoundMethod const &method, std::vector<Value> &args, Token const &token) {
   auto const &receiver = method.receiver;
   if (auto text = std::get_if<std::string>(&receiver.data)) {
+    if (is_alignment(method.name)) return align_string(method, args, token);
     if (method.name == "isascii") {
       if (!args.empty()) fail(token, "isascii expects no arguments");
       return Value(std::ranges::all_of(*text, [](unsigned char byte) { return byte < 0x80; }));

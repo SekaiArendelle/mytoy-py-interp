@@ -45,6 +45,8 @@ read-only as a syntax reference.
   expose `numerator` and `denominator`.
 - `is_integer()` returns `True` for integers, booleans and finite floats with no fractional part.
 - Integers and booleans support `bit_length()` and `bit_count()` on the magnitude, excluding the sign.
+- String methods `ljust`, `rjust` and `center` take a width and an optional single Unicode fill
+  character (default: space), both positional only. Width counts code points, not display columns.
 - `str.zfill(width, /)` pads with ASCII zeros after an optional leading `+` or `-`, measuring
   width in Unicode code points. Strings already at least that wide are unchanged.
 - `str.splitlines(keepends=False)` recognizes Python line boundaries, including CRLF, NEL, U+2028
