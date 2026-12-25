@@ -104,6 +104,17 @@ print(check, check(*[check]) is True, check(callable) is False)
            "0 0\n0 0\n1 1\n4 1\n6 3\n63 63\n64 1\n");
     output("n = -19\nf = n.bit_count\nn = 0\nprint(callable(f), f(*[]), (-19).bit_length())\n",
            "True 3 5\n");
+    output("print([n.is_integer() for n in [0, -9223372036854775808, True, False, -0.0, -2.0, 1e100, -2.5, 1e-30]])\n",
+           "[True, True, True, True, True, True, True, False, False]\n");
+    output("print((1.0000000000000002).is_integer(), (0.9999999999999999).is_integer())\n",
+           "False False\n");
+    output("inf = 1e308 * 2.0\nprint(inf.is_integer(), (-inf).is_integer(), (inf - inf).is_integer())\n",
+           "False False False\n");
+    output("n = 0.5\nf = n.is_integer\nn = 1\nprint(callable(f), f() is False, n.is_integer() is True)\n",
+           "True True True\n");
+    error("(1.0).is_integer(0)", "no arguments");
+    error("False.is_integer(x=1)", "keyword");
+    error("'1'.is_integer()", "no attribute");
     error("(1).bit_count(2)", "no arguments");
     error("True.bit_length(x=1)", "keyword");
     error("(1.0).bit_count()", "no attribute");

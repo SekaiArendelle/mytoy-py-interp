@@ -1178,7 +1178,8 @@ Value attribute(Value receiver, Token const &token) {
   bool set_method = name == "add" || name == "remove" || name == "discard" ||
                     name == "pop" || name == "clear" || name == "copy" ||
                     is_set_relation(name) || !set_operator(name).empty();
-  if (((name == "bit_length" || name == "bit_count") && integral(receiver)) ||
+  if ((name == "is_integer" && numeric(receiver)) ||
+      ((name == "bit_length" || name == "bit_count") && integral(receiver)) ||
       (list_method && std::holds_alternative<List>(receiver.data)) ||
       (dict_method && std::holds_alternative<Dict>(receiver.data)) ||
       (name == "isdisjoint" && set_view(receiver)) ||
@@ -1234,8 +1235,13 @@ void extend_list(Value const &receiver, Value const &source, Token const &token)
 
 Value call_method(BoundMethod const &method, std::vector<Value> &args, Token const &token) {
   auto const &receiver = method.receiver;
-  if (integral(receiver)) {
+  if (numeric(receiver)) {
     if (!args.empty()) fail(token, method.name + " expects no arguments");
+    if (method.name == "is_integer") {
+      if (integral(receiver)) return Value(true);
+      auto x = std::get<double>(receiver.data);
+      return Value(std::isfinite(x) && std::trunc(x) == x);
+    }
     auto magnitude = unsigned_magnitude(integer(receiver, token));
     if (method.name == "bit_length") return Value(static_cast<std::int64_t>(std::bit_width(magnitude)));
     if (method.name == "bit_count") return Value(static_cast<std::int64_t>(std::popcount(magnitude)));

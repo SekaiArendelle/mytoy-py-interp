@@ -38,6 +38,7 @@ read-only as a syntax reference.
   large ranges without building a set of all the integers.
   Changing set size during iteration raises an error on the next step.
   `frozenset` is not implemented.
+- `is_integer()` returns `True` for integers, booleans and finite floats with no fractional part.
 - Integers and booleans support `bit_length()` and `bit_count()` on the magnitude, excluding the sign.
 - Bound methods: `append(value)`, `extend(iterable)` and `pop([index])` on lists,
   `get(key[, default])`, `setdefault(key[, default])`, `pop(key[, default])`,
