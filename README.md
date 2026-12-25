@@ -133,6 +133,7 @@ read-only as a syntax reference.
 - Syntax checking of `import`, `from ... import`, and Python 3.15
   `lazy import` / `lazy from ... import` via `--check` only. This does not load
   modules or implement lazy-import execution.
+- `pow(base, exp, mod=None)` uses `**` and accepts keyword arguments. Non-`None` moduli are not supported.
 - `divmod(x, y)` returns `(x // y, x % y)` for integers, booleans and floats.
 - `callable(obj)` recognizes user functions, built-ins and bound methods without invoking them.
 - `bin(n)`, `oct(n)` and `hex(n)` format integers and booleans with a `0b`, `0o`

@@ -225,6 +225,7 @@ std::string display(Value const &value, bool repr) {
     }
     default:
         if (auto builtin = std::get_if<Builtin>(&value.data)) {
+            if (*builtin == Builtin::pow) return "<built-in function pow>";
             if (*builtin == Builtin::divmod) return "<built-in function divmod>";
             if (*builtin == Builtin::callable) return "<built-in function callable>";
             if (*builtin == Builtin::bin) return "<built-in function bin>";
@@ -1527,6 +1528,7 @@ Value Interpreter::lookup(Token const &token) {
   }
   if (token.text == "print")
     return Value(Builtin::print);
+  if (token.text == "pow") return Value(Builtin::pow);
   if (token.text == "divmod") return Value(Builtin::divmod);
   if (token.text == "callable") return Value(Builtin::callable);
   if (token.text == "bin") return Value(Builtin::bin);
@@ -2266,6 +2268,24 @@ Value Interpreter::eval(Node const &node) {
       Value result(std::make_shared<Dictionary>());
       apply_entries(result, args, keywords, token);
       return result;
+    }
+    if (*builtin == Builtin::pow) {
+      if (args.size() > 3) fail(token, "pow expects at most three arguments");
+      Value const *base = args.empty() ? nullptr : &args[0];
+      Value const *exp = args.size() < 2 ? nullptr : &args[1];
+      Value const *mod = args.size() < 3 ? nullptr : &args[2];
+      for (auto const &[origin, key, value] : keywords) {
+        auto const &name = std::get<std::string>(key.data);
+        if (name != "base" && name != "exp" && name != "mod")
+          fail(*origin, "pow got an unexpected keyword argument '" + name + "'");
+        auto &slot = name == "base" ? base : name == "exp" ? exp : mod;
+        if (slot) fail(*origin, "pow got multiple values for argument '" + name + "'");
+        slot = &value;
+      }
+      if (!base || !exp) fail(token, "pow requires base and exp");
+      if (mod && !std::holds_alternative<std::monostate>(mod->data))
+        fail(token, "pow only supports mod=None");
+      return binary("**", *base, *exp, token);
     }
     if (*builtin == Builtin::str) {
       if (args.size() > 1)

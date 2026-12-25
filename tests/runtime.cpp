@@ -44,6 +44,21 @@ void error(std::string_view source, std::string_view message = {}) {
 
 int main() {
     output("", "");
+    output("print(pow(2, 10), pow(-2, 3), pow(True, False), pow(0, 0))\n", "1024 -8 1 1\n");
+    output("print(pow(2, -3), pow(9.0, 0.5), pow(2, 3, None))\n", "0.125 3.0 8\n");
+    output("f = pow\npow = 2\nprint(f, f(exp=4, base=pow), f(3, exp=2, mod=None))\n",
+           "<built-in function pow> 16 9\n");
+    output("print(pow(*[2], **{'exp': 5, 'mod': None}))\n", "32\n");
+    error("pow(0, -1)", "negative power");
+    error("pow(2, 63)", "integer overflow");
+    error("pow('2', 3)", "invalid operands");
+    error("pow(exp=3)", "requires");
+    error("pow(2)", "requires");
+    error("pow(2, 3, None, 4)", "at most");
+    error("pow(2, base=3, exp=4)", "multiple values");
+    error("pow(2, 3, None, mod=None)", "multiple values");
+    error("pow(2, exponent=3)", "unexpected keyword");
+    error("pow(2, 3, 5)", "mod=None");
     output("print(divmod(7, 3), divmod(-7, 3), divmod(7, -3), divmod(-7, -3))\n",
            "(2, 1) (-3, 2) (-3, -2) (2, -1)\n");
     output("print(divmod(True, True), divmod(-7.5, 2), divmod(6, -3.0), divmod(-0.0, 2))\n",
