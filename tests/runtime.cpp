@@ -44,6 +44,15 @@ void error(std::string_view source, std::string_view message = {}) {
 
 int main() {
     output("", "");
+    output("print(abs(-7), abs(0), abs(7), abs(True), abs(False))\n", "7 0 7 1 0\n");
+    output("print(abs(-0.0), abs(-2.5), abs(2.0), abs(-9223372036854775807))\n",
+           "0.0 2.5 2.0 9223372036854775807\n");
+    output("f = abs\nabs = -3\nprint(f, f(*[abs]))\n", "<built-in function abs> 3\n");
+    error("abs(-9223372036854775808)", "integer overflow");
+    error("abs('1')", "expects a number");
+    error("abs()", "one argument");
+    error("abs(1, 2)", "one argument");
+    error("abs(number=1)", "keyword");
     output(R"py(print(str('abc'), repr('abc'), repr(''), repr("it's"))
 print(repr('a\nb\tc\r\\\x00\x7f'))
 print(repr({'x': ('a\nb', None)}), repr(-0.0))

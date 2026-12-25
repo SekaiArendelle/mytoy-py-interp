@@ -133,6 +133,8 @@ read-only as a syntax reference.
 - Syntax checking of `import`, `from ... import`, and Python 3.15
   `lazy import` / `lazy from ... import` via `--check` only. This does not load
   modules or implement lazy-import execution.
+- `abs(number)` accepts integers, booleans (returning 0 or 1), and floats.
+  The absolute value of the minimum signed 64-bit integer raises an overflow error.
 - `repr(obj)` uses the same formatting as container elements, quoting strings and
   escaping ASCII control characters. Non-ASCII characters are emitted as-is.
 - `str()` returns an empty string. `str(object)` uses the same formatting as `print`

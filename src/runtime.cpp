@@ -225,6 +225,7 @@ std::string display(Value const &value, bool repr) {
     }
     default:
         if (auto builtin = std::get_if<Builtin>(&value.data)) {
+            if (*builtin == Builtin::absolute) return "<built-in function abs>";
             if (*builtin == Builtin::repr) return "<built-in function repr>";
             if (*builtin == Builtin::print) return "<built-in function print>";
             if (*builtin == Builtin::str) return "<class 'str'>";
@@ -1513,6 +1514,8 @@ Value Interpreter::lookup(Token const &token) {
   }
   if (token.text == "print")
     return Value(Builtin::print);
+  if (token.text == "abs")
+    return Value(Builtin::absolute);
   if (token.text == "repr")
     return Value(Builtin::repr);
   if (token.text == "str")
@@ -2291,6 +2294,17 @@ Value Interpreter::eval(Node const &node) {
     }
     if (!keywords.empty())
       fail(token, "keyword arguments are not supported for this built-in");
+    if (*builtin == Builtin::absolute) {
+      if (args.size() != 1)
+        fail(token, "abs expects one argument");
+      auto const &value = args.front();
+      if (auto number = std::get_if<double>(&value.data))
+        return Value(std::fabs(*number));
+      if (!integral(value))
+        fail(token, "abs expects a number");
+      auto number = integer(value, token);
+      return Value(number < 0 ? subtract(0, number, token) : number);
+    }
     if (*builtin == Builtin::repr) {
       if (args.size() != 1)
         fail(token, "repr expects one argument");
