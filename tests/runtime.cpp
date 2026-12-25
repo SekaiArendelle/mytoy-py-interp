@@ -44,6 +44,24 @@ void error(std::string_view source, std::string_view message = {}) {
 
 int main() {
     output("", "");
+    output("print(divmod(7, 3), divmod(-7, 3), divmod(7, -3), divmod(-7, -3))\n",
+           "(2, 1) (-3, 2) (-3, -2) (2, -1)\n");
+    output("print(divmod(True, True), divmod(-7.5, 2), divmod(6, -3.0), divmod(-0.0, 2))\n",
+           "(1, 0) (-4.0, 0.5) (-2.0, -0.0) (-0.0, 0.0)\n");
+    output("f = divmod\ndivmod = -9223372036854775808\nq, r = f(*[divmod, 3])\nprint(f, q, r)\n",
+           "<built-in function divmod> -3074457345618258603 1\n");
+    output("print(divmod(1.0, 0.1), divmod(False, True))\n", "(9.0, 0.09999999999999995) (0, 0)\n");
+    output(R"(for x, y in [(-9223372036854775808, 3), (1, -9223372036854775808), (7.5, -2), (-0.0, 2)]:
+    if repr(divmod(x, y)) != repr((x // y, x % y)):
+        print(x, y)
+)", "");
+    error("divmod(1, False)", "division by zero");
+    error("divmod(1, 0)", "division by zero");
+    error("divmod(1, -0.0)", "division by zero");
+    error("divmod(-9223372036854775808, -1)", "integer overflow");
+    error("divmod(1, '2')", "numeric");
+    error("divmod(1)", "two arguments");
+    error("divmod(1, y=2)", "keyword");
     output(R"(def f(x):
     print('called')
 print(callable(f), callable(len), callable(list), callable([].append), callable(dict.fromkeys))

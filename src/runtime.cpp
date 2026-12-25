@@ -225,6 +225,7 @@ std::string display(Value const &value, bool repr) {
     }
     default:
         if (auto builtin = std::get_if<Builtin>(&value.data)) {
+            if (*builtin == Builtin::divmod) return "<built-in function divmod>";
             if (*builtin == Builtin::callable) return "<built-in function callable>";
             if (*builtin == Builtin::bin) return "<built-in function bin>";
             if (*builtin == Builtin::oct) return "<built-in function oct>";
@@ -677,6 +678,11 @@ void unmatched_entries(SetStorage &result, DictionaryView const &a, DictionaryVi
     }
 }
 
+Value division_pair(Value quotient, Value remainder) {
+    return Value(std::make_shared<std::vector<Value> const>(
+        std::initializer_list<Value>{quotient, remainder}));
+}
+
 Value binary_without_views(std::string const &op, Value const &a, Value const &b, Token const &token) {
     if (op == "|" && std::holds_alternative<Dict>(a.data) && std::holds_alternative<Dict>(b.data)) {
         auto result = std::make_shared<Dictionary>(*std::get<Dict>(a.data));
@@ -741,7 +747,7 @@ Value binary_without_views(std::string const &op, Value const &a, Value const &b
             return Value(subtract(x, y, token));
         if (op == "*")
             return Value(multiply(x, y, token));
-        if (op == "//" || op == "%") {
+        if (op == "//" || op == "%" || op == "divmod") {
             if (y == 0)
                 fail(token, "division by zero");
             if (x == std::numeric_limits<std::int64_t>::min() && y == -1) {
@@ -754,6 +760,7 @@ Value binary_without_views(std::string const &op, Value const &a, Value const &b
                 --q;
                 r += y;
             }
+            if (op == "divmod") return division_pair(Value(q), Value(r));
             return Value(op == "//" ? q : r);
         }
         if (op == "**" && y >= 0) {
@@ -775,7 +782,7 @@ Value binary_without_views(std::string const &op, Value const &a, Value const &b
         return Value(x - y);
     if (op == "*")
         return Value(x * y);
-    if (op == "/" || op == "//" || op == "%") {
+    if (op == "/" || op == "//" || op == "%" || op == "divmod") {
         if (y == 0)
             fail(token, "division by zero");
         if (op == "/")
@@ -786,12 +793,14 @@ Value binary_without_views(std::string const &op, Value const &a, Value const &b
             remainder += y;
             quotient -= 1;
         }
-        if (op == "%")
-            return Value(remainder == 0 ? std::copysign(0.0, y) : remainder);
+        if (remainder == 0) remainder = std::copysign(0.0, y);
+        if (op == "%") return Value(remainder);
         double floored = std::floor(quotient);
         if (quotient - floored > 0.5)
             floored += 1;
-        return Value(quotient == 0 ? std::copysign(0.0, x / y) : floored);
+        if (quotient == 0) floored = std::copysign(0.0, x / y);
+        if (op == "divmod") return division_pair(Value(floored), Value(remainder));
+        return Value(floored);
     }
     if (op == "**") {
         if (x == 0 && y < 0)
@@ -1518,6 +1527,7 @@ Value Interpreter::lookup(Token const &token) {
   }
   if (token.text == "print")
     return Value(Builtin::print);
+  if (token.text == "divmod") return Value(Builtin::divmod);
   if (token.text == "callable") return Value(Builtin::callable);
   if (token.text == "bin") return Value(Builtin::bin);
   if (token.text == "oct") return Value(Builtin::oct);
@@ -2302,6 +2312,13 @@ Value Interpreter::eval(Node const &node) {
     }
     if (!keywords.empty())
       fail(token, "keyword arguments are not supported for this built-in");
+    if (*builtin == Builtin::divmod) {
+      if (args.size() != 2)
+        fail(token, "divmod expects two arguments");
+      if (!numeric(args[0]) || !numeric(args[1]))
+        fail(token, "divmod expects numeric arguments");
+      return binary_without_views("divmod", args[0], args[1], token);
+    }
     if (*builtin == Builtin::callable) {
       if (args.size() != 1)
         fail(token, "callable expects one argument");
