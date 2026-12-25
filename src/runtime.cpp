@@ -239,6 +239,7 @@ std::string display(Value const &value, bool repr) {
             if (*builtin == Builtin::hex) return "<built-in function hex>";
             if (*builtin == Builtin::chr) return "<built-in function chr>";
             if (*builtin == Builtin::ord) return "<built-in function ord>";
+            if (*builtin == Builtin::maketrans) return "<built-in function maketrans>";
             if (*builtin == Builtin::absolute) return "<built-in function abs>";
             if (*builtin == Builtin::repr) return "<built-in function repr>";
             if (*builtin == Builtin::print) return "<built-in function print>";
@@ -1228,6 +1229,9 @@ Value attribute(Value receiver, Token const &token) {
     if (name == "imag") return integral(receiver) ? Value(std::int64_t{0}) : Value(0.0);
   }
   auto builtin = std::get_if<Builtin>(&receiver.data);
+  if (name == "maketrans" && (std::holds_alternative<std::string>(receiver.data) ||
+                              (builtin && *builtin == Builtin::str)))
+    return Value(Builtin::maketrans);
   if (name == "fromkeys" && (std::holds_alternative<Dict>(receiver.data) ||
                              (builtin && *builtin == Builtin::dict))) {
     // This class method never retains the instance used to access it.
@@ -1328,6 +1332,44 @@ std::int64_t character_code(std::string_view ch, Token const &token) {
   for (std::size_t i = 1; i < ch.size(); ++i)
     code = (code << 6) | (ch[i] & 0x3f);
   return code;
+}
+
+Value make_translation_table(std::vector<Value> const &args, Token const &token) {
+  if (args.empty() || args.size() > 3) fail(token, "maketrans expects one to three arguments");
+  auto table = std::make_shared<Dictionary>();
+  if (args.size() == 1) {
+    auto source = std::get_if<Dict>(&args.front().data);
+    if (!source) fail(token, "maketrans expects a dictionary");
+    auto const &entries = **source;
+    for (std::size_t i = 0; i < entries.keys.size(); ++i) {
+      auto key = entries.keys[i];
+      if (auto text = std::get_if<std::string>(&key.data)) {
+        if (string_length(*text) != 1) fail(token, "maketrans string keys must be a single character");
+        key = Value(character_code(*text, token));
+      } else if (!integral(key)) {
+        fail(token, "maketrans keys must be integers or strings");
+      }
+      // Only translate validates replacement values, and only when used.
+      set_entry(*table, std::move(key), entries.values[i], token);
+    }
+  } else {
+    auto argument = [&](std::size_t i) -> std::string_view {
+      auto text = std::get_if<std::string>(&args[i].data);
+      if (!text) fail(token, "maketrans expects string arguments");
+      return *text;
+    };
+    auto from = argument(0), to = argument(1);
+    auto remove = args.size() == 3 ? argument(2) : std::string_view{};
+    if (string_length(from) != string_length(to)) fail(token, "maketrans strings must have equal length");
+    auto take_code = [&](std::string_view &text) {
+      auto ch = first_character(text);
+      text.remove_prefix(ch.size());
+      return Value(character_code(ch, token));
+    };
+    while (!from.empty()) set_entry(*table, take_code(from), take_code(to), token);
+    while (!remove.empty()) set_entry(*table, take_code(remove), Value{}, token);
+  }
+  return Value(std::move(table));
 }
 
 Value translate_string(std::string_view text, Value const &table, Token const &token) {
@@ -2884,6 +2926,7 @@ Value Interpreter::eval(Node const &node) {
         fail(token, "divmod expects numeric arguments");
       return binary_without_views("divmod", args[0], args[1], token);
     }
+    if (*builtin == Builtin::maketrans) return make_translation_table(args, token);
     if (*builtin == Builtin::chr) {
       if (args.size() != 1) fail(token, "chr expects one argument");
       auto code = integer(args.front(), token);

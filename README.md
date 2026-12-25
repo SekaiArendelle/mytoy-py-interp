@@ -51,6 +51,9 @@ read-only as a syntax reference.
   width in Unicode code points. Strings already at least that wide are unchanged.
 - `str.expandtabs(tabsize=8)` replaces tabs with spaces up to the next tab stop, counting Unicode
   code points. CR and LF reset the column. Nonpositive tab sizes remove tabs.
+- `str.maketrans(mapping, /)` converts single-character keys in a dictionary to ordinals.
+  `str.maketrans(source, target[, remove])` pairs equal-length strings by Unicode code point,
+  then marks characters in `remove` for deletion. Both forms are positional-only.
 - `str.translate(table, /)` indexes a dict, list, tuple, string or range by Unicode code point.
   Missing entries preserve the character; integers and strings replace it, and `None` deletes it.
 - `str.split(sep=None, maxsplit=-1)` and `str.rsplit` split from the left or right. With `None`,

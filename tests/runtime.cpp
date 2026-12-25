@@ -43,6 +43,38 @@ void error(std::string_view source, std::string_view message = {}) {
 } // namespace
 
 int main() {
+    output(R"(make = ''.maketrans
+print(make is str.maketrans, callable(make), make({}), make('', ''))
+t = make(*['aba', 'xyz', 'bd'])
+print(t, 'abcda'.translate(t))
+d = {'a': 'X', 97: 'Y', 'b': None, 'c': 65}
+t = str.maketrans(d)
+d[97] = 'changed'
+print(t, 'abc'.translate(t), t is d)
+print(make('\U0001f600x', 'a\u732b'), make('\x00', 'z', '\x00'))
+print('a\U0001f600'.translate(make({'\U0001f600': 'two', 'a': None})))
+print('q'.translate(make({'a': []})), make('ab', 'ba'))
+)", "True True {} {}\n{97: 122, 98: None, 100: None} zcz\n{97: 'Y', 98: None, 99: 65} YA False\n"
+    "{128512: 97, 120: 29483} {0: None}\ntwo\nq {97: 98, 98: 97}\n");
+    output(R"(s = '\U0010ffff\ud800'
+print(s.translate(str.maketrans(s, s)) == s, 'a'.translate(str.maketrans({97: 'X', 'a': 'Y'})))
+print('b'.translate(str.maketrans({'a': 1114112})))
+)", "True Y\nb\n");
+    error("'a'.translate(str.maketrans({'a': 1114112}))", "out of range");
+    error("str.maketrans()", "one to three");
+    error("''.maketrans('', '', '', '')", "one to three");
+    error("str.maketrans('a')", "dictionary");
+    error("str.maketrans({'': 1})", "single character");
+    error("str.maketrans({'ab': 1})", "single character");
+    error("str.maketrans({(1,): 1})", "integers or strings");
+    error("str.maketrans('ab', '\\xe9')", "equal length");
+    error("str.maketrans(1, 'a')", "string arguments");
+    error("str.maketrans('a', 1)", "string arguments");
+    error("str.maketrans('a', 'b', None)", "string arguments");
+    error("str.maketrans('a', 'b', remove='x')", "keyword");
+    error("'a'.translate(str.maketrans({'a': []}))", "integer, string or None");
+    error("[].maketrans({})", "no attribute");
+
     output(R"(s = 'abababc'
 f = s.translate
 s = ''
