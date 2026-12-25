@@ -43,6 +43,22 @@ void error(std::string_view source, std::string_view message = {}) {
 } // namespace
 
 int main() {
+    output(R"(child = [1]
+items = [child, 2, 3]
+alias = items
+clear = items.clear
+items = [4]
+print(clear(), alias, items, child)
+print(alias.clear(), alias)
+alias.append(5)
+print(alias)
+print(clear(*[]), alias)
+)", "None [] [4] [1]\nNone []\n[5]\nNone []\n");
+    output("items = [1, 2, 3]\nfor x in items:\n    print(x)\n    items.clear()\nprint(items)\n", "1\n[]\n");
+    error("[1].clear(None)", "no arguments");
+    error("[].clear(x=1)", "keyword");
+    error("().clear()", "no attribute");
+
     output(R"(nested = [1]
 items = [nested, 'middle', 3]
 alias = items
