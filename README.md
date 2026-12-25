@@ -82,6 +82,9 @@ read-only as a syntax reference.
 - Arithmetic, bitwise and Boolean operators, chained comparisons, membership,
   identity tests, and conditional expressions. `is` tracks aliases, not equality;
   the interpreter does not emulate CPython literal pooling or small-integer caching.
+- List slice assignment accepts iterables, including the destination list itself.
+  Unit-step slices can grow or shrink; extended slices require equal lengths.
+  Augmented assignments such as `a[1:3] += [4]` also work.
 - Assignment to names, list elements and dictionary entries, including chained
   assignment (`a = b = []`) and augmented assignment (`counts[key] += 1`).
   Chained assignment evaluates the right side once. Augmented assignment

@@ -1393,6 +1393,7 @@ void Interpreter::collect_target_locals(Node const &target, Environment &frame) 
 }
 
 void Interpreter::validate_assignment_target(Node const &target) {
+  if (target.kind == "slice" && target.children.size() == 4) return;
   if (target.kind == "index" && target.children.size() == 2)
     return;
   if (target.kind == "name" && target.children.empty() &&
@@ -1425,6 +1426,10 @@ void Interpreter::assign_target(Node const &target, Value const &value) {
     auto object = eval(target.children.at(0));
     auto key = eval(target.children.at(1));
     write_item(object, key, value, target.token);
+    return;
+  }
+  if (target.kind == "slice") {
+    eval_slice_operands(target).write(value, target.token);
     return;
   }
   auto const &targets = target.children;
@@ -1998,6 +2003,72 @@ Interpreter::SliceOperands Interpreter::eval_slice_operands(Node const &node) {
   return {eval(parts.at(0)), bound(parts.at(1)), bound(parts.at(2)), bound(parts.at(3))};
 }
 
+Value Interpreter::SliceOperands::read(Token const &token) const {
+  if (auto range = std::get_if<Range>(&object.data)) {
+    auto [first, last, increment] = slice_bounds(range->size(), start, stop, step, token);
+    auto begin = range->slice_boundary(first, increment < 0);
+    auto end = range->slice_boundary(last, increment < 0);
+    if (!begin || !end)
+      fail(token, "integer overflow in range slice");
+    return Value(Range{*begin, *end, multiply(range->step, increment, token)});
+  }
+  if (auto items = sequence_items(object)) {
+    auto plan = slice_plan(items->size(), start, stop, step, token);
+    auto result = std::make_shared<std::vector<Value>>();
+    result->reserve(plan.count);
+    for (auto remaining = plan.count; remaining != 0; --remaining) {
+      result->push_back((*items)[plan.position]);
+      // Only advance when another valid position exists; even INT64_MIN
+      // strides cannot overflow or underflow the position this way.
+      if (remaining > 1)
+        plan.advance();
+    }
+    return sequence_result(std::move(result), std::holds_alternative<Tuple>(object.data));
+  }
+  if (auto text = std::get_if<std::string>(&object.data)) {
+    auto offsets = string_offsets(*text);
+    auto plan = slice_plan(offsets.size() - 1, start, stop, step, token);
+    std::string result;
+    for (auto remaining = plan.count; remaining != 0; --remaining) {
+      result.append(*text, offsets[plan.position],
+                    offsets[plan.position + 1] - offsets[plan.position]);
+      if (remaining > 1)
+        plan.advance();
+    }
+    return Value(std::move(result));
+  }
+  fail(token, "value cannot be sliced");
+}
+
+void Interpreter::SliceOperands::write(Value const &source, Token const &token) const {
+  auto list = std::get_if<List>(&object.data);
+  if (!list) fail(token, "object does not support slice assignment");
+  auto &items = **list;
+  // Use the current length: an augmented assignment's RHS can resize the list.
+  auto plan = slice_plan(items.size(), start, stop, step, token);
+  if (auto range = std::get_if<Range>(&source.data); range && range->size() > 1'000'000)
+    fail(token, "range too large for slice assignment");
+  auto values = iterable(source, token); // Snapshot even when source aliases object.
+  bool extended = plan.reverse || plan.stride != 1;
+  if (extended && values.size() != plan.count)
+    fail(token, "replacement length does not match extended slice");
+  reject_cycle(object, values, token);
+  if (!extended && values.size() != plan.count) {
+    auto retained = items.size() - plan.count;
+    if (values.size() > items.max_size() - retained) fail(token, "assigned list is too large");
+    items.reserve(retained + values.size());
+    auto first = items.begin() + plan.position;
+    items.erase(first, first + plan.count);
+    items.insert(items.begin() + plan.position, std::make_move_iterator(values.begin()),
+                 std::make_move_iterator(values.end()));
+    return;
+  }
+  for (auto &value : values) {
+    items[plan.position] = std::move(value);
+    if (--plan.count) plan.advance();
+  }
+}
+
 Value Interpreter::eval(Node const &node) {
   auto const &token = node.token;
   auto const &children = node.children;
@@ -2095,43 +2166,7 @@ Value Interpreter::eval(Node const &node) {
     environment->binding(name)->values.insert_or_assign(name, value);
     return value;
   }
-  if (kind == "slice") {
-    auto [object, start, stop, step] = eval_slice_operands(node);
-    if (auto range = std::get_if<Range>(&object.data)) {
-      auto [first, last, increment] = slice_bounds(range->size(), start, stop, step, token);
-      auto begin = range->slice_boundary(first, increment < 0);
-      auto end = range->slice_boundary(last, increment < 0);
-      if (!begin || !end)
-        fail(token, "integer overflow in range slice");
-      return Value(Range{*begin, *end, multiply(range->step, increment, token)});
-    }
-    if (auto items = sequence_items(object)) {
-      auto plan = slice_plan(items->size(), start, stop, step, token);
-      auto result = std::make_shared<std::vector<Value>>();
-      result->reserve(plan.count);
-      for (auto remaining = plan.count; remaining != 0; --remaining) {
-        result->push_back((*items)[plan.position]);
-        // Only advance when another valid position exists; even INT64_MIN
-        // strides cannot overflow or underflow the position this way.
-        if (remaining > 1)
-          plan.advance();
-      }
-      return sequence_result(std::move(result), std::holds_alternative<Tuple>(object.data));
-    }
-    if (auto text = std::get_if<std::string>(&object.data)) {
-      auto offsets = string_offsets(*text);
-      auto plan = slice_plan(offsets.size() - 1, start, stop, step, token);
-      std::string result;
-      for (auto remaining = plan.count; remaining != 0; --remaining) {
-        result.append(*text, offsets[plan.position],
-                      offsets[plan.position + 1] - offsets[plan.position]);
-        if (remaining > 1)
-          plan.advance();
-      }
-      return Value(std::move(result));
-    }
-    fail(token, "value cannot be sliced");
-  }
+  if (kind == "slice") return eval_slice_operands(node).read(token);
   if (kind == "index") {
     auto object = eval(children.at(0));
     auto key = eval(children.at(1));
@@ -2346,7 +2381,11 @@ Flow Interpreter::exec(Node const &node, bool in_loop) {
     auto const &target = children.at(0);
     validate_assignment_target(target);
     Value object, key, left;
-    if (target.kind == "index") {
+    SliceOperands slice;
+    if (target.kind == "slice") {
+      slice = eval_slice_operands(target);
+      left = slice.read(target.token);
+    } else if (target.kind == "index") {
       // Keep the operands, not a slot: the RHS may resize the container.
       object = eval(target.children.at(0));
       key = eval(target.children.at(1));
@@ -2387,7 +2426,9 @@ Flow Interpreter::exec(Node const &node, bool in_loop) {
     } else {
       left = binary(op, left, right, token);
     }
-    if (target.kind == "index")
+    if (target.kind == "slice")
+      slice.write(left, target.token);
+    else if (target.kind == "index")
       write_item(object, key, left, target.token);
     else
       scope_->binding(target.token.text)->values.insert_or_assign(target.token.text, std::move(left));

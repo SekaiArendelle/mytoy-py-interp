@@ -434,12 +434,12 @@ class Parser {
     }
 
     void validate_assignment_target(Node const& target) const {
-        if (target.kind == "index") return;
+        if (target.kind == "index" || target.kind == "slice") return;
         if (target.kind == "name" && !reserved(target.token.text) &&
             target.token.text != "__debug__")
             return;
         if (target.kind != "list" && target.kind != "tuple")
-            fail("assignment target must be a writable name, index, list, or tuple");
+            fail("assignment target must be a writable name, index, slice, list, or tuple");
         bool starred = false;
         for (auto const& child : target.children) {
             if (child.kind == "unpack") {
@@ -544,8 +544,8 @@ class Parser {
                             current().text == "**=" || current().text == "//=" ||
                             current().text == "@=")) {
             auto token = take();
-            if (value.kind != "name" && value.kind != "index")
-                fail("assignment target must be a writable name or index");
+            if (value.kind != "name" && value.kind != "index" && value.kind != "slice")
+                fail("assignment target must be a writable name, index or slice");
             if (value.kind == "name" &&
                 (reserved(value.token.text) || value.token.text == "__debug__"))
                 fail("assignment target must be a writable name or index");

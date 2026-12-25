@@ -214,7 +214,7 @@ print(a, rest)
     expect_error("binary target", "[a + b] = [1]\n");
     expect_error("call target", "[print()] = [1]\n");
     expect_output("index target", "a = [0]\n[a[0]] = [1]\nprint(a)\n", "[1]\n");
-    expect_error("slice target", "a = [0]\n[a[:]] = [[1]]\n");
+    expect_output("slice target", "a = [0]\n[a[:]] = [[1]]\nprint(a)\n", "[1]\n");
     expect_error("starred expression target", "[*a + b] = [1]\n");
     expect_error("starred literal target", "[*1] = [1]\n");
     expect_error("invalid later chain target", "a = [b, 1] = [1, 2]\n");

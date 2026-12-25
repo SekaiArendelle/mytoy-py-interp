@@ -129,7 +129,11 @@ class Interpreter {
   void add_set_item(SetStorage &set, Node const &item);
   void add_entry(Dictionary &dict, Node const &entry);
   Value comprehension(Node const &node);
-  struct SliceOperands { Value object, start, stop, step; };
+  struct SliceOperands {
+    Value object, start, stop, step;
+    Value read(Token const &token) const;
+    void write(Value const &source, Token const &token) const;
+  };
   SliceOperands eval_slice_operands(Node const &node);
   Value eval(Node const &node);
   Flow exec(Node const &node, bool in_loop = false);

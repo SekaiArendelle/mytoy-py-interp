@@ -176,6 +176,50 @@ int main() {
            "mark('stop', 4):mark('step', 2)])\n",
            "base\nstart\nstop\nstep\n[1, 3]\n");
 
+    output(R"(a = [0, 3, 4]
+b = a
+a[1:0] = [1, 2]
+print(b)
+a[3:4] = range(5, 8)
+print(b)
+a[1:-1] = [9]
+print(b)
+a[1:2] = a
+print(b)
+)", "[0, 1, 2, 3, 4]\n[0, 1, 2, 5, 6, 7, 4]\n[0, 9, 4]\n[0, 0, 9, 4, 4]\n");
+
+    output(R"(a = list(range(5))
+a[::-1] = a
+print(a)
+a[1::2] = [7, 8]
+print(a)
+)", "[4, 3, 2, 1, 0]\n[4, 7, 2, 8, 0]\n");
+    error("a = [1]\na[::0] = [2]\n");
+    error("a = [1, 2, 3]\na[::2] = [4]\n");
+    error("a = [1, 2]\na[::-1] = [3, 4, 5]\n");
+    error("a = []\na[:] = [a]\n");
+    error("a = [1]\na[:] = range(-9223372036854775808, 9223372036854775807)\n");
+
+    // Read the old tail, then resolve the negative bound again for writeback.
+    output(R"(a = [0, 1, 2]
+def resize():
+    a.append(3)
+    return [4]
+a[-1:] += resize()
+print(a)
+a[1:3] *= 2
+print(a)
+)", "[0, 1, 2, 2, 4]\n[0, 1, 2, 1, 2, 2, 4]\n");
+
+    output(R"(a = [0, 1, 2]
+def mark(label, value):
+    print(label)
+    return value
+mark('base', a)[mark('start', 1):mark('stop', 2):mark('step', 1)] = mark('rhs', [3])
+mark('base', a)[mark('start', 1):mark('stop', 2):mark('step', 1)] += mark('rhs', [4])
+print(a)
+)", "rhs\nbase\nstart\nstop\nstep\nbase\nstart\nstop\nstep\nrhs\n[0, 3, 4, 2]\n");
+
     output(R"(a = list(range(10))
 b = a
 del a[8:1:-3]
