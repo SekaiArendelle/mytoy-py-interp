@@ -43,6 +43,25 @@ void error(std::string_view source, std::string_view message = {}) {
 } // namespace
 
 int main() {
+    output(R"(s = 'aaaaa'
+print(s.count('aa'), s.count('aaa'), s.count('x'), s.count('aaaaaa'), s.count('aa', True, -1))
+print(s.count('', 5), s.count('', 6), s.count('', 3, 2), s.count('', 2, 2), s.count('', 0, -9))
+print(''.count(''), ''.count('a'), s.count('a', -9223372036854775808, 9223372036854775807))
+s = '\u732b\U0001f600\x00\u732b\U0001f600'
+f = s.count
+s = ''
+print(f(''), f('', -4, -1), f('\x00'), f('\u732b\U0001f600'), f(*['\u732b\U0001f600', None, -1]))
+print('e\u0301'.count('', None, None), 'ababa'.count('aba', 1), 'abc'.count('ab', 2, 1))
+)", "2 1 0 0 1\n1 0 0 1 1\n1 0 5\n6 4 1 2 1\n3 1 0\n");
+    error("''.count()", "one to three");
+    error("''.count('', 1, 2, 3)", "one to three");
+    error("''.count('', start=0)", "keyword");
+    error("'abc'.count(('a',))", "expects a string");
+    error("''.count(None, 1)", "expects a string");
+    error("''.count('', 0.0)", "expected an integer");
+    error("''.count('', None, '1')", "expected an integer");
+    error("{}.count('')", "no attribute");
+
     output(R"(s = 'ababa'
 print(s.index('aba'), s.rindex('aba'), s.index('aba', True), s.rindex('aba', None, -1))
 print(s.index('', -4, -1), s.rindex('', -4, -1), s.index('', 5), ''.rindex(''))

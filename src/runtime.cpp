@@ -1203,7 +1203,7 @@ static_assert(!join_fits(5, 2, 4));
 static_assert(!join_fits(std::numeric_limits<std::size_t>::max(), 1, std::numeric_limits<std::size_t>::max()));
 
 bool is_string_search(std::string_view name) {
-  return name == "find" || name == "rfind" || name == "index" || name == "rindex" ||
+  return name == "count" || name == "find" || name == "rfind" || name == "index" || name == "rindex" ||
          name == "startswith" || name == "endswith";
 }
 
@@ -1514,6 +1514,15 @@ Value search_string(std::string const &text, std::string const &name,
   if (name != "startswith" && name != "endswith") {
     auto pattern = std::get_if<std::string>(&args[0].data);
     if (!pattern) fail(token, name + " expects a string");
+    if (name == "count") {
+      if (!valid) return Value(std::int64_t{0});
+      if (pattern->empty()) return Value(add(string_length(window), 1, token));
+      std::int64_t count = 0;
+      for (auto pos = window.find(*pattern); pos != std::string_view::npos;
+           pos = window.find(*pattern, pos + pattern->size()))
+        count = add(count, 1, token);
+      return Value(count);
+    }
     bool reverse = name == "rfind" || name == "rindex";
     auto pos = std::string_view::npos;
     if (valid) pos = reverse ? window.rfind(*pattern) : window.find(*pattern);

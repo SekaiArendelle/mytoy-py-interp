@@ -65,6 +65,8 @@ read-only as a syntax reference.
 - String methods `partition(sep, /)` and `rpartition(sep, /)` return `(before, sep, after)` at the
   first or last match. With no match the original string is first or last respectively, and both
   other fields are empty strings. An empty separator is an error.
+- `str.count(sub[, start[, end]])` counts non-overlapping matches. An empty substring matches
+  at each Unicode code point boundary in a valid range, including both endpoints.
 - `str.find` and `str.rfind` return the first or last matching Unicode code point index in the
   original string, or `-1` if no match falls within the optional positional start and end bounds.
   `str.index` and `str.rindex` perform the same searches but report `substring not found` on a miss.
