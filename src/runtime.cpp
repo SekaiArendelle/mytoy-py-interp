@@ -1202,6 +1202,11 @@ static_assert(!join_fits(5, 6, 0));
 static_assert(!join_fits(5, 2, 4));
 static_assert(!join_fits(std::numeric_limits<std::size_t>::max(), 1, std::numeric_limits<std::size_t>::max()));
 
+bool is_string_search(std::string_view name) {
+  return name == "find" || name == "rfind" || name == "index" || name == "rindex" ||
+         name == "startswith" || name == "endswith";
+}
+
 bool is_strip_method(std::string_view name) {
   return name == "strip" || name == "lstrip" || name == "rstrip";
 }
@@ -1226,8 +1231,7 @@ Value attribute(Value receiver, Token const &token) {
     // This class method never retains the instance used to access it.
     return Value(std::make_shared<BoundMethod const>(Value(Builtin::dict), name));
   }
-  bool string_method = name == "find" || name == "rfind" ||
-                       name == "startswith" || name == "endswith" ||
+  bool string_method = is_string_search(name) ||
                        name == "removeprefix" || name == "removesuffix" ||
                        name == "partition" || name == "rpartition" || name == "isascii" || name == "isspace" ||
                        name == "splitlines" || name == "expandtabs" || name == "zfill" ||
@@ -1507,12 +1511,16 @@ Value search_string(std::string const &text, std::string const &name,
     valid = start <= end;
     if (valid) window = window.substr(offsets[start], offsets[end] - offsets[start]);
   }
-  if (name == "find" || name == "rfind") {
+  if (name != "startswith" && name != "endswith") {
     auto pattern = std::get_if<std::string>(&args[0].data);
     if (!pattern) fail(token, name + " expects a string");
-    if (!valid) return Value(std::int64_t{-1});
-    auto pos = name == "find" ? window.find(*pattern) : window.rfind(*pattern);
-    if (pos == std::string_view::npos) return Value(std::int64_t{-1});
+    bool reverse = name == "rfind" || name == "rindex";
+    auto pos = std::string_view::npos;
+    if (valid) pos = reverse ? window.rfind(*pattern) : window.find(*pattern);
+    if (pos == std::string_view::npos) {
+      if (name == "index" || name == "rindex") fail(token, "substring not found");
+      return Value(std::int64_t{-1});
+    }
     return Value(static_cast<std::int64_t>(start) + string_length(window.substr(0, pos)));
   }
   auto matches = [&](Value const &candidate) {
@@ -1528,8 +1536,7 @@ Value search_string(std::string const &text, std::string const &name,
 Value call_method(BoundMethod const &method, std::vector<Value> &args, Token const &token) {
   auto const &receiver = method.receiver;
   if (auto text = std::get_if<std::string>(&receiver.data)) {
-    if (method.name == "startswith" || method.name == "endswith" ||
-        method.name == "find" || method.name == "rfind")
+    if (is_string_search(method.name))
       return search_string(*text, method.name, args, token);
     if (is_strip_method(method.name)) return strip_string(method, args, token);
     if (is_alignment(method.name)) return align_string(method, args, token);

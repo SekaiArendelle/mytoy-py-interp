@@ -44,6 +44,30 @@ void error(std::string_view source, std::string_view message = {}) {
 
 int main() {
     output(R"(s = 'ababa'
+print(s.index('aba'), s.rindex('aba'), s.index('aba', True), s.rindex('aba', None, -1))
+print(s.index('', -4, -1), s.rindex('', -4, -1), s.index('', 5), ''.rindex(''))
+s = '\u732b\U0001f600\x00\u732b\U0001f600'
+f = s.rindex
+print(s.index('\x00'), s.index('\U0001f600', 2), s.rindex('', None, None))
+s = ''
+print(f(*['\u732b\U0001f600', -9223372036854775808, 9223372036854775807]))
+)", "0 2 2 0\n1 4 5 0\n2 4 5\n3\n");
+    error("'abc'.index('x')", "substring not found");
+    error("'abc'.rindex('x')", "substring not found");
+    error("'abc'.index('ab', 1)", "substring not found");
+    error("'abc'.rindex('bc', 0, -1)", "substring not found");
+    error("'abc'.index('', 4)", "substring not found");
+    error("'abc'.rindex('', 2, 1)", "substring not found");
+    error("''.index()", "one to three");
+    error("''.rindex('', 1, 2, 3)", "one to three");
+    error("''.index('', start=0)", "keyword");
+    error("'abc'.index(('a',))", "expects a string");
+    error("''.rindex(None, 1)", "expects a string");
+    error("''.index('', 0.0)", "expected an integer");
+    error("''.rindex('', None, '1')", "expected an integer");
+    error("1 .rindex('')", "no attribute");
+
+    output(R"(s = 'ababa'
 print(s.find('aba'), s.rfind('aba'), s.find('aba', 1), s.rfind('aba', 0, -1))
 for f in (s.find, s.rfind):
     print(f('x'), f('aba', 1, 4), f('', 5), f('', 6), f('', 2, 1), f('', 2, 2))
