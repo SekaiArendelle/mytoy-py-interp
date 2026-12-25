@@ -47,6 +47,35 @@ void expect_error(std::string_view label, std::string_view source,
 } // namespace
 
 int main() {
+    expect_output("insert clips indices and preserves aliases", R"(a = []
+put = a.insert
+alias = a
+a = [9]
+print(put(10, 2), put(0, 0), put(True, 1))
+child = []
+put(*(-1, child))
+child.append(3)
+print(alias, alias[2] is child, a)
+put(-9223372036854775808, 'left')
+put(9223372036854775807, 'right')
+print(alias)
+)", "None None None\n[0, 1, [3], 2] True [9]\n['left', 0, 1, [3], 2, 'right']\n");
+    expect_output("insert exact endpoints and repeated references", R"(a = [0]
+child = []
+a.insert(-len(a), child)
+a.insert(len(a), child)
+child.append(1)
+print(a, a[0] is a[-1])
+)", "[[1], 0, [1]] True\n");
+    expect_error("insert missing value", "[].insert(0)\n", "two arguments");
+    expect_error("insert extra value", "[].insert(0, 1, 2)\n", "two arguments");
+    expect_error("insert keyword", "[].insert(0, value=1)\n", "keyword");
+    expect_error("insert None index", "[].insert(None, 1)\n", "expected an integer");
+    expect_error("insert float index", "[].insert(1.0, 1)\n", "expected an integer");
+    expect_error("insert direct cycle", "a = []\na.insert(0, a)\n", "cyclic");
+    expect_error("insert indirect cycle", "a = []\na.insert(0, [a.insert])\n", "cyclic");
+    expect_error("tuple has no insert", "().insert(0, 1)\n", "no attribute");
+
     expect_output("append returns None and preserves aliases", R"(a = []
 alias = a
 print(a.append(1) is None, a.append(None) is None)

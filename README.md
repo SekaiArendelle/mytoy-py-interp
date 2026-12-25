@@ -82,7 +82,8 @@ read-only as a syntax reference.
   start and end bounds measured in Unicode code points.
 - Strings support `removeprefix(prefix, /)` and `removesuffix(suffix, /)`. Each removes one exact
   match at the corresponding end, leaving the string unchanged for an empty or unmatched argument.
-- Bound methods: `append(value)`, `extend(iterable)`, `clear()`, `copy()`, `reverse()` and `pop([index])` on lists,
+- Bound methods: `append(value)`, `extend(iterable)`, `insert(index, value)`,
+  `clear()`, `copy()`, `reverse()` and `pop([index])` on lists,
   `get(key[, default])`, `setdefault(key[, default])`, `pop(key[, default])`,
   `popitem()`, `clear()`, `copy()`, `update()`, `keys()`, `values()` and `items()`
   on dictionaries, and `add(value)` plus the set methods above. List extension
@@ -90,6 +91,8 @@ read-only as a syntax reference.
   index, `list.pop()` removes and returns the last item. `list.clear()` removes all items
   and `list.reverse()` reverses their order. Both modify the list in place and return `None`.
   `list.copy()` returns a shallow copy, equivalent to `items[:]`.
+  `list.insert(index, value, /)` inserts before the given position and returns `None`.
+  Negative indices count from the end; out-of-range positions clip to either end.
   Except for `dict.update`, methods accept positional arguments only. Saving a method, e.g.
   `push = items.append`, keeps it bound to the original container.
   Assigning to attributes is not supported.

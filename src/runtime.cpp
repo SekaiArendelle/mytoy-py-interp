@@ -1048,12 +1048,7 @@ struct SlicePlan {
     }
 };
 
-std::uint64_t slice_endpoint(Value const &value, std::uint64_t length,
-                                  bool reverse, std::uint64_t fallback,
-                                  Token const &token) {
-    if (std::holds_alternative<std::monostate>(value.data))
-        return fallback;
-    auto bound = integer(value, token);
+std::uint64_t clipped_index(std::int64_t bound, std::uint64_t length, bool reverse) {
     if (bound < 0) {
         auto magnitude = static_cast<std::uint64_t>(-(bound + 1)) + 1;
         if (magnitude > length)
@@ -1065,6 +1060,12 @@ std::uint64_t slice_endpoint(Value const &value, std::uint64_t length,
         return length;
     auto position = static_cast<std::uint64_t>(bound);
     return reverse ? position + 1 : position;
+}
+
+std::uint64_t slice_endpoint(Value const &value, std::uint64_t length,
+                             bool reverse, std::uint64_t fallback, Token const &token) {
+    if (std::holds_alternative<std::monostate>(value.data)) return fallback;
+    return clipped_index(integer(value, token), length, reverse);
 }
 
 // Reverse bounds are shifted up by one to encode the -1 sentinel unsigned.
@@ -1244,7 +1245,7 @@ Value attribute(Value receiver, Token const &token) {
                        name == "translate" || name == "split" || name == "rsplit" || name == "splitlines" ||
                        name == "expandtabs" || name == "zfill" ||
                        name == "join" || name == "replace" || is_alignment(name) || is_strip_method(name);
-  bool list_method = name == "append" || name == "extend" || name == "pop" ||
+  bool list_method = name == "append" || name == "extend" || name == "insert" || name == "pop" ||
                      name == "reverse" || name == "clear" || name == "copy";
   bool dict_method = name == "get" || name == "keys" || name == "values" || name == "items" ||
                      name == "pop" || name == "setdefault" || name == "update" ||
@@ -1857,6 +1858,14 @@ Value call_method(BoundMethod const &method, std::vector<Value> &args, Token con
     if (method.name == "copy") return Value(std::make_shared<std::vector<Value>>(items));
     if (method.name == "clear") items.clear();
     else std::ranges::reverse(items);
+    return Value{};
+  }
+  if (method.name == "insert") {
+    if (args.size() != 2) fail(token, "list.insert expects two arguments");
+    auto &items = *std::get<List>(receiver.data);
+    auto index = clipped_index(integer(args[0], token), items.size(), false);
+    reject_cycle(receiver, args, token);
+    items.insert(items.begin() + index, std::move(args[1]));
     return Value{};
   }
   if (method.name == "pop") {
