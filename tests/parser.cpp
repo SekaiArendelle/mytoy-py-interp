@@ -1143,7 +1143,7 @@ void errors() {
              "for x[:] in []: pass", "for x in: pass", "for x in []:",
              "1 += 2", "True += 2", "__debug__ += 2", "f() += 2", "x[:] += 2",
              "x +=", "x += 1 = 2", "def f(): global x", "def f(): nonlocal x",
-             "try: pass", "raise x", "del x[0]",
+             "try: pass", "raise x", "del x[:]", "del x.attr",
              "lambda: 1", "await f()", "yield 1", "async def f(): pass",
              "a[1:2,3]", "a[]",
              "f(*,)", "x := 1",

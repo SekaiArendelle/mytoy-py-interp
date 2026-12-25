@@ -1504,7 +1504,7 @@ void Interpreter::collect_locals(Node const &node, Environment &frame) {
     collect_target_locals(node.children.at(0), frame);
   else if (node.kind == "del")
     for (auto const &target : node.children)
-      frame.locals[target.token.text] = true;
+      if (target.kind == "name") frame.locals[target.token.text] = true;
   for (auto const &child : node.children)
     collect_locals(child, frame);
 }
@@ -2283,13 +2283,31 @@ Flow Interpreter::exec(Node const &node, bool in_loop) {
       assign_target(children[i], value);
   } else if (node.kind == "del") {
     for (auto const &target : children) {
-      auto found = scope_->values.find(target.token.text);
-      if (found == scope_->values.end()) {
-        if (scope_->locals.contains(target.token.text))
-          fail(target.token, "unbound local or free name '" + target.token.text + "'");
-        fail(target.token, "name '" + target.token.text + "' is not defined");
+      if (target.kind == "name") {
+        auto found = scope_->values.find(target.token.text);
+        if (found == scope_->values.end()) {
+          if (scope_->locals.contains(target.token.text))
+            fail(target.token, "unbound local or free name '" + target.token.text + "'");
+          fail(target.token, "name '" + target.token.text + "' is not defined");
+        }
+        scope_->values.erase(found);
+        continue;
       }
-      scope_->values.erase(found);
+      auto object = eval(target.children.at(0));
+      auto key = eval(target.children.at(1));
+      if (auto dict = std::get_if<Dict>(&object.data)) {
+        auto index = key_index(**dict, key, target.token);
+        if (index == (*dict)->keys.size())
+          fail(target.token, "dictionary key not found: " + display(key, true));
+        (*dict)->keys.erase((*dict)->keys.begin() + index);
+        (*dict)->values.erase((*dict)->values.begin() + index);
+        ++(*dict)->removals;
+      } else if (auto list = std::get_if<List>(&object.data)) {
+        auto index = position(integer(key, target.token), (*list)->size(), target.token);
+        (*list)->erase((*list)->begin() + index);
+      } else {
+        fail(target.token, "object does not support item deletion");
+      }
     }
   } else if (node.kind == "assert") {
     if (!truth(eval(children.at(0)))) {

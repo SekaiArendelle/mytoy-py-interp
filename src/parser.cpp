@@ -451,7 +451,13 @@ class Parser {
             auto token = take();
             std::vector<Node> targets;
             do {
-                targets.push_back(identifier("name to delete"));
+                auto target = target_item();
+                if (target.kind != "name" && target.kind != "index")
+                    fail("del target must be a name or index");
+                if (target.kind == "index" &&
+                    (target.children.size() != 2 || target.children[1].kind == "slice"))
+                    fail("del does not support slices");
+                targets.push_back(std::move(target));
             } while (accept(",") && !kind("newline") && !kind("eof") && !at(";"));
             return checked({"del", std::move(token), std::move(targets)});
         }

@@ -51,6 +51,31 @@ void expect_error(std::string_view label, std::string_view source,
 } // namespace
 
 int main() {
+    expect_output("delete list and dictionary items", R"(items = [1, 2, 3]
+alias = items
+del items[-2]
+mapping = {'a': 1, 'b': 2, 'c': 3}
+del mapping['b']
+print(items, alias, mapping)
+)", "[1, 3] [1, 3] {'a': 1, 'c': 3}\n");
+    expect_error("delete missing list item", "items = []\ndel items[0]\n", "out of range");
+    expect_error("delete missing dictionary item", "mapping = {}\ndel mapping['x']\n", "key not found");
+    expect_error("delete immutable item", "items = (1,)\ndel items[0]\n", "item deletion");
+    expect_error("dictionary deletion invalidates iteration", R"(mapping = {'a': 1, 'b': 2}
+for key in mapping:
+    del mapping[key]
+)", "dictionary changed size");
+    expect_output("delete target expressions evaluate left to right", R"(items = [1]
+def container(label, value):
+    print(label)
+    return value
+def index():
+    print("index")
+    return 0
+del container("first", items)[index()]
+print(items)
+)", "first\nindex\n[]\n");
+
     expect_output("list replacement negative and bool indices", R"(a = [1, 2, 3]
 alias = a
 a[0] = 10
