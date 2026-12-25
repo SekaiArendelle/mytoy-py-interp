@@ -43,6 +43,23 @@ void error(std::string_view source, std::string_view message = {}) {
 } // namespace
 
 int main() {
+    output("s = 'ababa'\nprint(s.partition('aba'), s.rpartition('aba'))\n",
+           "('', 'aba', 'ba') ('ab', 'aba', '')\n");
+    output("s = 'topic'\nprint(s.partition(':'), s.rpartition(':'))\n",
+           "('topic', '', '') ('', '', 'topic')\n");
+    output("print(''.partition('-'), 'abc'.rpartition('abc'))\n", "('', '', '') ('', 'abc', '')\n");
+    output("s = 'x\xc3\xa9y\xc3\xa9z'\nf = s.rpartition\ns = ''\na, sep, b = f(*['\xc3\xa9'])\n"
+           "print(a, sep, b)\n", "x\xc3\xa9y \xc3\xa9 z\n");
+    output("print('key::value'.partition('::'), 'x'.rpartition('xy'))\n",
+           "('key', '::', 'value') ('', '', 'x')\n");
+    error("'x'.partition('')", "empty separator");
+    error("''.rpartition('')", "empty separator");
+    error("'x'.partition()", "one argument");
+    error("'x'.rpartition('x', 'y')", "one argument");
+    error("'x'.partition(sep='x')", "keyword");
+    error("'x'.rpartition(None)", "expects a string");
+    error("[].partition('x')", "no attribute");
+
     output("s = 'ababXcdcd'\nprint(s.removeprefix('ab').removesuffix('cd'), s)\n", "abXcd ababXcdcd\n");
     output("s = 'abc'\nfor x in ['', 'abc', 'abcd', 'b', 'ABC']:\n"
            "    print((s.removeprefix(x), s.removesuffix(x)))\n",

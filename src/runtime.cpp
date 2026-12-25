@@ -1201,6 +1201,8 @@ Value attribute(Value receiver, Token const &token) {
     // This class method never retains the instance used to access it.
     return Value(std::make_shared<BoundMethod const>(Value(Builtin::dict), name));
   }
+  bool string_method = name == "removeprefix" || name == "removesuffix" ||
+                       name == "partition" || name == "rpartition";
   bool list_method = name == "append" || name == "extend" || name == "pop";
   bool dict_method = name == "get" || name == "keys" || name == "values" || name == "items" ||
                      name == "pop" || name == "setdefault" || name == "update" ||
@@ -1210,7 +1212,7 @@ Value attribute(Value receiver, Token const &token) {
                     is_set_relation(name) || !set_operator(name).empty();
   if (((name == "is_integer" || name == "conjugate" || name == "as_integer_ratio") && numeric(receiver)) ||
       ((name == "bit_length" || name == "bit_count") && integral(receiver)) ||
-      ((name == "removeprefix" || name == "removesuffix") && std::holds_alternative<std::string>(receiver.data)) ||
+      (string_method && std::holds_alternative<std::string>(receiver.data)) ||
       (list_method && std::holds_alternative<List>(receiver.data)) ||
       (dict_method && std::holds_alternative<Dict>(receiver.data)) ||
       (name == "isdisjoint" && set_view(receiver)) ||
@@ -1268,13 +1270,27 @@ Value call_method(BoundMethod const &method, std::vector<Value> &args, Token con
   auto const &receiver = method.receiver;
   if (auto text = std::get_if<std::string>(&receiver.data)) {
     if (args.size() != 1) fail(token, method.name + " expects one argument");
-    auto affix = std::get_if<std::string>(&args[0].data);
-    if (!affix) fail(token, method.name + " expects a string");
-    if (affix->empty()) return receiver;
-    if (method.name == "removeprefix" && text->starts_with(*affix))
-      return Value(text->substr(affix->size()));
-    if (method.name == "removesuffix" && text->ends_with(*affix))
-      return Value(text->substr(0, text->size() - affix->size()));
+    auto pattern = std::get_if<std::string>(&args[0].data);
+    if (!pattern) fail(token, method.name + " expects a string");
+    if (method.name == "partition" || method.name == "rpartition") {
+      if (pattern->empty()) fail(token, "empty separator");
+      bool reverse = method.name == "rpartition";
+      auto pos = reverse ? text->rfind(*pattern) : text->find(*pattern);
+      std::vector<Value> parts(3, Value(std::string{}));
+      if (pos == std::string::npos) {
+        parts[reverse ? 2 : 0] = receiver;
+      } else {
+        parts[0] = Value(text->substr(0, pos));
+        parts[1] = args[0];
+        parts[2] = Value(text->substr(pos + pattern->size()));
+      }
+      return Value(std::make_shared<std::vector<Value> const>(std::move(parts)));
+    }
+    if (pattern->empty()) return receiver;
+    if (method.name == "removeprefix" && text->starts_with(*pattern))
+      return Value(text->substr(pattern->size()));
+    if (method.name == "removesuffix" && text->ends_with(*pattern))
+      return Value(text->substr(0, text->size() - pattern->size()));
     return receiver;
   }
   if (numeric(receiver)) {
