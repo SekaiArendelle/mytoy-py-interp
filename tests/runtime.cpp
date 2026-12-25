@@ -43,6 +43,24 @@ void error(std::string_view source, std::string_view message = {}) {
 } // namespace
 
 int main() {
+    output(R"(s = '  a b  '
+print((s.strip(), s.lstrip(None), s.rstrip()))
+s = '\u3000\x1f\t\u200bX\xa0\n\u2029'
+print(s.strip(None) == '\u200bX', s.lstrip() == '\u200bX\xa0\n\u2029', s.rstrip(None) == '\u3000\x1f\t\u200bX')
+print((''.strip(), ' \r\n'.rstrip(), 'aaa'.lstrip('a'), 'xx'.strip('xy')))
+s = 'bbaXabYaba'
+print(s.strip('aab'), s.lstrip('ab'), s.rstrip('ba'))
+print(s.strip('') is s, s.strip() is s, ' a '.strip('a') == ' a ')
+s = '\U0001f600\x00\u732bX\u732b\U0001f600'
+f = s.strip
+s = ''
+print(callable(f), f(*['\u732b\x00\U0001f600']), '\xe8X\xe9'.strip('\xe9') == '\xe8X')
+)", "('a b', 'a b  ', '  a b')\nTrue True True\n('', '', '', '')\nXabY XabYaba bbaXabY\nTrue True True\nTrue X True\n");
+    error("''.strip(1)", "string or None");
+    error("'a'.lstrip('a', 'b')", "at most one argument");
+    error("'a'.rstrip(chars='a')", "keyword");
+    error("[].strip()", "no attribute");
+
     output(R"(print(''.isspace(), ' '.isspace(), ' \tX\n'.isspace(), '\x00'.isspace())
 print('\t\n\x0b\x0c\r\x1c\x1d\x1e\x1f '.isspace())
 print('\x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000'.isspace())

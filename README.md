@@ -53,6 +53,8 @@ read-only as a syntax reference.
   code points. CR and LF reset the column. Nonpositive tab sizes remove tabs.
 - `str.splitlines(keepends=False)` recognizes Python line boundaries, including CRLF, NEL, U+2028
   and U+2029. A final line break does not add an extra empty line.
+- `strip`, `lstrip` and `rstrip` remove Unicode whitespace by default or with `None`. A positional
+  string argument selects individual characters to remove, not a literal prefix or suffix.
 - `str.isspace()` requires at least one character and recognizes Python Unicode whitespace,
   including non-breaking spaces and U+001C through U+001F, but not zero-width space (U+200B).
 - `str.isascii()` returns `True` for empty strings and strings containing only U+0000 through U+007F.

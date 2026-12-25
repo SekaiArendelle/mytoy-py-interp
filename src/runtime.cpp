@@ -1193,6 +1193,10 @@ Value integer_ratio(Value const &receiver, Token const &token) {
   return pair_tuple(Value(static_cast<std::int64_t>(numerator)), Value(denominator));
 }
 
+bool is_strip_method(std::string_view name) {
+  return name == "strip" || name == "lstrip" || name == "rstrip";
+}
+
 bool is_alignment(std::string_view name) {
   return name == "ljust" || name == "rjust" || name == "center";
 }
@@ -1215,7 +1219,8 @@ Value attribute(Value receiver, Token const &token) {
   }
   bool string_method = name == "removeprefix" || name == "removesuffix" ||
                        name == "partition" || name == "rpartition" || name == "isascii" || name == "isspace" ||
-                       name == "splitlines" || name == "expandtabs" || name == "zfill" || is_alignment(name);
+                       name == "splitlines" || name == "expandtabs" || name == "zfill" ||
+                       is_alignment(name) || is_strip_method(name);
   bool list_method = name == "append" || name == "extend" || name == "pop";
   bool dict_method = name == "get" || name == "keys" || name == "values" || name == "items" ||
                      name == "pop" || name == "setdefault" || name == "update" ||
@@ -1291,13 +1296,60 @@ bool is_whitespace(std::string_view ch) {
          ch == "\xe2\x81\x9f" || ch == "\xe3\x80\x80";
 }
 
+// Both helpers require a nonempty view and return one complete UTF-8 character.
+std::string_view first_character(std::string_view text) {
+  std::size_t bytes = 1;
+  while (bytes < text.size() && !starts_code_point(text[bytes])) ++bytes;
+  return text.substr(0, bytes);
+}
+
+std::string_view last_character(std::string_view text) {
+  auto start = text.size() - 1;
+  while (start && !starts_code_point(text[start])) --start;
+  return text.substr(start);
+}
+
+Value strip_string(BoundMethod const &method, std::vector<Value> const &args, Token const &token) {
+  if (args.size() > 1) fail(token, method.name + " expects at most one argument");
+  bool whitespace = args.empty() || std::holds_alternative<std::monostate>(args[0].data);
+  std::unordered_set<std::string_view> chars;
+  if (!whitespace) {
+    auto arg = std::get_if<std::string>(&args[0].data);
+    if (!arg) fail(token, method.name + " expects a string or None");
+    std::string_view rest = *arg;
+    while (!rest.empty()) {
+      auto ch = first_character(rest);
+      chars.insert(ch);
+      rest.remove_prefix(ch.size());
+    }
+  }
+  auto matches = [&](std::string_view ch) { return whitespace ? is_whitespace(ch) : chars.contains(ch); };
+  std::string_view text = std::get<std::string>(method.receiver.data);
+  auto original_size = text.size();
+  if (method.name != "rstrip") {
+    while (!text.empty()) {
+      auto ch = first_character(text);
+      if (!matches(ch)) break;
+      text.remove_prefix(ch.size());
+    }
+  }
+  if (method.name != "lstrip") {
+    while (!text.empty()) {
+      auto ch = last_character(text);
+      if (!matches(ch)) break;
+      text.remove_suffix(ch.size());
+    }
+  }
+  if (text.size() == original_size) return method.receiver;
+  return Value(std::string(text));
+}
+
 bool all_whitespace(std::string_view text) {
   if (text.empty()) return false;
   while (!text.empty()) {
-    std::size_t bytes = 1;
-    while (bytes < text.size() && !starts_code_point(text[bytes])) ++bytes;
-    if (!is_whitespace(text.substr(0, bytes))) return false;
-    text.remove_prefix(bytes);
+    auto ch = first_character(text);
+    if (!is_whitespace(ch)) return false;
+    text.remove_prefix(ch.size());
   }
   return true;
 }
@@ -1394,6 +1446,7 @@ Value align_string(BoundMethod const &method, std::vector<Value> const &args, To
 Value call_method(BoundMethod const &method, std::vector<Value> &args, Token const &token) {
   auto const &receiver = method.receiver;
   if (auto text = std::get_if<std::string>(&receiver.data)) {
+    if (is_strip_method(method.name)) return strip_string(method, args, token);
     if (is_alignment(method.name)) return align_string(method, args, token);
     if (method.name == "isascii" || method.name == "isspace") {
       if (!args.empty()) fail(token, method.name + " expects no arguments");
