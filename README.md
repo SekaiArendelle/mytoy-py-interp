@@ -82,12 +82,13 @@ read-only as a syntax reference.
   start and end bounds measured in Unicode code points.
 - Strings support `removeprefix(prefix, /)` and `removesuffix(suffix, /)`. Each removes one exact
   match at the corresponding end, leaving the string unchanged for an empty or unmatched argument.
-- Bound methods: `append(value)`, `extend(iterable)` and `pop([index])` on lists,
+- Bound methods: `append(value)`, `extend(iterable)`, `reverse()` and `pop([index])` on lists,
   `get(key[, default])`, `setdefault(key[, default])`, `pop(key[, default])`,
   `popitem()`, `clear()`, `copy()`, `update()`, `keys()`, `values()` and `items()`
   on dictionaries, and `add(value)` plus the set methods above. List extension
   with `extend` or `+=` accepts ranges of up to 1,000,000 items. Without an
-  index, `list.pop()` removes and returns the last item.
+  index, `list.pop()` removes and returns the last item. `list.reverse()` reverses
+  the list in place and returns `None`.
   Except for `dict.update`, methods accept positional arguments only. Saving a method, e.g.
   `push = items.append`, keeps it bound to the original container.
   Assigning to attributes is not supported.

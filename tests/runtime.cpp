@@ -43,6 +43,21 @@ void error(std::string_view source, std::string_view message = {}) {
 } // namespace
 
 int main() {
+    output(R"(nested = [1]
+items = [nested, 'middle', 3]
+alias = items
+flip = items.reverse
+items = []
+print(flip(*[]), alias, alias[2] is nested)
+alias.reverse()
+print(alias, items)
+for xs in [[], [1], [1, 2, 3, 4]]:
+    print(xs.reverse(), xs)
+)", "None [3, 'middle', [1]] True\n[[1], 'middle', 3] []\nNone []\nNone [1]\nNone [4, 3, 2, 1]\n");
+    error("[1].reverse(42)", "no arguments");
+    error("[].reverse(x=1)", "keyword");
+    error("(1,).reverse()", "no attribute");
+
     output(R"(make = ''.maketrans
 print(make is str.maketrans, callable(make), make({}), make('', ''))
 t = make(*['aba', 'xyz', 'bd'])
