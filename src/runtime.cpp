@@ -225,6 +225,7 @@ std::string display(Value const &value, bool repr) {
     }
     default:
         if (auto builtin = std::get_if<Builtin>(&value.data)) {
+            if (*builtin == Builtin::repr) return "<built-in function repr>";
             if (*builtin == Builtin::print) return "<built-in function print>";
             if (*builtin == Builtin::str) return "<class 'str'>";
             if (*builtin == Builtin::boolean) return "<class 'bool'>";
@@ -1512,6 +1513,8 @@ Value Interpreter::lookup(Token const &token) {
   }
   if (token.text == "print")
     return Value(Builtin::print);
+  if (token.text == "repr")
+    return Value(Builtin::repr);
   if (token.text == "str")
     return Value(Builtin::str);
   if (token.text == "bool")
@@ -2288,6 +2291,11 @@ Value Interpreter::eval(Node const &node) {
     }
     if (!keywords.empty())
       fail(token, "keyword arguments are not supported for this built-in");
+    if (*builtin == Builtin::repr) {
+      if (args.size() != 1)
+        fail(token, "repr expects one argument");
+      return Value(display(args.front(), true));
+    }
     if (*builtin == Builtin::boolean) {
       if (args.size() > 1)
         fail(token, "bool expects at most one argument");

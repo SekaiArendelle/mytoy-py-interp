@@ -44,6 +44,23 @@ void error(std::string_view source, std::string_view message = {}) {
 
 int main() {
     output("", "");
+    output(R"py(print(str('abc'), repr('abc'), repr(''), repr("it's"))
+print(repr('a\nb\tc\r\\\x00\x7f'))
+print(repr({'x': ('a\nb', None)}), repr(-0.0))
+show = repr
+repr = 7
+print(show(show), show(*[repr]) + '!')
+)py", R"out(abc 'abc' '' "it's"
+'a\nb\tc\r\\\x00\x7f'
+{'x': ('a\nb', None)} -0.0
+<built-in function repr> 7!
+)out");
+    output("print(repr('\xc3\xa9'), repr(None), repr(True), repr(range(2)))\n",
+           "'\xc3\xa9' None True range(0, 2)\n");
+    output("print(repr({1}), repr({'k': 0}.keys()))\n", "{1} dict_keys(['k'])\n");
+    error("repr()", "one argument");
+    error("repr(1, 2)", "one argument");
+    error("repr(obj='x')", "keyword");
     output(R"(s = 'word'
 print(len(str()), str(s) is s, str(object=s) is s)
 print(str(None) + str(True), str(-42) + str(1.5))

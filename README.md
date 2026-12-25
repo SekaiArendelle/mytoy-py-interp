@@ -133,9 +133,11 @@ read-only as a syntax reference.
 - Syntax checking of `import`, `from ... import`, and Python 3.15
   `lazy import` / `lazy from ... import` via `--check` only. This does not load
   modules or implement lazy-import execution.
+- `repr(obj)` uses the same formatting as container elements, quoting strings and
+  escaping ASCII control characters. Non-ASCII characters are emitted as-is.
 - `str()` returns an empty string. `str(object)` uses the same formatting as `print`
   and accepts `object` by keyword. Byte decoding is not supported.
-- Built-ins: `print`, `len`, `bool`, short-circuiting `all` and `any`, and `range(stop)`, `range(start, stop)`,
+- Other built-ins: `print`, `len`, `bool`, short-circuiting `all` and `any`, and `range(stop)`, `range(start, stop)`,
   `range(start, stop, step)`. `list()` and `tuple()` accept zero arguments or
   one iterable. Both make shallow conversions; `tuple(t)` returns `t` unchanged
   if it is already a tuple. Converting a range is limited to 1,000,000 items.
