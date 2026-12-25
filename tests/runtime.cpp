@@ -112,6 +112,23 @@ print(check, check(*[check]) is True, check(callable) is False)
            "False False False\n");
     output("n = 0.5\nf = n.is_integer\nn = 1\nprint(callable(f), f() is False, n.is_integer() is True)\n",
            "True True True\n");
+    output("for n in [True, False, -9223372036854775808, -0.0, 2.5]:\n"
+           "    print(n.real, n.imag, n.conjugate())\n",
+           "1 0 1\n0 0 0\n-9223372036854775808 0 -9223372036854775808\n-0.0 0.0 -0.0\n2.5 0.0 2.5\n");
+    output("for n in [1234, -7.5]:\n    print(n.real is n, n.conjugate() is n)\n",
+           "True True\nTrue True\n");
+    output("n = 3.5\nf = n.conjugate\nn = 42\nprint(callable(f), f(), callable(n.real))\n",
+           "True 3.5 False\n");
+    output("print(True.real is True, False.conjugate() is False, False.imag is False)\n",
+           "False False False\n");
+    output("inf = 1e308 * 2.0\nfor n in [inf, -inf, inf - inf]:\n"
+           "    print(n.real is n, n.conjugate() is n, n.imag)\n",
+           "True True 0.0\nTrue True 0.0\nTrue True 0.0\n");
+    error("(1).conjugate(0)", "no arguments");
+    error("True.conjugate(x=1)", "keyword");
+    error("'1'.real", "no attribute");
+    error("[].imag", "no attribute");
+    error("None.conjugate()", "no attribute");
     error("(1.0).is_integer(0)", "no arguments");
     error("False.is_integer(x=1)", "keyword");
     error("'1'.is_integer()", "no attribute");

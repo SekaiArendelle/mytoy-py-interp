@@ -1163,8 +1163,18 @@ bool is_set_relation(std::string_view name) {
   return name == "issubset" || name == "issuperset" || name == "isdisjoint";
 }
 
+// For real numbers the conjugate and the real part coincide. Bool promotes to int.
+Value real_part(Value const &receiver) {
+  if (auto b = std::get_if<bool>(&receiver.data)) return Value(static_cast<std::int64_t>(*b));
+  return receiver;
+}
+
 Value attribute(Value receiver, Token const &token) {
   auto const &name = token.text;
+  if (numeric(receiver)) {
+    if (name == "real") return real_part(receiver);
+    if (name == "imag") return integral(receiver) ? Value(std::int64_t{0}) : Value(0.0);
+  }
   auto builtin = std::get_if<Builtin>(&receiver.data);
   if (name == "fromkeys" && (std::holds_alternative<Dict>(receiver.data) ||
                              (builtin && *builtin == Builtin::dict))) {
@@ -1178,7 +1188,7 @@ Value attribute(Value receiver, Token const &token) {
   bool set_method = name == "add" || name == "remove" || name == "discard" ||
                     name == "pop" || name == "clear" || name == "copy" ||
                     is_set_relation(name) || !set_operator(name).empty();
-  if ((name == "is_integer" && numeric(receiver)) ||
+  if (((name == "is_integer" || name == "conjugate") && numeric(receiver)) ||
       ((name == "bit_length" || name == "bit_count") && integral(receiver)) ||
       (list_method && std::holds_alternative<List>(receiver.data)) ||
       (dict_method && std::holds_alternative<Dict>(receiver.data)) ||
@@ -1237,6 +1247,7 @@ Value call_method(BoundMethod const &method, std::vector<Value> &args, Token con
   auto const &receiver = method.receiver;
   if (numeric(receiver)) {
     if (!args.empty()) fail(token, method.name + " expects no arguments");
+    if (method.name == "conjugate") return real_part(receiver);
     if (method.name == "is_integer") {
       if (integral(receiver)) return Value(true);
       auto x = std::get<double>(receiver.data);

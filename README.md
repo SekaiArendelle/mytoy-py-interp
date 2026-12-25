@@ -38,6 +38,8 @@ read-only as a syntax reference.
   large ranges without building a set of all the integers.
   Changing set size during iteration raises an error on the next step.
   `frozenset` is not implemented.
+- Integers, floats and booleans expose read-only `real` and `imag` attributes and a `conjugate()` method.
+  The imaginary part is zero; boolean receivers produce integer results.
 - `is_integer()` returns `True` for integers, booleans and finite floats with no fractional part.
 - Integers and booleans support `bit_length()` and `bit_count()` on the magnitude, excluding the sign.
 - Bound methods: `append(value)`, `extend(iterable)` and `pop([index])` on lists,
