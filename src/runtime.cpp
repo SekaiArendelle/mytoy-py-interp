@@ -225,6 +225,9 @@ std::string display(Value const &value, bool repr) {
     }
     default:
         if (auto builtin = std::get_if<Builtin>(&value.data)) {
+            if (*builtin == Builtin::bin) return "<built-in function bin>";
+            if (*builtin == Builtin::oct) return "<built-in function oct>";
+            if (*builtin == Builtin::hex) return "<built-in function hex>";
             if (*builtin == Builtin::absolute) return "<built-in function abs>";
             if (*builtin == Builtin::repr) return "<built-in function repr>";
             if (*builtin == Builtin::print) return "<built-in function print>";
@@ -1514,6 +1517,9 @@ Value Interpreter::lookup(Token const &token) {
   }
   if (token.text == "print")
     return Value(Builtin::print);
+  if (token.text == "bin") return Value(Builtin::bin);
+  if (token.text == "oct") return Value(Builtin::oct);
+  if (token.text == "hex") return Value(Builtin::hex);
   if (token.text == "abs")
     return Value(Builtin::absolute);
   if (token.text == "repr")
@@ -2294,6 +2300,23 @@ Value Interpreter::eval(Node const &node) {
     }
     if (!keywords.empty())
       fail(token, "keyword arguments are not supported for this built-in");
+    if (*builtin == Builtin::bin || *builtin == Builtin::oct || *builtin == Builtin::hex) {
+      if (args.size() != 1) {
+        std::string name = *builtin == Builtin::bin ? "bin" : *builtin == Builtin::oct ? "oct" : "hex";
+        fail(token, name + " expects one argument");
+      }
+      auto number = integer(args.front(), token);
+      // Unsigned negation also handles INT64_MIN, whose magnitude cannot fit in int64_t.
+      auto magnitude = static_cast<std::uint64_t>(number);
+      if (number < 0) magnitude = 0 - magnitude;
+      int base = *builtin == Builtin::bin ? 2 : *builtin == Builtin::oct ? 8 : 16;
+      char digits[64];
+      auto result = std::to_chars(digits, digits + sizeof(digits), magnitude, base);
+      std::string text = number < 0 ? "-" : "";
+      text += base == 2 ? "0b" : base == 8 ? "0o" : "0x";
+      text.append(digits, result.ptr);
+      return Value(std::move(text));
+    }
     if (*builtin == Builtin::absolute) {
       if (args.size() != 1)
         fail(token, "abs expects one argument");

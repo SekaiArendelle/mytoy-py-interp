@@ -44,6 +44,18 @@ void error(std::string_view source, std::string_view message = {}) {
 
 int main() {
     output("", "");
+    output("for f in [bin, oct, hex]:\n    print(f, f(0), f(True), f(42), f(-42))\n",
+           "<built-in function bin> 0b0 0b1 0b101010 -0b101010\n"
+           "<built-in function oct> 0o0 0o1 0o52 -0o52\n"
+           "<built-in function hex> 0x0 0x1 0x2a -0x2a\n");
+    output("n = -9223372036854775808\nprint(bin(n) == '-0b1' + '0' * 63, oct(n), hex(n))\n",
+           "True -0o1000000000000000000000 -0x8000000000000000\n");
+    output("f = hex\nhex = 9223372036854775807\nprint(f(*[hex]))\n", "0x7fffffffffffffff\n");
+    error("bin()", "bin expects one argument");
+    error("oct(1, 2)", "oct expects one argument");
+    error("hex(integer=1)", "keyword");
+    error("bin(1.0)", "expected an integer");
+    error("hex('42')", "expected an integer");
     output("print(abs(-7), abs(0), abs(7), abs(True), abs(False))\n", "7 0 7 1 0\n");
     output("print(abs(-0.0), abs(-2.5), abs(2.0), abs(-9223372036854775807))\n",
            "0.0 2.5 2.0 9223372036854775807\n");
