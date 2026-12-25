@@ -1246,7 +1246,7 @@ Value attribute(Value receiver, Token const &token) {
                        name == "expandtabs" || name == "zfill" ||
                        name == "join" || name == "replace" || is_alignment(name) || is_strip_method(name);
   bool list_method = name == "append" || name == "extend" || name == "insert" || name == "pop" ||
-                     name == "reverse" || name == "clear" || name == "copy";
+                     name == "remove" || name == "reverse" || name == "clear" || name == "copy";
   bool dict_method = name == "get" || name == "keys" || name == "values" || name == "items" ||
                      name == "pop" || name == "setdefault" || name == "update" ||
                      name == "clear" || name == "copy" || name == "popitem";
@@ -1881,6 +1881,15 @@ Value call_method(BoundMethod const &method, std::vector<Value> &args, Token con
   }
   if (args.size() != 1)
     fail(token, method.name + " expects exactly one argument");
+  if (method.name == "remove") {
+    auto &items = *std::get<List>(receiver.data);
+    auto match = std::ranges::find_if(items, [&](Value const &item) {
+      return same_item(item, args[0], token);
+    });
+    if (match == items.end()) fail(token, "list.remove(x): x not in list");
+    items.erase(match);
+    return Value{};
+  }
   if (method.name == "extend") {
     extend_list(receiver, args[0], token);
     return Value{};

@@ -47,6 +47,35 @@ void expect_error(std::string_view label, std::string_view source,
 } // namespace
 
 int main() {
+    expect_output("remove first equal item through saved method", R"(a = [True, 1, 2, 1]
+alias = a
+drop = a.remove
+a = []
+print(drop(1.0), alias)
+print(drop(*[True]), alias, a)
+)", "None [1, 2, 1]\nNone [2, 1] []\n");
+    expect_output("remove equal nested values without hashing", R"(first = [{'x': 1}]
+second = [{'x': 1}]
+a = [first, second]
+a.remove(second)
+print(len(a), a[0] is second, first)
+)", "1 True [{'x': 1}]\n");
+    expect_output("remove by identity even for NaN", R"(inf = 1e308 * 2.0
+nan = inf - inf
+a = [nan, None]
+a.remove(nan)
+print(a)
+a.remove(None)
+print(a)
+)", "[None]\n[]\n");
+    expect_error("remove distinct NaN", "inf = 1e308 * 2.0\n[inf - inf].remove(inf - inf)\n", "not in list");
+    expect_error("remove empty", "[].remove(0)\n", "not in list");
+    expect_error("remove missing", "[1, 2].remove('1')\n", "not in list");
+    expect_error("remove missing argument", "[].remove()\n", "one argument");
+    expect_error("remove extra argument", "[].remove(1, 2)\n", "one argument");
+    expect_error("remove keyword", "[1].remove(value=1)\n", "keyword");
+    expect_error("tuple has no remove", "().remove(1)\n", "no attribute");
+
     expect_output("insert clips indices and preserves aliases", R"(a = []
 put = a.insert
 alias = a

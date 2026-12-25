@@ -83,7 +83,7 @@ read-only as a syntax reference.
 - Strings support `removeprefix(prefix, /)` and `removesuffix(suffix, /)`. Each removes one exact
   match at the corresponding end, leaving the string unchanged for an empty or unmatched argument.
 - Bound methods: `append(value)`, `extend(iterable)`, `insert(index, value)`,
-  `clear()`, `copy()`, `reverse()` and `pop([index])` on lists,
+  `remove(value)`, `clear()`, `copy()`, `reverse()` and `pop([index])` on lists,
   `get(key[, default])`, `setdefault(key[, default])`, `pop(key[, default])`,
   `popitem()`, `clear()`, `copy()`, `update()`, `keys()`, `values()` and `items()`
   on dictionaries, and `add(value)` plus the set methods above. List extension
@@ -93,6 +93,8 @@ read-only as a syntax reference.
   `list.copy()` returns a shallow copy, equivalent to `items[:]`.
   `list.insert(index, value, /)` inserts before the given position and returns `None`.
   Negative indices count from the end; out-of-range positions clip to either end.
+  `list.remove(value, /)` deletes the first matching item and returns `None`.
+  If no item matches, it reports a runtime error without changing the list.
   Except for `dict.update`, methods accept positional arguments only. Saving a method, e.g.
   `push = items.append`, keeps it bound to the original container.
   Assigning to attributes is not supported.
