@@ -1,6 +1,8 @@
 #include "mytoy/parser.hpp"
 #include "mytoy/imports.hpp"
 
+#include <algorithm>
+#include <functional>
 #include <initializer_list>
 #include <stdexcept>
 #include <utility>
@@ -98,6 +100,15 @@ class Parser {
         }
     }
 
+    [[nodiscard]] Node named_expression() {
+        if (kind("name") && tokens_.at(position_ + 1).text == ":=") {
+            auto target = identifier("assignment expression target");
+            auto token = expect(":=");
+            return checked({"namedexpr", std::move(token),
+                            {std::move(target), expression()}});
+        }
+        return expression();
+    }
     [[nodiscard]] Node expression() {
         check_depth();
         DepthGuard guard(recursion_depth_);
@@ -215,7 +226,7 @@ class Parser {
                             seen_keyword = true;
                         } else {
                             if (seen_keyword) fail("positional argument follows keyword argument");
-                            children.push_back(expression());
+                            children.push_back(named_expression());
                         }
                         if (!accept(",")) break;
                     } while (!at(")"));
@@ -223,12 +234,16 @@ class Parser {
                 (void)expect(")");
                 result = checked({"call", std::move(token), std::move(children)});
             } else {
-                auto start = at(":") ? Node{"missing", current(), {}} : expression();
+                bool bare_walrus_start = kind("name") && tokens_.at(position_ + 1).text == ":=";
+                auto start = at(":") ? Node{"missing", current(), {}}
+                                      : (bare_walrus_start ? named_expression() : expression());
                 if (!accept(":")) {
                     (void)expect("]");
                     result = checked({"index", std::move(token), {std::move(result), std::move(start)}});
                     continue;
                 }
+                if (bare_walrus_start)
+                    fail("assignment expression in a slice must be parenthesized");
                 auto stop = (at(":") || at("]")) ? Node{"missing", current(), {}} : expression();
                 Node step{"missing", current(), {}};
                 if (accept(":") && !at("]")) step = expression();
@@ -239,17 +254,18 @@ class Parser {
         }
         return result;
     }
-    [[nodiscard]] Node list_item() {
+    [[nodiscard]] Node list_item(bool allow_named = true) {
         check_depth();
         DepthGuard guard(recursion_depth_);
         if (at("*")) {
             auto token = take();
             return checked({"unpack", std::move(token), {bit_or()}});
         }
-        return expression();
+        return allow_named ? named_expression() : expression();
     }
-    [[nodiscard]] Node tuple_expression(std::string_view closing = {}, Token const* opening = nullptr) {
-        auto first = list_item();
+    [[nodiscard]] Node tuple_expression(std::string_view closing = {}, Token const* opening = nullptr,
+                                        bool allow_named = false) {
+        auto first = list_item(allow_named);
         if (!at(",")) {
             if (first.kind == "unpack") fail("unpacking requires a comma-separated display");
             return first;
@@ -259,7 +275,7 @@ class Parser {
         std::vector<Node> children;
         children.push_back(std::move(first));
         while (!(closing.empty() ? (kind("newline") || kind("eof") || at(";") || at("=")) : at(closing))) {
-            children.push_back(list_item());
+            children.push_back(list_item(allow_named));
             if (!accept(",")) break;
         }
         return checked({"tuple", std::move(token), std::move(children)});
@@ -318,7 +334,11 @@ class Parser {
                 auto operand = entries.empty() && mapping_comprehension_ahead() ? expression() : bit_or();
                 entries.push_back(checked({"mapping_unpack", std::move(stars), {std::move(operand)}}));
             } else {
-                auto key = at("*") ? list_item() : expression();
+                bool parenthesized_key = at("(");
+                auto key = at("*") ? list_item() : (parenthesized_key || at("[") || at("{")
+                                                ? expression() : named_expression());
+                if (!parenthesized_key && key.kind == "namedexpr" && at(":"))
+                    fail("assignment expression in a dictionary key must be parenthesized");
                 if (entries.empty() && (key.kind == "unpack" || !at(":")))
                     return set_display(std::move(token), std::move(key));
                 if (key.kind == "unpack") fail("expected dictionary key");
@@ -352,7 +372,7 @@ class Parser {
         if (at("(")) {
             auto token = take();
             if (accept(")")) return {"tuple", std::move(token), {}};
-            auto result = tuple_expression(")", &token);
+            auto result = tuple_expression(")", &token, true);
             (void)expect(")");
             return result;
         }
@@ -360,7 +380,7 @@ class Parser {
             auto token = take();
             std::vector<Node> children;
             if (!at("]")) {
-                children.push_back(list_item());
+                children.push_back(list_item(true));
                 if (at("for")) {
                     do {
                         children.push_back(comprehension_for());
@@ -368,7 +388,7 @@ class Parser {
                     (void)expect("]");
                     return checked({"listcomp", std::move(token), std::move(children)});
                 }
-                while (accept(",") && !at("]")) children.push_back(list_item());
+                while (accept(",") && !at("]")) children.push_back(list_item(true));
             }
             (void)expect("]");
             return checked({"list", std::move(token), std::move(children)});
@@ -556,7 +576,7 @@ class Parser {
         check_depth();
         DepthGuard guard(recursion_depth_);
         auto token = take(); // if or elif
-        auto condition = expression();
+        auto condition = named_expression();
         auto body = suite();
         Node result{"if", std::move(token), {std::move(condition), std::move(body)}};
         if (at("elif")) {
@@ -568,7 +588,7 @@ class Parser {
     }
     [[nodiscard]] Node while_statement() {
         auto token = take();
-        auto condition = expression();
+        auto condition = named_expression();
         Node body;
         {
             DepthGuard loop_guard(loop_depth_);
@@ -671,6 +691,60 @@ class Parser {
         }
     }
 
+    void validate_comprehensions(Node const& root) const {
+        using Names = std::vector<std::string>;
+        auto error = [](Token const& token, std::string const& message) -> void {
+            throw std::runtime_error("line " + std::to_string(token.line) + ", column " +
+                                     std::to_string(token.column) + ": " + message);
+        };
+        std::function<void(Node const&, Names const&, Names&, bool, bool)> visit;
+        visit = [&](Node const& node, Names const& active, Names& walrus_names,
+                    bool iterable, bool target_expr) {
+            if (node.kind == "namedexpr") {
+                if (iterable)
+                    error(node.token, "assignment expression is not allowed in a comprehension iterable");
+                if (target_expr)
+                    error(node.token, "assignment expression is not allowed in a comprehension target");
+                if (std::find(active.begin(), active.end(), node.children.at(0).token.text) != active.end())
+                    error(node.token, "assignment expression cannot rebind comprehension iteration variable");
+                walrus_names.push_back(node.children.at(0).token.text);
+                visit(node.children.at(1), active, walrus_names, iterable, false);
+                return;
+            }
+            if (target_expr && node.kind == "name" &&
+                std::find(walrus_names.begin(), walrus_names.end(), node.token.text) != walrus_names.end())
+                error(node.token, "comprehension target conflicts with assignment expression target");
+            if (node.kind == "listcomp" || node.kind == "setcomp" || node.kind == "dictcomp") {
+                Names nested_walrus_names;
+                auto head_names = active;
+                auto add_target_names = [&](auto&& self, Node const& target, Names& destination) -> void {
+                    if (target.kind == "name") destination.push_back(target.token.text);
+                    else if (target.kind == "tuple" || target.kind == "list" || target.kind == "unpack")
+                        for (auto const& child : target.children) self(self, child, destination);
+                };
+                for (std::size_t i = 1; i < node.children.size(); ++i)
+                    add_target_names(add_target_names, node.children[i].children.at(0), head_names);
+                visit(node.children.at(0), head_names, nested_walrus_names, iterable, false);
+                auto names = active;
+                Names clause_walrus_names;
+                for (std::size_t i = 1; i < node.children.size(); ++i) {
+                    auto const& clause = node.children[i];
+                    auto& iterable_walrus_names = i == 1 ? walrus_names : clause_walrus_names;
+                    visit(clause.children.at(1), names, iterable_walrus_names, true,
+                          i == 1 && target_expr);
+                    visit(clause.children.at(0), names, clause_walrus_names, iterable, true);
+                    add_target_names(add_target_names, clause.children.at(0), names);
+                    for (std::size_t j = 2; j < clause.children.size(); ++j)
+                        visit(clause.children[j], names, clause_walrus_names, iterable, false);
+                }
+                return;
+            }
+            for (auto const& child : node.children) visit(child, active, walrus_names, iterable, target_expr);
+        };
+        Names walrus_names;
+        visit(root, {}, walrus_names, false, false);
+    }
+
 public:
     explicit Parser(std::string_view source) : tokens_(lex(source)) {}
 
@@ -683,6 +757,7 @@ public:
                 statement(result.children);
             }
         }
+        validate_comprehensions(result);
         return checked(std::move(result));
     }
 };

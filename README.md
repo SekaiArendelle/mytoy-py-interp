@@ -102,6 +102,9 @@ read-only as a syntax reference.
   `for` clauses: `[x + y for x in range(3) for y in range(x) if y > 0]`.
   Dictionary comprehensions such as `{k: v for k, v in pairs if v}` evaluate the
   key before the value. Comprehension targets do not leak into the enclosing scope.
+- Assignment expressions (`:=`) in conditions, parenthesized expressions, displays,
+  simple subscripts, and eager comprehensions. Comprehension bindings write to
+  the enclosing non-comprehension scope.
 - Python 3.15 PEP 798 starred list comprehensions (`[*xs for xs in groups]`)
   and dictionary unpacking comprehensions (`{**d for d in mappings}`),
   plus ordinary list unpacking displays (`[0, *items, *range(3)]`).

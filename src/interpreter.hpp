@@ -75,6 +75,7 @@ struct Environment {
   Environment *parent = nullptr;
   std::unordered_map<std::string, Value> values;
   std::unordered_map<std::string, bool> locals;
+  bool is_comprehension = false;
 };
 struct Function {
   Node definition;

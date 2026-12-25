@@ -1495,6 +1495,10 @@ void Interpreter::assign_target(Node const &target, Value const &value) {
 void Interpreter::collect_locals(Node const &node, Environment &frame) {
   if (node.kind == "def") {
     frame.locals[node.children.at(0).token.text] = true;
+    if (node.children.size() > 1)
+      for (auto const &parameter : node.children[1].children)
+        for (auto const &part : parameter.children)
+          collect_locals(part, frame);
     return;
   }
   if (node.kind == "assign") {
@@ -1502,9 +1506,12 @@ void Interpreter::collect_locals(Node const &node, Environment &frame) {
       collect_target_locals(node.children[i], frame);
   } else if (node.kind == "augassign" || node.kind == "for")
     collect_target_locals(node.children.at(0), frame);
-  else if (node.kind == "del")
+  else if (node.kind == "del") {
     for (auto const &target : node.children)
       if (target.kind == "name") frame.locals[target.token.text] = true;
+  } else if (node.kind == "namedexpr") {
+    collect_target_locals(node.children.at(0), frame);
+  }
   for (auto const &child : node.children)
     collect_locals(child, frame);
 }
@@ -1930,6 +1937,7 @@ Value Interpreter::comprehension(Node const &node) {
     fail(token, "malformed comprehension");
   Environment local;
   local.parent = scope_;
+  local.is_comprehension = true;
   for (std::size_t i = 1; i < children.size(); ++i) {
     auto const &generator = children[i];
     if (generator.kind != "compfor" || generator.children.size() < 2)
@@ -2086,6 +2094,13 @@ Value Interpreter::eval(Node const &node) {
   if (kind == "conditional")
     return truth(eval(children.at(1))) ? eval(children.at(0))
                                        : eval(children.at(2));
+  if (kind == "namedexpr") {
+    auto value = eval(children.at(1));
+    auto *environment = scope_;
+    while (environment->is_comprehension) environment = environment->parent;
+    environment->values.insert_or_assign(children.at(0).token.text, value);
+    return value;
+  }
   if (kind == "slice") {
     auto object = eval(children.at(0));
     // Evaluate every supplied expression before validating slice components.
