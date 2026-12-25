@@ -576,6 +576,22 @@ print(show(show), show(*[repr]) + '!')
     output("print(repr('\xc3\xa9'), repr(None), repr(True), repr(range(2)))\n",
            "'\xc3\xa9' None True range(0, 2)\n");
     output("print(repr({1}), repr({'k': 0}.keys()))\n", "{1} dict_keys(['k'])\n");
+    output(R"py(f = ascii
+print(f, callable(f), f is ascii, f(*[42]), f(None), f(''))
+print(f("it's"), f('\x00\t\n\\\x7f'))
+print(f('\x80\xff\u0100\ud800\udc00\uffff\U00010000\U0010ffff'))
+print(f({'\u732b': ['\xe9', ('\U0001f600',)]}))
+)py", R"py(<built-in function ascii> True True 42 None ''
+"it's" '\x00\t\n\\\x7f'
+'\x80\xff\u0100\ud800\udc00\uffff\U00010000\U0010ffff'
+{'\u732b': ['\xe9', ('\U0001f600',)]}
+)py");
+    output(R"py(print(ascii('\\xe9\xe9'))
+)py", R"py('\\xe9\xe9'
+)py");
+    error("ascii()", "one argument");
+    error("ascii(1, 2)", "one argument");
+    error("ascii(object='x')", "keyword");
     error("repr()", "one argument");
     error("repr(1, 2)", "one argument");
     error("repr(obj='x')", "keyword");

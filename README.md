@@ -186,6 +186,7 @@ read-only as a syntax reference.
   or `0x` prefix. A negative sign precedes the prefix.
 - `abs(number)` accepts integers, booleans (returning 0 or 1), and floats.
   The absolute value of the minimum signed 64-bit integer raises an overflow error.
+- `ascii(object, /)` escapes non-ASCII code points in the representation with `\x`, `\u` or `\U`, including inside containers.
 - `repr(obj)` uses the same formatting as container elements, quoting strings and
   escaping ASCII control characters. Non-ASCII characters are emitted as-is.
 - `str()` returns an empty string. `str(object)` uses the same formatting as `print`

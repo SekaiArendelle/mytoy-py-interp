@@ -241,6 +241,7 @@ std::string display(Value const &value, bool repr) {
             if (*builtin == Builtin::ord) return "<built-in function ord>";
             if (*builtin == Builtin::maketrans) return "<built-in function maketrans>";
             if (*builtin == Builtin::absolute) return "<built-in function abs>";
+            if (*builtin == Builtin::ascii) return "<built-in function ascii>";
             if (*builtin == Builtin::repr) return "<built-in function repr>";
             if (*builtin == Builtin::print) return "<built-in function print>";
             if (*builtin == Builtin::str) return "<class 'str'>";
@@ -1334,6 +1335,26 @@ std::int64_t character_code(std::string_view ch, Token const &token) {
   return code;
 }
 
+std::string ascii_repr(std::string_view text, Token const &token) {
+  constexpr char hex[] = "0123456789abcdef";
+  std::string result;
+  result.reserve(text.size());
+  while (!text.empty()) {
+    auto ch = first_character(text);
+    text.remove_prefix(ch.size());
+    if (static_cast<unsigned char>(ch.front()) < 128) {
+      result += ch;
+      continue;
+    }
+    auto code = character_code(ch, token);
+    int digits = code <= 0xff ? 2 : code <= 0xffff ? 4 : 8;
+    result += digits == 2 ? "\\x" : digits == 4 ? "\\u" : "\\U";
+    for (int shift = 4 * (digits - 1); shift >= 0; shift -= 4)
+      result += hex[(code >> shift) & 15];
+  }
+  return result;
+}
+
 Value make_translation_table(std::vector<Value> const &args, Token const &token) {
   if (args.empty() || args.size() > 3) fail(token, "maketrans expects one to three arguments");
   auto table = std::make_shared<Dictionary>();
@@ -2071,6 +2092,7 @@ Value Interpreter::lookup(Token const &token) {
   if (token.text == "ord") return Value(Builtin::ord);
   if (token.text == "abs")
     return Value(Builtin::absolute);
+  if (token.text == "ascii") return Value(Builtin::ascii);
   if (token.text == "repr")
     return Value(Builtin::repr);
   if (token.text == "str")
@@ -2975,10 +2997,12 @@ Value Interpreter::eval(Node const &node) {
       auto number = integer(value, token);
       return Value(number < 0 ? subtract(0, number, token) : number);
     }
-    if (*builtin == Builtin::repr) {
+    if (*builtin == Builtin::repr || *builtin == Builtin::ascii) {
+      bool escape = *builtin == Builtin::ascii;
       if (args.size() != 1)
-        fail(token, "repr expects one argument");
-      return Value(display(args.front(), true));
+        fail(token, escape ? "ascii expects one argument" : "repr expects one argument");
+      auto text = display(args.front(), true);
+      return Value(escape ? ascii_repr(text, token) : std::move(text));
     }
     if (*builtin == Builtin::boolean) {
       if (args.size() > 1)
