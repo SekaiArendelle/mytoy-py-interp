@@ -43,6 +43,20 @@ void error(std::string_view source, std::string_view message = {}) {
 } // namespace
 
 int main() {
+    output("print([s.zfill(4) for s in ['', '1', '+1', '-1', '-', 'a+b', 'abcd', 'abcde']])\n",
+           "['0000', '0001', '+001', '-001', '-000', '0a+b', 'abcd', 'abcde']\n");
+    output("s = '-\xe7\x8c\xab'\nprint(s.zfill(4), len(s.zfill(4)), s.zfill(2) is s)\n",
+           "-00\xe7\x8c\xab 4 True\n");
+    output("s = 'abc'\nprint(s.zfill(-9223372036854775808) is s, ''.zfill(True))\n", "True 0\n");
+    output("s = '12'\nf = s.zfill\ns = '3'\nprint(callable(f), f(*[5]))\n", "True 00012\n");
+    output("s = '\xc2\x80\xe0\xa0\x80\xf0\x90\x80\x80'\nprint(len(s), s.zfill(4) == '0' + s)\n", "3 True\n");
+    error("'\xe7\x8c\xab'.zfill(9223372036854775807)", "padded string is too large");
+    error("'x'.zfill()", "one argument");
+    error("'x'.zfill(1, 2)", "one argument");
+    error("'x'.zfill(width=4)", "keyword");
+    error("'x'.zfill(2.0)", "expected an integer");
+    error("[].zfill(2)", "no attribute");
+
     output(R"(print(''.splitlines(), '\n'.splitlines(), 'a\r\n\rb\n'.splitlines())
 print('a\r\n\rb\n'.splitlines(True))
 print('a\x0bb\x0cc\x1cd\x1de\x1ef\x1fg'.splitlines())

@@ -45,6 +45,8 @@ read-only as a syntax reference.
   expose `numerator` and `denominator`.
 - `is_integer()` returns `True` for integers, booleans and finite floats with no fractional part.
 - Integers and booleans support `bit_length()` and `bit_count()` on the magnitude, excluding the sign.
+- `str.zfill(width, /)` pads with ASCII zeros after an optional leading `+` or `-`, measuring
+  width in Unicode code points. Strings already at least that wide are unchanged.
 - `str.splitlines(keepends=False)` recognizes Python line boundaries, including CRLF, NEL, U+2028
   and U+2029. A final line break does not add an extra empty line.
 - `str.isascii()` returns `True` for empty strings and strings containing only U+0000 through U+007F.

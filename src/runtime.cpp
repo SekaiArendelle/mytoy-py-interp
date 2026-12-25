@@ -1011,10 +1011,18 @@ Value string_literal(Token const &token) {
 }
 
 // Strings are stored as UTF-8; Python indexing and len count code points, not bytes.
+bool starts_code_point(unsigned char byte) {
+    return (byte & 0xc0) != 0x80;
+}
+
+std::int64_t string_length(std::string const &text) {
+    return std::ranges::count_if(text, starts_code_point);
+}
+
 std::vector<std::size_t> string_offsets(std::string const &text) {
     std::vector<std::size_t> offsets;
     for (std::size_t i = 0; i < text.size(); ++i)
-        if ((static_cast<unsigned char>(text[i]) & 0xc0) != 0x80)
+        if (starts_code_point(text[i]))
             offsets.push_back(i);
     offsets.push_back(text.size());
     return offsets;
@@ -1203,7 +1211,7 @@ Value attribute(Value receiver, Token const &token) {
   }
   bool string_method = name == "removeprefix" || name == "removesuffix" ||
                        name == "partition" || name == "rpartition" || name == "isascii" ||
-                       name == "splitlines";
+                       name == "splitlines" || name == "zfill";
   bool list_method = name == "append" || name == "extend" || name == "pop";
   bool dict_method = name == "get" || name == "keys" || name == "values" || name == "items" ||
                      name == "pop" || name == "setdefault" || name == "update" ||
@@ -1304,6 +1312,17 @@ Value call_method(BoundMethod const &method, std::vector<Value> &args, Token con
       return Value(std::ranges::all_of(*text, [](unsigned char byte) { return byte < 0x80; }));
     }
     if (args.size() != 1) fail(token, method.name + " expects one argument");
+    if (method.name == "zfill") {
+      auto width = integer(args[0], token);
+      auto length = string_length(*text);
+      if (width <= length) return receiver;
+      auto padding = static_cast<std::uint64_t>(width - length);
+      if (padding > text->max_size() - text->size()) fail(token, "padded string is too large");
+      auto result = *text;
+      auto offset = text->starts_with('+') || text->starts_with('-') ? 1u : 0u;
+      result.insert(offset, static_cast<std::size_t>(padding), '0');
+      return Value(std::move(result));
+    }
     auto pattern = std::get_if<std::string>(&args[0].data);
     if (!pattern) fail(token, method.name + " expects a string");
     if (method.name == "partition" || method.name == "rpartition") {
@@ -2570,7 +2589,7 @@ Value Interpreter::eval(Node const &node) {
     else if (auto view = std::get_if<View>(&args[0].data))
       size = (*view)->owner->keys.size();
     else if (auto text = std::get_if<std::string>(&args[0].data))
-      size = string_offsets(*text).size() - 1;
+      size = static_cast<std::size_t>(string_length(*text));
     else
       fail(token, "value has no length");
     if (size >
