@@ -93,6 +93,12 @@ bool truth(Value const &value) {
 bool numeric(Value const &value) {
     return value.data.index() >= 1 && value.data.index() <= 3;
 }
+std::uint64_t unsigned_magnitude(std::int64_t number) {
+    // Unsigned negation also handles INT64_MIN, whose magnitude cannot fit in int64_t.
+    auto bits = static_cast<std::uint64_t>(number);
+    return number < 0 ? 0 - bits : bits;
+}
+
 bool integral(Value const &value) {
     return value.data.index() == 1 || value.data.index() == 2;
 }
@@ -1172,7 +1178,8 @@ Value attribute(Value receiver, Token const &token) {
   bool set_method = name == "add" || name == "remove" || name == "discard" ||
                     name == "pop" || name == "clear" || name == "copy" ||
                     is_set_relation(name) || !set_operator(name).empty();
-  if ((list_method && std::holds_alternative<List>(receiver.data)) ||
+  if (((name == "bit_length" || name == "bit_count") && integral(receiver)) ||
+      (list_method && std::holds_alternative<List>(receiver.data)) ||
       (dict_method && std::holds_alternative<Dict>(receiver.data)) ||
       (name == "isdisjoint" && set_view(receiver)) ||
       (set_method && std::holds_alternative<Set>(receiver.data)))
@@ -1227,6 +1234,13 @@ void extend_list(Value const &receiver, Value const &source, Token const &token)
 
 Value call_method(BoundMethod const &method, std::vector<Value> &args, Token const &token) {
   auto const &receiver = method.receiver;
+  if (integral(receiver)) {
+    if (!args.empty()) fail(token, method.name + " expects no arguments");
+    auto magnitude = unsigned_magnitude(integer(receiver, token));
+    if (method.name == "bit_length") return Value(static_cast<std::int64_t>(std::bit_width(magnitude)));
+    if (method.name == "bit_count") return Value(static_cast<std::int64_t>(std::popcount(magnitude)));
+    fail(token, "unsupported integer method '" + method.name + "'");
+  }
   if (auto dict = std::get_if<Dict>(&receiver.data)) {
     auto &entries = **dict;
     if (method.name == "get" || method.name == "pop" || method.name == "setdefault") {
@@ -2352,9 +2366,7 @@ Value Interpreter::eval(Node const &node) {
         fail(token, name + " expects one argument");
       }
       auto number = integer(args.front(), token);
-      // Unsigned negation also handles INT64_MIN, whose magnitude cannot fit in int64_t.
-      auto magnitude = static_cast<std::uint64_t>(number);
-      if (number < 0) magnitude = 0 - magnitude;
+      auto magnitude = unsigned_magnitude(number);
       int base = *builtin == Builtin::bin ? 2 : *builtin == Builtin::oct ? 8 : 16;
       char digits[64];
       auto result = std::to_chars(digits, digits + sizeof(digits), magnitude, base);

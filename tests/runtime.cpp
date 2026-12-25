@@ -96,8 +96,18 @@ print(check, check(*[check]) is True, check(callable) is False)
            "<built-in function bin> 0b0 0b1 0b101010 -0b101010\n"
            "<built-in function oct> 0o0 0o1 0o52 -0o52\n"
            "<built-in function hex> 0x0 0x1 0x2a -0x2a\n");
-    output("n = -9223372036854775808\nprint(bin(n) == '-0b1' + '0' * 63, oct(n), hex(n))\n",
-           "True -0o1000000000000000000000 -0x8000000000000000\n");
+    output("n = -9223372036854775808\nprint(bin(n), oct(n), hex(n))\n",
+           "-0b1000000000000000000000000000000000000000000000000000000000000000"
+           " -0o1000000000000000000000 -0x8000000000000000\n");
+    output("for n in [0, False, True, 8, -37, 9223372036854775807, -9223372036854775808]:\n"
+           "    print(n.bit_length(), n.bit_count())\n",
+           "0 0\n0 0\n1 1\n4 1\n6 3\n63 63\n64 1\n");
+    output("n = -19\nf = n.bit_count\nn = 0\nprint(callable(f), f(*[]), (-19).bit_length())\n",
+           "True 3 5\n");
+    error("(1).bit_count(2)", "no arguments");
+    error("True.bit_length(x=1)", "keyword");
+    error("(1.0).bit_count()", "no attribute");
+    error("'1'.bit_length()", "no attribute");
     output("f = hex\nhex = 9223372036854775807\nprint(f(*[hex]))\n", "0x7fffffffffffffff\n");
     error("bin()", "bin expects one argument");
     error("oct(1, 2)", "oct expects one argument");
