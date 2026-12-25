@@ -1215,7 +1215,7 @@ Value attribute(Value receiver, Token const &token) {
   }
   bool string_method = name == "removeprefix" || name == "removesuffix" ||
                        name == "partition" || name == "rpartition" || name == "isascii" ||
-                       name == "splitlines" || name == "zfill" || is_alignment(name);
+                       name == "splitlines" || name == "expandtabs" || name == "zfill" || is_alignment(name);
   bool list_method = name == "append" || name == "extend" || name == "pop";
   bool dict_method = name == "get" || name == "keys" || name == "values" || name == "items" ||
                      name == "pop" || name == "setdefault" || name == "update" ||
@@ -1277,6 +1277,33 @@ void extend_list(Value const &receiver, Value const &source, Token const &token)
   if (values.size() > items.max_size() - items.size())
     fail(token, "extended list is too large");
   items.insert(items.end(), std::make_move_iterator(values.begin()), std::make_move_iterator(values.end()));
+}
+
+Value expand_tabs(Value const &receiver, std::int64_t size, Token const &token) {
+  if (size < std::numeric_limits<int>::min() || size > std::numeric_limits<int>::max())
+    fail(token, "tabsize out of range");
+  auto const &text = std::get<std::string>(receiver.data);
+  if (text.find('\t') == std::string::npos) return receiver;
+  auto stop = size > 0 ? static_cast<std::size_t>(size) : 0;
+  std::size_t column = 0;
+  std::string result;
+  result.reserve(text.size());
+  for (char byte : text) {
+    if (byte == '\t') {
+      if (stop) {
+        auto spaces = stop - column % stop;
+        if (spaces > result.max_size() - result.size()) fail(token, "expanded string is too large");
+        result.append(spaces, ' ');
+      }
+      // The next tab stop is a new origin for column calculations.
+      column = 0;
+    } else {
+      result += byte;
+      if (byte == '\r' || byte == '\n') column = 0;
+      else if (starts_code_point(byte)) ++column;
+    }
+  }
+  return Value(std::move(result));
 }
 
 std::size_t line_break_size(std::string_view tail) {
@@ -2425,16 +2452,20 @@ Value Interpreter::eval(Node const &node) {
         apply_entries((*method)->receiver, args, keywords, token);
         return Value{};
       }
-      if ((*method)->name == "splitlines") {
-        if (args.size() > 1) fail(token, "splitlines expects at most one argument");
-        Value const *keepends = args.empty() ? nullptr : &args[0];
+      auto const &method_name = (*method)->name;
+      if (method_name == "splitlines" || method_name == "expandtabs") {
+        std::string parameter = method_name == "splitlines" ? "keepends" : "tabsize";
+        if (args.size() > 1) fail(token, method_name + " expects at most one argument");
+        Value const *arg = args.empty() ? nullptr : &args[0];
         for (auto const &[origin, key, value] : keywords) {
           auto const &name = std::get<std::string>(key.data);
-          if (name != "keepends") fail(*origin, "splitlines got an unexpected keyword argument '" + name + "'");
-          if (keepends) fail(*origin, "splitlines got multiple values for argument 'keepends'");
-          keepends = &value;
+          if (name != parameter) fail(*origin, method_name + " got an unexpected keyword argument '" + name + "'");
+          if (arg) fail(*origin, method_name + " got multiple values for argument '" + parameter + "'");
+          arg = &value;
         }
-        return split_lines(std::get<std::string>((*method)->receiver.data), keepends && truth(*keepends));
+        auto const &receiver = (*method)->receiver;
+        if (method_name == "expandtabs") return expand_tabs(receiver, arg ? integer(*arg, token) : 8, token);
+        return split_lines(std::get<std::string>(receiver.data), arg && truth(*arg));
       }
       if (!keywords.empty())
         fail(token, "keyword arguments are not supported for this method");

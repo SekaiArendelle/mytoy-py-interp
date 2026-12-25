@@ -43,6 +43,22 @@ void error(std::string_view source, std::string_view message = {}) {
 } // namespace
 
 int main() {
+    output("print('ab\\tc'.expandtabs(), 'abcd\\t\\tx'.expandtabs(4))\n", "ab      c abcd        x\n");
+    output("s = 'ab\\rX\\tY\\n\\tZ\\r\\n\\t'\nprint(s.expandtabs(tabsize=3) == 'ab\\rX  Y\\n   Z\\r\\n   ')\n", "True\n");
+    output("s = '\xe7\x8c\xab\\tX\xe2\x80\xa8\\tY'\nf = s.expandtabs\ns = ''\n"
+           "print(f(**{'tabsize': 4}))\n", "\xe7\x8c\xab   X\xe2\x80\xa8  Y\n");
+    output("s = 'a\\tb'\nprint(s.expandtabs(0), s.expandtabs(-2), s.expandtabs(*[True]))\n", "ab ab a b\n");
+    output("s = 'plain'\nprint(s.expandtabs() is s, ''.expandtabs(2147483647) == '')\n", "True True\n");
+    error("''.expandtabs(2147483648)", "tabsize out of range");
+    error("''.expandtabs(-2147483649)", "tabsize out of range");
+    error("''.expandtabs(2.0)", "expected an integer");
+    error("''.expandtabs(1, 2)", "at most one argument");
+    error("''.expandtabs(1, tabsize=2)", "multiple values");
+    error("''.expandtabs(size=4)", "unexpected keyword");
+    error("''.expandtabs(keepends=True)", "unexpected keyword");
+    error("''.splitlines(tabsize=4)", "unexpected keyword");
+    error("[].expandtabs()", "no attribute");
+
     output("print(('ab'.ljust(4), 'ab'.rjust(4), 'ab'.center(4)))\n", "('ab  ', '  ab', ' ab ')\n");
     output("print('ab'.center(5, '.'), 'abc'.center(6, '.'), ''.center(3, '+'))\n",
            "..ab. .abc.. +++\n");

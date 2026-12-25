@@ -49,6 +49,8 @@ read-only as a syntax reference.
   character (default: space), both positional only. Width counts code points, not display columns.
 - `str.zfill(width, /)` pads with ASCII zeros after an optional leading `+` or `-`, measuring
   width in Unicode code points. Strings already at least that wide are unchanged.
+- `str.expandtabs(tabsize=8)` replaces tabs with spaces up to the next tab stop, counting Unicode
+  code points. CR and LF reset the column. Nonpositive tab sizes remove tabs.
 - `str.splitlines(keepends=False)` recognizes Python line boundaries, including CRLF, NEL, U+2028
   and U+2029. A final line break does not add an extra empty line.
 - `str.isascii()` returns `True` for empty strings and strings containing only U+0000 through U+007F.
