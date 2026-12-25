@@ -1552,10 +1552,11 @@ Value search_string(std::string const &text, std::string const &name,
                     std::vector<Value> const &args, Token const &token) {
   if (args.empty() || args.size() > 3) fail(token, name + " expects one to three arguments");
   std::string_view window = text;
+  std::vector<std::size_t> offsets;
   std::uint64_t start = 0;
   bool valid = true;
   if (args.size() > 1) {
-    auto offsets = string_offsets(text);
+    offsets = string_offsets(text);
     auto length = offsets.size() - 1;
     // Preserve positive starts past the end: even an empty affix cannot match there.
     auto raw = std::holds_alternative<std::monostate>(args[1].data) ? 0 : integer(args[1], token);
@@ -1583,7 +1584,10 @@ Value search_string(std::string const &text, std::string const &name,
       if (name == "index" || name == "rindex") fail(token, "substring not found");
       return Value(std::int64_t{-1});
     }
-    return Value(static_cast<std::int64_t>(start) + string_length(window.substr(0, pos)));
+    if (offsets.empty()) return Value(string_length(window.substr(0, pos)));
+    // Bounded searches already have the byte offset of every code point, including the end.
+    auto match = std::ranges::lower_bound(offsets, offsets[start] + pos);
+    return Value(static_cast<std::int64_t>(match - offsets.begin()));
   }
   auto matches = [&](Value const &candidate) {
     auto pattern = std::get_if<std::string>(&candidate.data);

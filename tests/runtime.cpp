@@ -162,6 +162,11 @@ print(f(*['\u732b\U0001f600', -4]))
     error("''.find()", "one to three");
     error("''.rfind('', 1, 2, 3)", "one to three");
     error("''.find('', start=0)", "keyword");
+    output(R"(s = '\U0001f600\u732ba\u20ac\x00a\u732b'
+print(s.find('a', 1, -1), s.rfind('a', 1, -1), s.index('\x00', -5), s.rindex('\u732b', 1))
+print(s.find('', -3), s.rfind('', 2, -1), s.rindex('', len(s)), ''.find('', 0, 0))
+)", "2 5 4 6\n4 6 7 0\n");
+    error("'abc'.rindex(('c',), 0, 3)", "expects a string");
     error("'abc'.find(('a',))", "expects a string");
     error("'abc'.rfind(('c',), 0, 3)", "expects a string");
     error("''.rfind(('a',), 9)", "expects a string");
