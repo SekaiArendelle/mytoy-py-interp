@@ -65,6 +65,8 @@ read-only as a syntax reference.
 - String methods `partition(sep, /)` and `rpartition(sep, /)` return `(before, sep, after)` at the
   first or last match. With no match the original string is first or last respectively, and both
   other fields are empty strings. An empty separator is an error.
+- `startswith` and `endswith` accept a string or a tuple of alternatives and optional positional
+  start and end bounds measured in Unicode code points.
 - Strings support `removeprefix(prefix, /)` and `removesuffix(suffix, /)`. Each removes one exact
   match at the corresponding end, leaving the string unchanged for an empty or unmatched argument.
 - Bound methods: `append(value)`, `extend(iterable)` and `pop([index])` on lists,

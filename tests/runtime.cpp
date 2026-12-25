@@ -43,6 +43,31 @@ void error(std::string_view source, std::string_view message = {}) {
 } // namespace
 
 int main() {
+    output(R"(s = 'abc'
+print(s.startswith('ab'), s.endswith('bc'), s.startswith('bc'), s.endswith('abcd'))
+for f in (s.startswith, s.endswith):
+    print(f('', 3), f('', 4), f('', 2, 1), f('', 1, 1), f('', 0, -9))
+    print(f('b', True, -1), f('abc', -9223372036854775808, 9223372036854775807), f((), None, None))
+    print(f(('z', 'abc', 1)), f(('x', 'y')))
+print(''.startswith('', None), ''.endswith('', 1))
+s = '\u732b\U0001f600\x00z'
+f = s.endswith
+s = ''
+print(f(*[('\x00', 'z'), -3, -1]), '\u732b\U0001f600'.startswith('\U0001f600', 1, None))
+)", "True True False False\n"
+    "True False False True True\nTrue True False\nTrue False\n"
+    "True False False True True\nTrue True False\nTrue False\nTrue False\nTrue True\n");
+    output("print('abc'.startswith('ab', 0, -2), 'abc'.endswith('bc', 0, -1))\n", "False False\n");
+    error("''.startswith()", "one to three");
+    error("''.endswith('', 1, 2, 3)", "one to three");
+    error("''.startswith('', start=0)", "keyword");
+    error("''.endswith([''])", "string or tuple");
+    error("'abc'.startswith(('x', 1, 'a'))", "string or tuple");
+    error("'abc'.endswith((1,), 7)", "string or tuple");
+    error("''.startswith((), 1.0)", "expected an integer");
+    error("''.endswith('', None, '1')", "expected an integer");
+    error("[].startswith('')", "no attribute");
+
     output(R"(print('aaaaa'.replace('aa', 'x'), 'aaa'.replace('a', 'aa', count=2), 'abba'.replace('b', ''))
 print(['ab'.replace('', '.', n) for n in [-2, 0, 1, 2, 3, 4]])
 print(''.replace('', 'x'), 'ab'.replace('a', 'b', False), 'aa'.replace('a', 'x', True))

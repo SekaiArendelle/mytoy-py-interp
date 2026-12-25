@@ -1226,7 +1226,8 @@ Value attribute(Value receiver, Token const &token) {
     // This class method never retains the instance used to access it.
     return Value(std::make_shared<BoundMethod const>(Value(Builtin::dict), name));
   }
-  bool string_method = name == "removeprefix" || name == "removesuffix" ||
+  bool string_method = name == "startswith" || name == "endswith" ||
+                       name == "removeprefix" || name == "removesuffix" ||
                        name == "partition" || name == "rpartition" || name == "isascii" || name == "isspace" ||
                        name == "splitlines" || name == "expandtabs" || name == "zfill" ||
                        name == "join" || name == "replace" || is_alignment(name) || is_strip_method(name);
@@ -1489,9 +1490,36 @@ Value align_string(BoundMethod const &method, std::vector<Value> const &args, To
   return Value(std::move(result));
 }
 
+bool matches_affix(std::string const &text, std::string const &name,
+                   std::vector<Value> const &args, Token const &token) {
+  if (args.empty() || args.size() > 3) fail(token, name + " expects one to three arguments");
+  std::string_view window = text;
+  bool valid = true;
+  if (args.size() > 1) {
+    auto offsets = string_offsets(text);
+    auto length = offsets.size() - 1;
+    // Preserve positive starts past the end: even an empty affix cannot match there.
+    auto raw = std::holds_alternative<std::monostate>(args[1].data) ? 0 : integer(args[1], token);
+    auto start = raw < 0 ? slice_endpoint(args[1], length, false, 0, token) : static_cast<std::uint64_t>(raw);
+    auto end = args.size() == 3 ? slice_endpoint(args[2], length, false, length, token) : length;
+    valid = start <= end;
+    if (valid) window = window.substr(offsets[start], offsets[end] - offsets[start]);
+  }
+  auto matches = [&](Value const &candidate) {
+    auto pattern = std::get_if<std::string>(&candidate.data);
+    if (!pattern) fail(token, name + " expects a string or tuple of strings");
+    return valid && (name == "startswith" ? window.starts_with(*pattern) : window.ends_with(*pattern));
+  };
+  if (auto tuple = std::get_if<Tuple>(&args[0].data))
+    return std::ranges::any_of(**tuple, matches);
+  return matches(args[0]);
+}
+
 Value call_method(BoundMethod const &method, std::vector<Value> &args, Token const &token) {
   auto const &receiver = method.receiver;
   if (auto text = std::get_if<std::string>(&receiver.data)) {
+    if (method.name == "startswith" || method.name == "endswith")
+      return Value(matches_affix(*text, method.name, args, token));
     if (is_strip_method(method.name)) return strip_string(method, args, token);
     if (is_alignment(method.name)) return align_string(method, args, token);
     if (method.name == "isascii" || method.name == "isspace") {
