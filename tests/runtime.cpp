@@ -44,6 +44,17 @@ void error(std::string_view source, std::string_view message = {}) {
 
 int main() {
     output("", "");
+    output(R"(print(bool(), bool(None), bool(0), bool(-0.0), bool(''), bool('False'))
+print(bool([]), bool((0,)), bool(set()), bool({0: None}.values()))
+print(bool(range(0)), bool(range(-9223372036854775808, 9223372036854775807)))
+convert = bool
+bool = 42
+print(convert, convert(*[bool]) is True, convert(*[]) is False)
+)", "False False False False False True\nFalse True False True\nFalse True\n"
+    "<class 'bool'> True True\n");
+    output("print(bool(True) is True, bool(False) is False, bool is bool)\n", "True True True\n");
+    error("bool(0, 1)", "at most one");
+    error("bool(object=True)", "keyword");
     output(R"(print(all([]), any(()), all('abc'), any(''))
 print(all([1, 'x', [0]]), any([None, 0, '', [], {}]))
 d = {0: 1}

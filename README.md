@@ -133,7 +133,7 @@ read-only as a syntax reference.
 - Syntax checking of `import`, `from ... import`, and Python 3.15
   `lazy import` / `lazy from ... import` via `--check` only. This does not load
   modules or implement lazy-import execution.
-- Built-ins: `print`, `len`, short-circuiting `all` and `any`, and `range(stop)`, `range(start, stop)`,
+- Built-ins: `print`, `len`, `bool`, short-circuiting `all` and `any`, and `range(stop)`, `range(start, stop)`,
   `range(start, stop, step)`. `list()` and `tuple()` accept zero arguments or
   one iterable. Both make shallow conversions; `tuple(t)` returns `t` unchanged
   if it is already a tuple. Converting a range is limited to 1,000,000 items.
