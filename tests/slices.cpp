@@ -274,11 +274,24 @@ for start in range(10):
 for start, first in [(None, 4)] + bounds:
     for stop, limit in [(None, -1)] + bounds:
         for step in [-1, -2, -5, -9223372036854775808]:
-            a = [[i] for i in range(5)]
+            # Walk the expected indices directly, without slice or range membership.
+            written = [0, 1, 2, 3, 4]
+            expected_write = [0, 1, 2, 3, 4]
+            replacement = []
+            index = first
+            while index > limit:
+                value = 10 + len(replacement)
+                replacement.append(value)
+                expected_write[index] = value
+                index += step
+            written[start:stop:step] = replacement
+            if written != expected_write:
+                print('write', start, stop, step, written, expected_write)
+            a = [[0], [1], [2], [3], [4]]
             del a[start:stop:step]
-            expected = [[i] for i in range(5) if i not in range(first, limit, step)]
+            expected = [[i] for i in [0, 1, 2, 3, 4] if expected_write[i] == i]
             if a != expected:
-                print(start, stop, step, a, expected)
+                print('delete', start, stop, step, a, expected)
 )", "");
     error("del [1, 2][::0]\n", "zero");
     error("del (1, 2)[:]\n", "slice deletion");
