@@ -43,6 +43,32 @@ void error(std::string_view source, std::string_view message = {}) {
 } // namespace
 
 int main() {
+    output(R"(print(chr(65), ord('a'), ord('\x80'), ord('\u20ac'), ord('\U0001f600'))
+print(chr(0) == '\x00', chr(255) == '\xff', chr(8364) == '\u20ac', chr(128512) == '\U0001f600')
+for n in [0, 127, 128, 2047, 2048, 55296, 57343, 65535, 65536, 1114111]:
+    print(ord(chr(n)), len(chr(n)))
+f = ord
+print(f(*[chr(True)]), ord(chr(False)), callable(chr), f is ord, chr is ord)
+print(chr, repr(ord))
+)", "A 97 128 8364 128512\nTrue True True True\n0 1\n127 1\n128 1\n2047 1\n2048 1\n55296 1\n57343 1\n"
+    "65535 1\n65536 1\n1114111 1\n1 0 True True False\n<built-in function chr> <built-in function ord>\n");
+    error("chr(-1)", "out of range");
+    error("chr(1114112)", "out of range");
+    error("chr(9223372036854775807)", "out of range");
+    error("chr(65.0)", "expected an integer");
+    error("chr()", "one argument");
+    error("chr(1, 2)", "one argument");
+    error("chr(codepoint=65)", "keyword");
+    output("print(ord('\\ud800'))\n", "55296\n");
+    error("ord('\\ud800\\udc00')", "single character");
+    error("ord('')", "single character");
+    error("ord('ab')", "single character");
+    error("ord('e\\u0301')", "single character");
+    error("ord(42)", "single character");
+    error("ord()", "one argument");
+    error("ord('a', 'b')", "one argument");
+    error("ord(character='a')", "keyword");
+
     output(R"(s = '  a  b c  '
 print(s.split(), s.rsplit(None))
 print(s.split(maxsplit=0), s.rsplit(None, False))

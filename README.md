@@ -175,6 +175,8 @@ read-only as a syntax reference.
 - `pow(base, exp, mod=None)` uses `**` and accepts keyword arguments. Non-`None` moduli are not supported.
 - `divmod(x, y)` returns `(x // y, x % y)` for integers, booleans and floats.
 - `callable(obj)` recognizes user functions, built-ins and bound methods without invoking them.
+- `chr(codepoint, /)` converts integers in `0..0x10FFFF` to single-character strings.
+  `ord(character, /)` returns the Unicode code point of a single-character string.
 - `bin(n)`, `oct(n)` and `hex(n)` format integers and booleans with a `0b`, `0o`
   or `0x` prefix. A negative sign precedes the prefix.
 - `abs(number)` accepts integers, booleans (returning 0 or 1), and floats.

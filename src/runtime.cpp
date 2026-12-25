@@ -237,6 +237,8 @@ std::string display(Value const &value, bool repr) {
             if (*builtin == Builtin::bin) return "<built-in function bin>";
             if (*builtin == Builtin::oct) return "<built-in function oct>";
             if (*builtin == Builtin::hex) return "<built-in function hex>";
+            if (*builtin == Builtin::chr) return "<built-in function chr>";
+            if (*builtin == Builtin::ord) return "<built-in function ord>";
             if (*builtin == Builtin::absolute) return "<built-in function abs>";
             if (*builtin == Builtin::repr) return "<built-in function repr>";
             if (*builtin == Builtin::print) return "<built-in function print>";
@@ -1961,6 +1963,8 @@ Value Interpreter::lookup(Token const &token) {
   if (token.text == "bin") return Value(Builtin::bin);
   if (token.text == "oct") return Value(Builtin::oct);
   if (token.text == "hex") return Value(Builtin::hex);
+  if (token.text == "chr") return Value(Builtin::chr);
+  if (token.text == "ord") return Value(Builtin::ord);
   if (token.text == "abs")
     return Value(Builtin::absolute);
   if (token.text == "repr")
@@ -2817,6 +2821,25 @@ Value Interpreter::eval(Node const &node) {
       if (!numeric(args[0]) || !numeric(args[1]))
         fail(token, "divmod expects numeric arguments");
       return binary_without_views("divmod", args[0], args[1], token);
+    }
+    if (*builtin == Builtin::chr) {
+      if (args.size() != 1) fail(token, "chr expects one argument");
+      auto code = integer(args.front(), token);
+      if (code < 0 || code > 0x10ffff) fail(token, "chr argument out of range");
+      std::string result;
+      append_utf8(result, static_cast<std::uint32_t>(code), token);
+      return Value(std::move(result));
+    }
+    if (*builtin == Builtin::ord) {
+      if (args.size() != 1) fail(token, "ord expects one argument");
+      auto text = std::get_if<std::string>(&args.front().data);
+      if (!text || text->empty() || text->size() > 4 || first_character(*text).size() != text->size())
+        fail(token, "ord expects a single character");
+      constexpr unsigned masks[] = {0, 0x7f, 0x1f, 0x0f, 0x07};
+      std::int64_t code = text->front() & masks[text->size()];
+      for (std::size_t i = 1; i < text->size(); ++i)
+        code = (code << 6) | ((*text)[i] & 0x3f);
+      return Value(code);
     }
     if (*builtin == Builtin::callable) {
       if (args.size() != 1)
