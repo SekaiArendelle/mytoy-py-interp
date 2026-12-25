@@ -1256,7 +1256,7 @@ Value attribute(Value receiver, Token const &token) {
   if (((name == "is_integer" || name == "conjugate" || name == "as_integer_ratio") && numeric(receiver)) ||
       ((name == "bit_length" || name == "bit_count") && integral(receiver)) ||
       (string_method && std::holds_alternative<std::string>(receiver.data)) ||
-      (name == "count" && sequence_items(receiver)) ||
+      ((name == "count" || name == "index") && sequence_items(receiver)) ||
       (list_method && std::holds_alternative<List>(receiver.data)) ||
       (dict_method && std::holds_alternative<Dict>(receiver.data)) ||
       (name == "isdisjoint" && set_view(receiver)) ||
@@ -1852,6 +1852,17 @@ Value call_method(BoundMethod const &method, std::vector<Value> &args, Token con
     }
     if (entries.items.empty()) fail(token, "pop from an empty set");
     return erase_item(entries, entries.items.back(), false, token);
+  }
+  if (method.name == "index") {
+    if (args.empty() || args.size() > 3) fail(token, "index expects one to three arguments");
+    auto const &items = *sequence_items(receiver);
+    auto start = args.size() >= 2 ? clipped_index(integer(args[1], token), items.size(), false) : 0;
+    auto stop = args.size() == 3 ? clipped_index(integer(args[2], token), items.size(), false) : items.size();
+    for (auto i = start; i < stop; ++i) {
+      if (same_item(items[i], args[0], token)) return Value(static_cast<std::int64_t>(i));
+    }
+    fail(token, std::holds_alternative<List>(receiver.data) ? "list.index(x): x not in list"
+                                                          : "tuple.index(x): x not in tuple");
   }
   if (method.name == "count") {
     if (args.size() != 1) fail(token, "count expects exactly one argument");

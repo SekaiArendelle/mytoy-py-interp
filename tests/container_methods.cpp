@@ -47,6 +47,33 @@ void expect_error(std::string_view label, std::string_view source,
 } // namespace
 
 int main() {
+    expect_output("sequence index uses original positions and clipped bounds", R"(for a in [[True, 0, 1.0, 1], (True, 0, 1.0, 1)]:
+    print(a.index(1), a.index(1, True), a.index(1, -1), a.index(1, -3, -1))
+    print(a.index(0, -9223372036854775808, 9223372036854775807))
+)", "0 2 3 2\n1\n0 2 3 2\n1\n");
+    expect_output("bound index and nested equality", R"(a = [[1], {'x': 2}]
+find = a.index
+a.insert(0, None)
+a = []
+print(find(*[[True], 1]), find({'x': 2}), ('ab', 'b').index('b'), 'abc'.index('bc'))
+inf = 1e308 * 2.0
+nan = inf - inf
+print((0, nan).index(nan))
+)", "1 2 1 1\n1\n");
+    expect_error("index distinct NaN", "inf = 1e308 * 2.0\n[inf - inf].index(inf - inf)\n", "not in list");
+    expect_error("index empty", "[].index(1)\n", "not in list");
+    expect_error("index missing", "(1, 2).index('1')\n", "not in tuple");
+    expect_error("index exclusive stop", "[0, 1].index(1, 0, 1)\n", "not in list");
+    expect_error("index reversed bounds", "(0, 1).index(1, 2, 0)\n", "not in tuple");
+    expect_error("index past end", "[1].index(1, 9)\n", "not in list");
+    expect_error("index negative stop", "(1,).index(1, 0, -10)\n", "not in tuple");
+    expect_error("index missing argument", "[].index()\n", "one to three");
+    expect_error("index extra argument", "().index(1, 2, 3, 4)\n", "one to three");
+    expect_error("index None start", "[].index(1, None)\n", "expected an integer");
+    expect_error("index float stop", "().index(1, 0, 1.0)\n", "expected an integer");
+    expect_error("index keyword", "[1].index(1, start=0)\n", "keyword");
+    expect_error("tuple index keyword", "(1,).index(value=1)\n", "keyword");
+
     expect_output("list count follows bound receiver and numeric equality", R"(a = [True, 1, 1.0, '1']
 count = a.count
 print(count(1), count('1'), count(None), a)

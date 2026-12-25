@@ -95,6 +95,9 @@ read-only as a syntax reference.
   Negative indices count from the end; out-of-range positions clip to either end.
   Lists and tuples support `count(value, /)`, returning the number of matching
   elements (zero if absent) without modifying the sequence.
+  `list.index(value[, start[, stop]])` and `tuple.index(...)` return the first matching
+  index in the original sequence or report an error if absent. Optional positional
+  integer bounds follow slice rules, with an exclusive stop.
   `list.remove(value, /)` deletes the first matching item and returns `None`.
   If no item matches, it reports a runtime error without changing the list.
   Except for `dict.update`, methods accept positional arguments only. Saving a method, e.g.
