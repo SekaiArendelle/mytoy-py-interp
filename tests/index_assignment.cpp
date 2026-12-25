@@ -75,6 +75,16 @@ def index():
 del container("first", items)[index()]
 print(items)
 )", "first\nindex\n[]\n");
+    expect_output("slice expression used as a dictionary deletion key", R"(mapping = {'a': 1}
+del mapping['ab'[:1]]
+print(mapping)
+)", "{}\n");
+    expect_output("delete indexed targets sequentially in function", R"(items = [1, 2, 3]
+def remove_first_two():
+    del items[0], items[0]
+remove_first_two()
+print(items)
+)", "[3]\n");
 
     expect_output("list replacement negative and bool indices", R"(a = [1, 2, 3]
 alias = a

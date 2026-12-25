@@ -48,17 +48,23 @@ void expect_error(std::string_view label, std::string_view source,
 } // namespace
 
 int main() {
-    expect_output("delete names", R"(a = 1
-b = 2
-del a, b
-print("deleted")
-)", "deleted\n");
+    expect_output("delete names", R"(len = 1
+list = 2
+del len, list
+print(len(list((1, 2))))
+)", "2\n");
     expect_error("delete missing name", "del missing\n", "is not defined");
     expect_error("delete unbound function local", "def f():\n    del missing\nf()\n", "unbound");
     expect_error("deleted function local is unbound", R"(def f():
     a = 2
     del a
     print(a)
+f()
+)", "unbound");
+    expect_error("delete makes local name statically local", R"(a = 1
+def f():
+    print(a)
+    del a
 f()
 )", "unbound");
 

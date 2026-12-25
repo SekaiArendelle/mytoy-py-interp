@@ -454,9 +454,9 @@ class Parser {
                 auto target = target_item();
                 if (target.kind != "name" && target.kind != "index")
                     fail("del target must be a name or index");
-                if (target.kind == "index" &&
-                    (target.children.size() != 2 || target.children[1].kind == "slice"))
-                    fail("del does not support slices");
+                if (target.kind == "name" &&
+                    (reserved(target.token.text) || target.token.text == "__debug__"))
+                    fail("del target must be a writable name or index");
                 targets.push_back(std::move(target));
             } while (accept(",") && !kind("newline") && !kind("eof") && !at(";"));
             return checked({"del", std::move(token), std::move(targets)});
