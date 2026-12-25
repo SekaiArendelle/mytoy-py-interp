@@ -43,6 +43,15 @@ void error(std::string_view source, std::string_view message = {}) {
 } // namespace
 
 int main() {
+    output("print(''.isascii(), 'Hello 123!'.isascii(), '\\x00\\x7f'.isascii())\n", "True True True\n");
+    output("print('\xc2\x80'.isascii(), 'abc\\x00\xc3\xa9'.isascii(), '\xe7\x8c\xab!'.isascii())\n",
+           "False False False\n");
+    output("s = 'abc'\nf = s.isascii\ns = '\xc3\xa9'\nprint(callable(f), f(*[]), s.isascii())\n",
+           "True True False\n");
+    error("'abc'.isascii(1)", "no arguments");
+    error("''.isascii(x=1)", "keyword");
+    error("(1).isascii()", "no attribute");
+
     output("s = 'ababa'\nprint(s.partition('aba'), s.rpartition('aba'))\n",
            "('', 'aba', 'ba') ('ab', 'aba', '')\n");
     output("s = 'topic'\nprint(s.partition(':'), s.rpartition(':'))\n",

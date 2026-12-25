@@ -45,6 +45,7 @@ read-only as a syntax reference.
   expose `numerator` and `denominator`.
 - `is_integer()` returns `True` for integers, booleans and finite floats with no fractional part.
 - Integers and booleans support `bit_length()` and `bit_count()` on the magnitude, excluding the sign.
+- `str.isascii()` returns `True` for empty strings and strings containing only U+0000 through U+007F.
 - String methods `partition(sep, /)` and `rpartition(sep, /)` return `(before, sep, after)` at the
   first or last match. With no match the original string is first or last respectively, and both
   other fields are empty strings. An empty separator is an error.

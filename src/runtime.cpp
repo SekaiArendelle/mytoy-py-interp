@@ -1202,7 +1202,7 @@ Value attribute(Value receiver, Token const &token) {
     return Value(std::make_shared<BoundMethod const>(Value(Builtin::dict), name));
   }
   bool string_method = name == "removeprefix" || name == "removesuffix" ||
-                       name == "partition" || name == "rpartition";
+                       name == "partition" || name == "rpartition" || name == "isascii";
   bool list_method = name == "append" || name == "extend" || name == "pop";
   bool dict_method = name == "get" || name == "keys" || name == "values" || name == "items" ||
                      name == "pop" || name == "setdefault" || name == "update" ||
@@ -1269,6 +1269,10 @@ void extend_list(Value const &receiver, Value const &source, Token const &token)
 Value call_method(BoundMethod const &method, std::vector<Value> &args, Token const &token) {
   auto const &receiver = method.receiver;
   if (auto text = std::get_if<std::string>(&receiver.data)) {
+    if (method.name == "isascii") {
+      if (!args.empty()) fail(token, "isascii expects no arguments");
+      return Value(std::ranges::all_of(*text, [](unsigned char byte) { return byte < 0x80; }));
+    }
     if (args.size() != 1) fail(token, method.name + " expects one argument");
     auto pattern = std::get_if<std::string>(&args[0].data);
     if (!pattern) fail(token, method.name + " expects a string");
