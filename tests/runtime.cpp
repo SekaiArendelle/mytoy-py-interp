@@ -43,6 +43,24 @@ void error(std::string_view source, std::string_view message = {}) {
 } // namespace
 
 int main() {
+    output(R"(items = []
+clone = items.copy
+print(clone(), clone() is items, clone() is clone())
+items.extend([1, [2]])
+source = items
+items = []
+other = clone(*[])
+print(source == other, source is other, source[1] is other[1])
+other[1].append(3)
+other.append(4)
+print(source, other)
+source.clear()
+print(source, other)
+)", "[] False False\nTrue False True\n[1, [2, 3]] [1, [2, 3], 4]\n[] [1, [2, 3], 4]\n");
+    error("[].copy(None)", "no arguments");
+    error("[1].copy(x=1)", "keyword");
+    error("().copy()", "no attribute");
+
     output(R"(child = [1]
 items = [child, 2, 3]
 alias = items

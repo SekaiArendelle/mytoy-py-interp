@@ -1245,7 +1245,7 @@ Value attribute(Value receiver, Token const &token) {
                        name == "expandtabs" || name == "zfill" ||
                        name == "join" || name == "replace" || is_alignment(name) || is_strip_method(name);
   bool list_method = name == "append" || name == "extend" || name == "pop" ||
-                     name == "reverse" || name == "clear";
+                     name == "reverse" || name == "clear" || name == "copy";
   bool dict_method = name == "get" || name == "keys" || name == "values" || name == "items" ||
                      name == "pop" || name == "setdefault" || name == "update" ||
                      name == "clear" || name == "copy" || name == "popitem";
@@ -1851,9 +1851,10 @@ Value call_method(BoundMethod const &method, std::vector<Value> &args, Token con
     if (entries.items.empty()) fail(token, "pop from an empty set");
     return erase_item(entries, entries.items.back(), false, token);
   }
-  if (method.name == "reverse" || method.name == "clear") {
+  if (method.name == "reverse" || method.name == "clear" || method.name == "copy") {
     if (!args.empty()) fail(token, "list." + method.name + " expects no arguments");
     auto &items = *std::get<List>(receiver.data);
+    if (method.name == "copy") return Value(std::make_shared<std::vector<Value>>(items));
     if (method.name == "clear") items.clear();
     else std::ranges::reverse(items);
     return Value{};
