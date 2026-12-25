@@ -44,6 +44,26 @@ void error(std::string_view source, std::string_view message = {}) {
 
 int main() {
     output("", "");
+    output(R"(emit = print
+emit(1, 2, 3, sep='::', end='!')
+print(*['a', 'b'], **{'sep': '', 'end': ''})
+print(end='.')
+print('x', 'y', sep=None, end=None, file=None)
+)", "1::2::3!ab.x y\n");
+    struct Buffer : std::stringbuf {
+        int flushes = 0;
+        int sync() override { ++flushes; return 0; }
+    } buffer;
+    std::ostream stream(&buffer);
+    mytoy::run("print(1, flush=[])\nprint(2, flush=1)\n", stream);
+    if (buffer.flushes != 1 || buffer.str() != "1\n2\n") {
+        std::cerr << "unexpected print flush behavior\n";
+        ++failures;
+    }
+    error("print(1, sep=0)", "sep");
+    error("print(end=[])", "end");
+    error("print(file=1)", "file");
+    error("print(sep=' ', **{'sep': ':'})");
     output("print()\nprint(None, True, False, 1, 1.5, 'hello')\n",
            "\nNone True False 1 1.5 hello\n");
     output("x = 7\ny = x * 2 + 1\nprint(x, y)\n", "7 15\n");

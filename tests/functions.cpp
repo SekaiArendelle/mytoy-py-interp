@@ -350,7 +350,7 @@ print(xs)
     expect_error("aggregate call unpacking limit", "print(*[0], *range(1000000))\n",
                  "too many unpacked arguments");
     expect_error("builtin keyword before empty expansion", "print(x=1, *[])\n",
-                 "keyword arguments are not supported for this built-in");
+                 "unexpected keyword argument 'x'");
     expect_error("noniterable starred argument", "print(*42)\n", "value is not iterable");
     expect_error("noniterable star after valid unpacking",
                  "print(*[1], *None)\n", "value is not iterable");
@@ -390,7 +390,7 @@ print(xs)
                  "def optional(value=1, /):\n    return value\noptional(value=2)\n");
     expect_error("argument assigned positionally and by keyword",
                  "def add(a, b=2):\n    return a + b\nadd(1, a=3)\n");
-    expect_error("print rejects keywords", "print(value=1)\n");
+    expect_error("print rejects unknown keywords", "print(value=1)\n");
     expect_error("len rejects keywords", "len(obj=[1])\n");
     expect_error("range rejects keywords", "range(stop=3)\n");
 

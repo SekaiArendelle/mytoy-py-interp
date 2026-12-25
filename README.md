@@ -146,7 +146,8 @@ Floating-point behavior and other runtime details are not a promise
 of CPython compatibility. Unicode identifier recognition is approximate, not
 full Unicode identifier validation or normalization.
 
-No keyword arguments to built-ins other than `dict` and `dict.update`,
+No keyword arguments to built-ins other than `dict`, `dict.update` and `print`
+(`sep`, `end`, `flush` and `file=None` only),
 import execution, classes, exceptions, generators, async syntax, or pattern matching yet. `del` does
 not support attributes. The lexer
 keeps each f-string or t-string as one token, including same-quote strings and

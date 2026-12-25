@@ -2231,6 +2231,33 @@ Value Interpreter::eval(Node const &node) {
       apply_entries(result, args, keywords, token);
       return result;
     }
+    if (*builtin == Builtin::print) {
+      std::string_view sep = " ", end = "\n";
+      bool flush = false;
+      for (auto const &[origin, key, value] : keywords) {
+        auto const &name = std::get<std::string>(key.data);
+        bool none = std::holds_alternative<std::monostate>(value.data);
+        if (name == "sep" || name == "end") {
+          if (none) continue;
+          auto text = std::get_if<std::string>(&value.data);
+          if (!text) fail(*origin, "print " + name + " must be a string or None");
+          (name == "sep" ? sep : end) = *text;
+        } else if (name == "flush") {
+          flush = truth(value);
+        } else if (name == "file") {
+          if (!none) fail(*origin, "print only supports file=None");
+        } else {
+          fail(*origin, "print got an unexpected keyword argument '" + name + "'");
+        }
+      }
+      for (std::size_t i = 0; i < args.size(); ++i) {
+        if (i) out_ << sep;
+        out_ << display(args[i]);
+      }
+      out_ << end;
+      if (flush) out_.flush();
+      return Value{};
+    }
     if (!keywords.empty())
       fail(token, "keyword arguments are not supported for this built-in");
     if (*builtin == Builtin::set) {
@@ -2240,15 +2267,6 @@ Value Interpreter::eval(Node const &node) {
       if (!args.empty())
         extend_set(*set, std::move(args[0]), token);
       return Value(std::move(set));
-    }
-    if (*builtin == Builtin::print) {
-      for (std::size_t i = 0; i < args.size(); ++i) {
-        if (i)
-          out_ << ' ';
-        out_ << display(args[i]);
-      }
-      out_ << '\n';
-      return Value{};
     }
     if (*builtin == Builtin::list || *builtin == Builtin::tuple) {
       bool const tuple = *builtin == Builtin::tuple;
