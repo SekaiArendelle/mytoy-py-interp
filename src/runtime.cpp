@@ -685,9 +685,9 @@ void unmatched_entries(SetStorage &result, DictionaryView const &a, DictionaryVi
     }
 }
 
-Value division_pair(Value quotient, Value remainder) {
+Value pair_tuple(Value const &first, Value const &second) {
     return Value(std::make_shared<std::vector<Value> const>(
-        std::initializer_list<Value>{quotient, remainder}));
+        std::initializer_list<Value>{first, second}));
 }
 
 Value binary_without_views(std::string const &op, Value const &a, Value const &b, Token const &token) {
@@ -767,7 +767,7 @@ Value binary_without_views(std::string const &op, Value const &a, Value const &b
                 --q;
                 r += y;
             }
-            if (op == "divmod") return division_pair(Value(q), Value(r));
+            if (op == "divmod") return pair_tuple(Value(q), Value(r));
             return Value(op == "//" ? q : r);
         }
         if (op == "**" && y >= 0) {
@@ -806,7 +806,7 @@ Value binary_without_views(std::string const &op, Value const &a, Value const &b
         if (quotient - floored > 0.5)
             floored += 1;
         if (quotient == 0) floored = std::copysign(0.0, x / y);
-        if (op == "divmod") return division_pair(Value(floored), Value(remainder));
+        if (op == "divmod") return pair_tuple(Value(floored), Value(remainder));
         return Value(floored);
     }
     if (op == "**") {
@@ -1169,9 +1169,29 @@ Value real_part(Value const &receiver) {
   return receiver;
 }
 
+Value integer_ratio(Value const &receiver, Token const &token) {
+  std::int64_t denominator = 1;
+  if (integral(receiver)) return pair_tuple(real_part(receiver), Value(denominator));
+  double numerator = std::get<double>(receiver.data);
+  if (std::isnan(numerator)) fail(token, "cannot convert NaN to integer ratio");
+  if (std::isinf(numerator)) fail(token, "cannot convert infinity to integer ratio");
+  // Binary scaling is exact. The first integral numerator is odd unless the denominator is 1.
+  while (std::trunc(numerator) != numerator) {
+    denominator = multiply(denominator, 2, token);
+    numerator *= 2;
+  }
+  constexpr double boundary = 0x1p63;
+  if (numerator < -boundary || numerator >= boundary) fail(token, "integer overflow");
+  return pair_tuple(Value(static_cast<std::int64_t>(numerator)), Value(denominator));
+}
+
 Value attribute(Value receiver, Token const &token) {
   auto const &name = token.text;
   if (numeric(receiver)) {
+    if (integral(receiver)) {
+      if (name == "numerator") return real_part(receiver);
+      if (name == "denominator") return Value(std::int64_t{1});
+    }
     if (name == "real") return real_part(receiver);
     if (name == "imag") return integral(receiver) ? Value(std::int64_t{0}) : Value(0.0);
   }
@@ -1188,7 +1208,7 @@ Value attribute(Value receiver, Token const &token) {
   bool set_method = name == "add" || name == "remove" || name == "discard" ||
                     name == "pop" || name == "clear" || name == "copy" ||
                     is_set_relation(name) || !set_operator(name).empty();
-  if (((name == "is_integer" || name == "conjugate") && numeric(receiver)) ||
+  if (((name == "is_integer" || name == "conjugate" || name == "as_integer_ratio") && numeric(receiver)) ||
       ((name == "bit_length" || name == "bit_count") && integral(receiver)) ||
       (list_method && std::holds_alternative<List>(receiver.data)) ||
       (dict_method && std::holds_alternative<Dict>(receiver.data)) ||
@@ -1247,6 +1267,7 @@ Value call_method(BoundMethod const &method, std::vector<Value> &args, Token con
   auto const &receiver = method.receiver;
   if (numeric(receiver)) {
     if (!args.empty()) fail(token, method.name + " expects no arguments");
+    if (method.name == "as_integer_ratio") return integer_ratio(receiver, token);
     if (method.name == "conjugate") return real_part(receiver);
     if (method.name == "is_integer") {
       if (integral(receiver)) return Value(true);

@@ -124,6 +124,23 @@ print(check, check(*[check]) is True, check(callable) is False)
     output("inf = 1e308 * 2.0\nfor n in [inf, -inf, inf - inf]:\n"
            "    print(n.real is n, n.conjugate() is n, n.imag)\n",
            "True True 0.0\nTrue True 0.0\nTrue True 0.0\n");
+    output("for n in [True, False, -9223372036854775808]:\n"
+           "    print(n.numerator, n.denominator, n.as_integer_ratio())\n",
+           "1 1 (1, 1)\n0 1 (0, 1)\n-9223372036854775808 1 (-9223372036854775808, 1)\n");
+    output("for n in [-0.0, -2.75, 0.1, 2.0 ** -62, -(2.0 ** 63)]:\n    print(n.as_integer_ratio())\n",
+           "(0, 1)\n(-11, 4)\n(3602879701896397, 36028797018963968)\n"
+           "(1, 4611686018427387904)\n(-9223372036854775808, 1)\n");
+    output("n = 0.375\nf = n.as_integer_ratio\nn = 1234\na, b = f()\nprint(a, b, n.numerator is n)\n",
+           "3 8 True\n");
+    error("(2.0 ** -63).as_integer_ratio()", "integer overflow");
+    error("(2.0 ** 63).as_integer_ratio()", "integer overflow");
+    error("(-1e100).as_integer_ratio()", "integer overflow");
+    error("(1e308 * 2).as_integer_ratio()", "infinity");
+    error("inf = 1e308 * 2\n(inf - inf).as_integer_ratio()", "NaN");
+    error("(1).as_integer_ratio(1)", "no arguments");
+    error("True.as_integer_ratio(x=1)", "keyword");
+    error("(1.0).numerator", "no attribute");
+    error("(1.0).denominator", "no attribute");
     error("(1).conjugate(0)", "no arguments");
     error("True.conjugate(x=1)", "keyword");
     error("'1'.real", "no attribute");

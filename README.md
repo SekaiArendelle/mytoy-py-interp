@@ -40,6 +40,9 @@ read-only as a syntax reference.
   `frozenset` is not implemented.
 - Integers, floats and booleans expose read-only `real` and `imag` attributes and a `conjugate()` method.
   The imaginary part is zero; boolean receivers produce integer results.
+- `as_integer_ratio()` returns the exact reduced fraction for integers, booleans and finite floats,
+  reporting overflow if either component exceeds signed 64-bit limits. Integers and booleans also
+  expose `numerator` and `denominator`.
 - `is_integer()` returns `True` for integers, booleans and finite floats with no fractional part.
 - Integers and booleans support `bit_length()` and `bit_count()` on the magnitude, excluding the sign.
 - Bound methods: `append(value)`, `extend(iterable)` and `pop([index])` on lists,
