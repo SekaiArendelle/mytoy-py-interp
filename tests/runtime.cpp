@@ -43,6 +43,25 @@ void error(std::string_view source, std::string_view message = {}) {
 } // namespace
 
 int main() {
+    output(R"(print(''.splitlines(), '\n'.splitlines(), 'a\r\n\rb\n'.splitlines())
+print('a\r\n\rb\n'.splitlines(True))
+print('a\x0bb\x0cc\x1cd\x1de\x1ef\x1fg'.splitlines())
+)", R"([] [''] ['a', '', 'b']
+['a\r\n', '\r', 'b\n']
+['a', 'b', 'c', 'd', 'e', 'f\x1fg']
+)");
+    output("s = 'x\xc2\x85y\xe2\x80\xa8z\xe2\x80\xa9'\nprint(s.splitlines())\n"
+           "print(s.splitlines(keepends=1) == ['x\xc2\x85', 'y\xe2\x80\xa8', 'z\xe2\x80\xa9'])\n",
+           "['x', 'y', 'z']\nTrue\n");
+    output("s = 'x\\ny'\nf = s.splitlines\ns = ''\nprint(f(**{'keepends': []}), f(*['yes']))\n",
+           "['x', 'y'] ['x\\n', 'y']\n");
+    output("s = '\xc3\x85\\x00tail'\nprint(s.splitlines() == [s], s.splitlines(True) == [s])\n",
+           "True True\n");
+    error("''.splitlines(True, False)", "at most one argument");
+    error("''.splitlines(False, keepends=True)", "multiple values");
+    error("''.splitlines(keep=True)", "unexpected keyword");
+    error("[].splitlines()", "no attribute");
+
     output("print(''.isascii(), 'Hello 123!'.isascii(), '\\x00\\x7f'.isascii())\n", "True True True\n");
     output("print('\xc2\x80'.isascii(), 'abc\\x00\xc3\xa9'.isascii(), '\xe7\x8c\xab!'.isascii())\n",
            "False False False\n");

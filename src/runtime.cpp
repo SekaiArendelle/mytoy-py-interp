@@ -1202,7 +1202,8 @@ Value attribute(Value receiver, Token const &token) {
     return Value(std::make_shared<BoundMethod const>(Value(Builtin::dict), name));
   }
   bool string_method = name == "removeprefix" || name == "removesuffix" ||
-                       name == "partition" || name == "rpartition" || name == "isascii";
+                       name == "partition" || name == "rpartition" || name == "isascii" ||
+                       name == "splitlines";
   bool list_method = name == "append" || name == "extend" || name == "pop";
   bool dict_method = name == "get" || name == "keys" || name == "values" || name == "items" ||
                      name == "pop" || name == "setdefault" || name == "update" ||
@@ -1264,6 +1265,35 @@ void extend_list(Value const &receiver, Value const &source, Token const &token)
   if (values.size() > items.max_size() - items.size())
     fail(token, "extended list is too large");
   items.insert(items.end(), std::make_move_iterator(values.begin()), std::make_move_iterator(values.end()));
+}
+
+std::size_t line_break_size(std::string_view tail) {
+  switch (tail.front()) {
+    case '\r': return tail.starts_with("\r\n") ? 2 : 1;
+    case '\n': case '\v': case '\f': case '\x1c': case '\x1d': case '\x1e': return 1;
+    default: break;
+  }
+  // Match complete UTF-8 sequences for NEL, line separator and paragraph separator.
+  if (tail.starts_with("\xc2\x85")) return 2;
+  if (tail.starts_with("\xe2\x80\xa8") || tail.starts_with("\xe2\x80\xa9")) return 3;
+  return 0;
+}
+
+Value split_lines(std::string const &text, bool keepends) {
+  auto lines = std::make_shared<std::vector<Value>>();
+  std::size_t start = 0;
+  for (std::size_t i = 0; i < text.size();) {
+    auto width = line_break_size(std::string_view(text).substr(i));
+    if (!width) {
+      ++i;
+      continue;
+    }
+    lines->emplace_back(text.substr(start, i - start + (keepends ? width : 0)));
+    i += width;
+    start = i;
+  }
+  if (start < text.size()) lines->emplace_back(text.substr(start));
+  return Value(lines);
 }
 
 Value call_method(BoundMethod const &method, std::vector<Value> &args, Token const &token) {
@@ -2337,6 +2367,17 @@ Value Interpreter::eval(Node const &node) {
       if ((*method)->name == "update" && std::holds_alternative<Dict>((*method)->receiver.data)) {
         apply_entries((*method)->receiver, args, keywords, token);
         return Value{};
+      }
+      if ((*method)->name == "splitlines") {
+        if (args.size() > 1) fail(token, "splitlines expects at most one argument");
+        Value const *keepends = args.empty() ? nullptr : &args[0];
+        for (auto const &[origin, key, value] : keywords) {
+          auto const &name = std::get<std::string>(key.data);
+          if (name != "keepends") fail(*origin, "splitlines got an unexpected keyword argument '" + name + "'");
+          if (keepends) fail(*origin, "splitlines got multiple values for argument 'keepends'");
+          keepends = &value;
+        }
+        return split_lines(std::get<std::string>((*method)->receiver.data), keepends && truth(*keepends));
       }
       if (!keywords.empty())
         fail(token, "keyword arguments are not supported for this method");
