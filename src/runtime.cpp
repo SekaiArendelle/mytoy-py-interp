@@ -1210,6 +1210,7 @@ Value attribute(Value receiver, Token const &token) {
                     is_set_relation(name) || !set_operator(name).empty();
   if (((name == "is_integer" || name == "conjugate" || name == "as_integer_ratio") && numeric(receiver)) ||
       ((name == "bit_length" || name == "bit_count") && integral(receiver)) ||
+      ((name == "removeprefix" || name == "removesuffix") && std::holds_alternative<std::string>(receiver.data)) ||
       (list_method && std::holds_alternative<List>(receiver.data)) ||
       (dict_method && std::holds_alternative<Dict>(receiver.data)) ||
       (name == "isdisjoint" && set_view(receiver)) ||
@@ -1265,6 +1266,17 @@ void extend_list(Value const &receiver, Value const &source, Token const &token)
 
 Value call_method(BoundMethod const &method, std::vector<Value> &args, Token const &token) {
   auto const &receiver = method.receiver;
+  if (auto text = std::get_if<std::string>(&receiver.data)) {
+    if (args.size() != 1) fail(token, method.name + " expects one argument");
+    auto affix = std::get_if<std::string>(&args[0].data);
+    if (!affix) fail(token, method.name + " expects a string");
+    if (affix->empty()) return receiver;
+    if (method.name == "removeprefix" && text->starts_with(*affix))
+      return Value(text->substr(affix->size()));
+    if (method.name == "removesuffix" && text->ends_with(*affix))
+      return Value(text->substr(0, text->size() - affix->size()));
+    return receiver;
+  }
   if (numeric(receiver)) {
     if (!args.empty()) fail(token, method.name + " expects no arguments");
     if (method.name == "as_integer_ratio") return integer_ratio(receiver, token);

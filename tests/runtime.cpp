@@ -43,6 +43,23 @@ void error(std::string_view source, std::string_view message = {}) {
 } // namespace
 
 int main() {
+    output("s = 'ababXcdcd'\nprint(s.removeprefix('ab').removesuffix('cd'), s)\n", "abXcd ababXcdcd\n");
+    output("s = 'abc'\nfor x in ['', 'abc', 'abcd', 'b', 'ABC']:\n"
+           "    print((s.removeprefix(x), s.removesuffix(x)))\n",
+           "('abc', 'abc')\n('', '')\n('abc', 'abc')\n('abc', 'abc')\n('abc', 'abc')\n");
+    output("print((''.removeprefix(''), ''.removesuffix('x')))\n", "('', '')\n");
+    output("print('\xc3\xa9mid\xe7\x8c\xab'.removeprefix('\xc3\xa9').removesuffix('\xe7\x8c\xab'))\n", "mid\n");
+    output("s = 'file.txt'\nf = s.removesuffix\ns = ''\nprint(callable(f), f(*['.txt']))\n", "True file\n");
+    output("s = '\xc3\xa9mid\xe7\x8c\xab'\nprint(s.removeprefix('\xc3\xa8').removesuffix('\xe7\x8c\xaa'))\n",
+           "\xc3\xa9mid\xe7\x8c\xab\n");
+    error("'abc'.removeprefix()", "one argument");
+    error("'abc'.removesuffix('a', 'b')", "one argument");
+    error("'abc'.removeprefix(prefix='a')", "keyword");
+    error("'abc'.removesuffix(suffix='c')", "keyword");
+    error("'abc'.removeprefix(('a', 'b'))", "expects a string");
+    error("''.removesuffix(None)", "expects a string");
+    error("[].removeprefix('a')", "no attribute");
+
     output("", "");
     output("print(pow(2, 10), pow(-2, 3), pow(True, False), pow(0, 0))\n", "1024 -8 1 1\n");
     output("print(pow(2, -3), pow(9.0, 0.5), pow(2, 3, None))\n", "0.125 3.0 8\n");

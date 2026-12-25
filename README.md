@@ -45,6 +45,8 @@ read-only as a syntax reference.
   expose `numerator` and `denominator`.
 - `is_integer()` returns `True` for integers, booleans and finite floats with no fractional part.
 - Integers and booleans support `bit_length()` and `bit_count()` on the magnitude, excluding the sign.
+- Strings support `removeprefix(prefix, /)` and `removesuffix(suffix, /)`. Each removes one exact
+  match at the corresponding end, leaving the string unchanged for an empty or unmatched argument.
 - Bound methods: `append(value)`, `extend(iterable)` and `pop([index])` on lists,
   `get(key[, default])`, `setdefault(key[, default])`, `pop(key[, default])`,
   `popitem()`, `clear()`, `copy()`, `update()`, `keys()`, `values()` and `items()`
