@@ -48,6 +48,20 @@ void expect_error(std::string_view label, std::string_view source,
 } // namespace
 
 int main() {
+    expect_output("delete names", R"(a = 1
+b = 2
+del a, b
+print("deleted")
+)", "deleted\n");
+    expect_error("delete missing name", "del missing\n", "is not defined");
+    expect_error("delete unbound function local", "def f():\n    del missing\nf()\n", "unbound");
+    expect_error("deleted function local is unbound", R"(def f():
+    a = 2
+    del a
+    print(a)
+f()
+)", "unbound");
+
     expect_output("chained assignment aliases one list", R"(a = b = c = [1]
 print(a is b, b is c)
 b += [2]

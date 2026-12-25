@@ -83,8 +83,9 @@ read-only as a syntax reference.
 - Assignment to names, list elements and dictionary entries, including chained
   assignment (`a = b = []`) and augmented assignment (`counts[key] += 1`).
   Chained assignment evaluates the right side once. Augmented assignment
-  evaluates the container and key once, before the right side. Mutations that
-  create cyclic lists or dictionaries are rejected.
+  evaluates the container and key once, before the right side. `del` removes one
+  or more names; deleting container items and attributes is not supported.
+  Mutations that create cyclic lists or dictionaries are rejected.
 - Tuple and list unpacking in assignments, including swaps (`a, b = b, a`) and
   nested targets (`[key, (first, *rest)] = record`). Each level accepts at most
   one starred target, which receives a new list (at most 1,000,000 items).
@@ -135,7 +136,8 @@ of CPython compatibility. Unicode identifier recognition is approximate, not
 full Unicode identifier validation or normalization.
 
 No `global`/`nonlocal`, keyword arguments to built-ins other than `dict` and `dict.update`,
-import execution, classes, exceptions, generators, async syntax, or pattern matching yet. The lexer
+import execution, classes, exceptions, generators, async syntax, or pattern matching yet. `del` is
+limited to name targets; deleting items and attributes is not supported. The lexer
 keeps each f-string or t-string as one token, including same-quote strings and
 multiline replacement fields. `--check` does not validate the expressions
 inside those fields, and the interpreter cannot evaluate these literals yet.

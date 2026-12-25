@@ -447,6 +447,14 @@ class Parser {
                 return {"return", std::move(token), {}};
             return checked({"return", std::move(token), {tuple_expression()}});
         }
+        if (at("del")) {
+            auto token = take();
+            std::vector<Node> targets;
+            do {
+                targets.push_back(identifier("name to delete"));
+            } while (accept(",") && !kind("newline") && !kind("eof") && !at(";"));
+            return checked({"del", std::move(token), std::move(targets)});
+        }
         if (at("assert")) {
             auto token = take();
             std::vector<Node> children;

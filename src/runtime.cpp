@@ -1502,6 +1502,9 @@ void Interpreter::collect_locals(Node const &node, Environment &frame) {
       collect_target_locals(node.children[i], frame);
   } else if (node.kind == "augassign" || node.kind == "for")
     collect_target_locals(node.children.at(0), frame);
+  else if (node.kind == "del")
+    for (auto const &target : node.children)
+      frame.locals[target.token.text] = true;
   for (auto const &child : node.children)
     collect_locals(child, frame);
 }
@@ -2278,6 +2281,16 @@ Flow Interpreter::exec(Node const &node, bool in_loop) {
     auto value = eval(children.back());
     for (std::size_t i = 0; i + 1 < children.size(); ++i)
       assign_target(children[i], value);
+  } else if (node.kind == "del") {
+    for (auto const &target : children) {
+      auto found = scope_->values.find(target.token.text);
+      if (found == scope_->values.end()) {
+        if (scope_->locals.contains(target.token.text))
+          fail(target.token, "unbound local or free name '" + target.token.text + "'");
+        fail(target.token, "name '" + target.token.text + "' is not defined");
+      }
+      scope_->values.erase(found);
+    }
   } else if (node.kind == "assert") {
     if (!truth(eval(children.at(0)))) {
       auto message = std::string("AssertionError");
