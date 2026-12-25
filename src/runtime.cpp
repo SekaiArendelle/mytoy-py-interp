@@ -1193,6 +1193,15 @@ Value integer_ratio(Value const &receiver, Token const &token) {
   return pair_tuple(Value(static_cast<std::int64_t>(numerator)), Value(denominator));
 }
 
+constexpr bool join_fits(std::size_t available, std::size_t gap, std::size_t part) {
+  return gap <= available && part <= available - gap;
+}
+
+static_assert(join_fits(5, 2, 3));
+static_assert(!join_fits(5, 6, 0));
+static_assert(!join_fits(5, 2, 4));
+static_assert(!join_fits(std::numeric_limits<std::size_t>::max(), 1, std::numeric_limits<std::size_t>::max()));
+
 bool is_strip_method(std::string_view name) {
   return name == "strip" || name == "lstrip" || name == "rstrip";
 }
@@ -1220,7 +1229,7 @@ Value attribute(Value receiver, Token const &token) {
   bool string_method = name == "removeprefix" || name == "removesuffix" ||
                        name == "partition" || name == "rpartition" || name == "isascii" || name == "isspace" ||
                        name == "splitlines" || name == "expandtabs" || name == "zfill" ||
-                       is_alignment(name) || is_strip_method(name);
+                       name == "join" || is_alignment(name) || is_strip_method(name);
   bool list_method = name == "append" || name == "extend" || name == "pop";
   bool dict_method = name == "get" || name == "keys" || name == "values" || name == "items" ||
                      name == "pop" || name == "setdefault" || name == "update" ||
@@ -2546,6 +2555,26 @@ Value Interpreter::eval(Node const &node) {
       }
       if (!keywords.empty())
         fail(token, "keyword arguments are not supported for this method");
+      if (method_name == "join") {
+        if (args.size() != 1) fail(token, "join expects one argument");
+        auto const &separator = std::get<std::string>((*method)->receiver.data);
+        Cursor cursor(std::move(args[0]), token);
+        Value item;
+        std::string result;
+        std::uint64_t index = 0;
+        while (cursor.next(item)) {
+          auto part = std::get_if<std::string>(&item.data);
+          if (!part) fail(token, "sequence item " + std::to_string(index) + ": expected a string");
+          auto available = result.max_size() - result.size();
+          auto gap = index ? separator.size() : 0;
+          if (!join_fits(available, gap, part->size())) fail(token, "joined string is too large");
+          if (index) result += separator;
+          result += *part;
+          ++index;
+        }
+        if (index == 1) return item;
+        return Value(std::move(result));
+      }
       if (is_set_relation((*method)->name)) return Value(set_relation(**method, args, token));
       if (!set_operator((*method)->name).empty()) return set_algebra(**method, args, token);
       if ((*method)->name == "fromkeys") return from_keys(args, token);

@@ -43,6 +43,26 @@ void error(std::string_view source, std::string_view message = {}) {
 } // namespace
 
 int main() {
+    output(R"(print((':'.join([]), ':'.join(('x',)), ':'.join(['', 'a', '']), ''.join(('a', 'b'))))
+print('-'.join('a\u732b\U0001f600') == 'a-\u732b-\U0001f600', '\u3000'.join(['a', 'b']) == 'a\u3000b')
+print('\x00'.join(['a', 'b']) == 'a\x00b', ','.join(range(0)) == '')
+d = {'a': 'A', 'b': 'B'}
+print('/'.join(d), '/'.join(d.keys()), '/'.join(d.values()), '/'.join({'only'}))
+s = '::'
+f = s.join
+s = ''
+print(callable(f), f(*[['a', 'b']]))
+)", "('', 'x', ':a:', 'ab')\nTrue True\nTrue True\na/b a/b A/B only\nTrue a::b\n");
+    output("s = 'single'\nprint('-'.join([s]) is s)\n", "True\n");
+    error("''.join()", "one argument");
+    error("''.join([], [])", "one argument");
+    error("''.join(iterable=[])", "keyword");
+    error("''.join(None)", "not iterable");
+    error("''.join(['a', '', 1])", "sequence item 2");
+    error("''.join(range(1000000000))", "sequence item 0");
+    error("''.join({'x': 'a'}.items())", "sequence item 0");
+    error("[].join([])", "no attribute");
+
     output(R"(s = '  a b  '
 print((s.strip(), s.lstrip(None), s.rstrip()))
 s = '\u3000\x1f\t\u200bX\xa0\n\u2029'
