@@ -43,6 +43,18 @@ void error(std::string_view source, std::string_view message = {}) {
 } // namespace
 
 int main() {
+    output(R"(print(''.isspace(), ' '.isspace(), ' \tX\n'.isspace(), '\x00'.isspace())
+print('\t\n\x0b\x0c\r\x1c\x1d\x1e\x1f '.isspace())
+print('\x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000'.isspace())
+print([s.isspace() for s in ['\x08', '\x0e', '\x1b', '!', '\u180e', '\u1fff', '\u200b', '\ufeff', ' \U0001f600']])
+)", "False True False False\nTrue\nTrue\n[False, False, False, False, False, False, False, False, False]\n");
+    output("print([s.isspace() for s in ['\\u1fff', '\\u2000', '\\u200a', '\\u200b', '\\u2027', '\\u2028', '\\u2029', '\\u202a', '\\u205e', '\\u205f', '\\u2060', '\\u3000', '\\u3001']])\n",
+           "[False, True, True, False, False, True, True, False, False, True, False, True, False]\n");
+    output("s = ' \\u3000'\nf = s.isspace\ns = 'a'\nprint(callable(f), f(*[]), s.isspace())\n", "True True False\n");
+    error("' '.isspace(1)", "no arguments");
+    error("''.isspace(x=1)", "keyword");
+    error("[].isspace()", "no attribute");
+
     output("print('ab\\tc'.expandtabs(), 'abcd\\t\\tx'.expandtabs(4))\n", "ab      c abcd        x\n");
     output("s = 'ab\\rX\\tY\\n\\tZ\\r\\n\\t'\nprint(s.expandtabs(tabsize=3) == 'ab\\rX  Y\\n   Z\\r\\n   ')\n", "True\n");
     output("s = '\xe7\x8c\xab\\tX\xe2\x80\xa8\\tY'\nf = s.expandtabs\ns = ''\n"

@@ -1214,7 +1214,7 @@ Value attribute(Value receiver, Token const &token) {
     return Value(std::make_shared<BoundMethod const>(Value(Builtin::dict), name));
   }
   bool string_method = name == "removeprefix" || name == "removesuffix" ||
-                       name == "partition" || name == "rpartition" || name == "isascii" ||
+                       name == "partition" || name == "rpartition" || name == "isascii" || name == "isspace" ||
                        name == "splitlines" || name == "expandtabs" || name == "zfill" || is_alignment(name);
   bool list_method = name == "append" || name == "extend" || name == "pop";
   bool dict_method = name == "get" || name == "keys" || name == "values" || name == "items" ||
@@ -1277,6 +1277,29 @@ void extend_list(Value const &receiver, Value const &source, Token const &token)
   if (values.size() > items.max_size() - items.size())
     fail(token, "extended list is too large");
   items.insert(items.end(), std::make_move_iterator(values.begin()), std::make_move_iterator(values.end()));
+}
+
+bool is_whitespace(std::string_view ch) {
+  if (ch.size() == 1) {
+    auto c = ch.front();
+    return (c >= '\t' && c <= '\r') || (c >= '\x1c' && c <= ' ');
+  }
+  // UTF-8 preserves code point ordering for the U+2000..U+200A space range.
+  return ch == "\xc2\x85" || ch == "\xc2\xa0" || ch == "\xe1\x9a\x80" ||
+         (ch.size() == 3 && ch >= "\xe2\x80\x80" && ch <= "\xe2\x80\x8a") ||
+         ch == "\xe2\x80\xa8" || ch == "\xe2\x80\xa9" || ch == "\xe2\x80\xaf" ||
+         ch == "\xe2\x81\x9f" || ch == "\xe3\x80\x80";
+}
+
+bool all_whitespace(std::string_view text) {
+  if (text.empty()) return false;
+  while (!text.empty()) {
+    std::size_t bytes = 1;
+    while (bytes < text.size() && !starts_code_point(text[bytes])) ++bytes;
+    if (!is_whitespace(text.substr(0, bytes))) return false;
+    text.remove_prefix(bytes);
+  }
+  return true;
 }
 
 Value expand_tabs(Value const &receiver, std::int64_t size, Token const &token) {
@@ -1372,8 +1395,9 @@ Value call_method(BoundMethod const &method, std::vector<Value> &args, Token con
   auto const &receiver = method.receiver;
   if (auto text = std::get_if<std::string>(&receiver.data)) {
     if (is_alignment(method.name)) return align_string(method, args, token);
-    if (method.name == "isascii") {
-      if (!args.empty()) fail(token, "isascii expects no arguments");
+    if (method.name == "isascii" || method.name == "isspace") {
+      if (!args.empty()) fail(token, method.name + " expects no arguments");
+      if (method.name == "isspace") return Value(all_whitespace(*text));
       return Value(std::ranges::all_of(*text, [](unsigned char byte) { return byte < 0x80; }));
     }
     if (args.size() != 1) fail(token, method.name + " expects one argument");
