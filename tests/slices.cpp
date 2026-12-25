@@ -264,7 +264,19 @@ for start in range(10):
             a = list(original)
             bound = None if stop == -1 else stop
             del a[start:bound:step]
-            expected = [original[i] for i in range(10) if i not in range(start, stop, step)]
+            expected = [[i] for i in range(10) if i not in range(start, stop, step)]
+            if a != expected:
+                print(start, stop, step, a, expected)
+)", "");
+    // Pair raw bounds with their expected reverse indices for length 5.
+    // None defaults to 4 for start but -1 for stop; explicit -1 always means 4.
+    output(R"(bounds = [(-99, -1), (-6, -1), (-5, 0), (-3, 2), (-1, 4), (0, 0), (5, 4), (99, 4)]
+for start, first in [(None, 4)] + bounds:
+    for stop, limit in [(None, -1)] + bounds:
+        for step in [-1, -2, -5, -9223372036854775808]:
+            a = [[i] for i in range(5)]
+            del a[start:stop:step]
+            expected = [[i] for i in range(5) if i not in range(first, limit, step)]
             if a != expected:
                 print(start, stop, step, a, expected)
 )", "");
