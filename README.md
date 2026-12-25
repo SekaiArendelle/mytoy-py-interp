@@ -51,6 +51,9 @@ read-only as a syntax reference.
   width in Unicode code points. Strings already at least that wide are unchanged.
 - `str.expandtabs(tabsize=8)` replaces tabs with spaces up to the next tab stop, counting Unicode
   code points. CR and LF reset the column. Nonpositive tab sizes remove tabs.
+- `str.split(sep=None, maxsplit=-1)` and `str.rsplit` split from the left or right. With `None`,
+  runs of Unicode whitespace separate words. Explicit separators preserve empty fields.
+  Negative limits are unlimited; `rsplit` still returns fields in their original order.
 - `str.splitlines(keepends=False)` recognizes Python line boundaries, including CRLF, NEL, U+2028
   and U+2029. A final line break does not add an extra empty line.
 - `str.replace(old, new, /, count=-1)` replaces non-overlapping matches from left to right.

@@ -43,6 +43,40 @@ void error(std::string_view source, std::string_view message = {}) {
 } // namespace
 
 int main() {
+    output(R"(s = '  a  b c  '
+print(s.split(), s.rsplit(None))
+print(s.split(maxsplit=0), s.rsplit(None, False))
+print(s.split(None, True), s.rsplit(maxsplit=1))
+print(''.split(), '  '.rsplit(None, 0), ''.split(','), ''.rsplit(','))
+print(',a,,'.split(','), ',a,,'.rsplit(',', 2), 'a,b,c'.split(sep=',', maxsplit=1))
+print('aaa'.split('aa'), 'aaa'.rsplit('aa'), 'a,b'.rsplit(',', 0))
+s = 'a::b::c'
+f = s.rsplit
+print(s.split('::', -9223372036854775808), s.rsplit('::', 9223372036854775807))
+s = ''
+print(f(*['::'], **{'maxsplit': 1}), f(maxsplit=1, sep='::'))
+)", "['a', 'b', 'c'] ['a', 'b', 'c']\n['a  b c  '] ['  a  b c']\n['a', 'b c  '] ['  a  b', 'c']\n"
+    "[] [] [''] ['']\n['', 'a', '', ''] [',a', '', ''] ['a', 'b,c']\n['', 'a'] ['a', ''] ['a,b']\n"
+    "['a', 'b', 'c'] ['a', 'b', 'c']\n['a::b', 'c'] ['a::b', 'c']\n");
+    output(R"(s = '\u3000a\x85\t\u2003b\u2029'
+print(s.split(), s.rsplit(), s.rsplit(None, 1) == ['\u3000a', 'b'])
+sep = '\u732b\U0001f600'
+s = sep + 'a' + sep + sep
+print(s.split(sep), s.rsplit(sep), 'a\x00b'.rsplit('\x00'))
+s = 'abc'
+print(s.split()[0] is s, s.rsplit('z')[0] is s)
+)", "['a', 'b'] ['a', 'b'] True\n['', 'a', '', ''] ['', 'a', '', ''] ['a', 'b']\nTrue True\n");
+    output("print('  \\t'.split(), '\\u3000'.rsplit(), 'a'.split('ab'), 'a'.rsplit('ab'))\n", "[] [] ['a'] ['a']\n");
+    error("''.split('', 0)", "empty separator");
+    error("'a'.rsplit('')", "empty separator");
+    error("''.split(1)", "string or None");
+    error("''.rsplit(maxsplit=1.5)", "expected an integer");
+    error("''.split(None, 1, 2)", "at most two");
+    error("''.rsplit(None, sep=',')", "multiple values");
+    error("''.split(None, 0, maxsplit=1)", "multiple values");
+    error("''.rsplit(keepends=True)", "unexpected keyword");
+    error("[].split()", "no attribute");
+
     output(R"(s = 'aaaaa'
 print(s.count('aa'), s.count('aaa'), s.count('x'), s.count('aaaaaa'), s.count('aa', True, -1))
 print(s.count('', 5), s.count('', 6), s.count('', 3, 2), s.count('', 2, 2), s.count('', 0, -9))

@@ -1234,7 +1234,8 @@ Value attribute(Value receiver, Token const &token) {
   bool string_method = is_string_search(name) ||
                        name == "removeprefix" || name == "removesuffix" ||
                        name == "partition" || name == "rpartition" || name == "isascii" || name == "isspace" ||
-                       name == "splitlines" || name == "expandtabs" || name == "zfill" ||
+                       name == "split" || name == "rsplit" || name == "splitlines" ||
+                       name == "expandtabs" || name == "zfill" ||
                        name == "join" || name == "replace" || is_alignment(name) || is_strip_method(name);
   bool list_method = name == "append" || name == "extend" || name == "pop";
   bool dict_method = name == "get" || name == "keys" || name == "values" || name == "items" ||
@@ -1443,6 +1444,56 @@ std::size_t line_break_size(std::string_view tail) {
   if (tail.starts_with("\xc2\x85")) return 2;
   if (tail.starts_with("\xe2\x80\xa8") || tail.starts_with("\xe2\x80\xa9")) return 3;
   return 0;
+}
+
+Value split_string(BoundMethod const &method, Value const *sep, std::int64_t limit, Token const &token) {
+  bool reverse = method.name == "rsplit";
+  std::string_view text = std::get<std::string>(method.receiver.data);
+  auto rest = text;
+  auto fields = std::make_shared<std::vector<Value>>();
+  auto emit = [&](std::string_view field) {
+    if (field.size() == text.size())
+      fields->push_back(method.receiver);
+    else
+      fields->emplace_back(std::string(field));
+  };
+  if (sep && !std::holds_alternative<std::monostate>(sep->data)) {
+    auto delimiter = std::get_if<std::string>(&sep->data);
+    if (!delimiter) fail(token, method.name + " expects a string or None");
+    if (delimiter->empty()) fail(token, "empty separator");
+    while (limit != 0) {
+      auto pos = reverse ? rest.rfind(*delimiter) : rest.find(*delimiter);
+      if (pos == std::string_view::npos) break;
+      auto after = pos + delimiter->size();
+      emit(reverse ? rest.substr(after) : rest.substr(0, pos));
+      rest = reverse ? rest.substr(0, pos) : rest.substr(after);
+      if (limit > 0) --limit;
+    }
+    emit(rest);
+  } else {
+    auto consume = [&](bool whitespace) {
+      auto before = rest;
+      while (!rest.empty()) {
+        auto ch = reverse ? last_character(rest) : first_character(rest);
+        if (is_whitespace(ch) != whitespace) break;
+        if (reverse) rest.remove_suffix(ch.size());
+        else rest.remove_prefix(ch.size());
+      }
+      return reverse ? before.substr(rest.size()) : before.substr(0, before.size() - rest.size());
+    };
+    while (true) {
+      consume(true);
+      if (rest.empty()) break;
+      if (limit == 0) {
+        emit(rest);
+        break;
+      }
+      emit(consume(false));
+      if (limit > 0) --limit;
+    }
+  }
+  if (reverse) std::ranges::reverse(*fields);
+  return Value(fields);
 }
 
 Value split_lines(std::string const &text, bool keepends) {
@@ -2631,6 +2682,20 @@ Value Interpreter::eval(Node const &node) {
         return Value{};
       }
       auto const &method_name = (*method)->name;
+      if (method_name == "split" || method_name == "rsplit") {
+        if (args.size() > 2) fail(token, method_name + " expects at most two arguments");
+        Value const *sep = args.empty() ? nullptr : &args[0];
+        Value const *limit = args.size() < 2 ? nullptr : &args[1];
+        for (auto const &[origin, key, value] : keywords) {
+          auto const &name = std::get<std::string>(key.data);
+          if (name != "sep" && name != "maxsplit")
+            fail(*origin, method_name + " got an unexpected keyword argument '" + name + "'");
+          auto &slot = name == "sep" ? sep : limit;
+          if (slot) fail(*origin, method_name + " got multiple values for argument '" + name + "'");
+          slot = &value;
+        }
+        return split_string(**method, sep, limit ? integer(*limit, token) : -1, token);
+      }
       if (method_name == "splitlines" || method_name == "expandtabs" || method_name == "replace") {
         bool replacing = method_name == "replace";
         std::string parameter = replacing ? "count" : method_name == "splitlines" ? "keepends" : "tabsize";
