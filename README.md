@@ -133,6 +133,8 @@ read-only as a syntax reference.
 - Syntax checking of `import`, `from ... import`, and Python 3.15
   `lazy import` / `lazy from ... import` via `--check` only. This does not load
   modules or implement lazy-import execution.
+- `str()` returns an empty string. `str(object)` uses the same formatting as `print`
+  and accepts `object` by keyword. Byte decoding is not supported.
 - Built-ins: `print`, `len`, `bool`, short-circuiting `all` and `any`, and `range(stop)`, `range(start, stop)`,
   `range(start, stop, step)`. `list()` and `tuple()` accept zero arguments or
   one iterable. Both make shallow conversions; `tuple(t)` returns `t` unchanged
@@ -146,7 +148,7 @@ Floating-point behavior and other runtime details are not a promise
 of CPython compatibility. Unicode identifier recognition is approximate, not
 full Unicode identifier validation or normalization.
 
-No keyword arguments to built-ins other than `dict`, `dict.update` and `print`
+No keyword arguments to built-ins other than `dict`, `dict.update`, `str` (`object` only) and `print`
 (`sep`, `end`, `flush` and `file=None` only),
 import execution, classes, exceptions, generators, async syntax, or pattern matching yet. `del` does
 not support attributes. The lexer

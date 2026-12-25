@@ -226,6 +226,7 @@ std::string display(Value const &value, bool repr) {
     default:
         if (auto builtin = std::get_if<Builtin>(&value.data)) {
             if (*builtin == Builtin::print) return "<built-in function print>";
+            if (*builtin == Builtin::str) return "<class 'str'>";
             if (*builtin == Builtin::boolean) return "<class 'bool'>";
             if (*builtin == Builtin::all) return "<built-in function all>";
             if (*builtin == Builtin::any) return "<built-in function any>";
@@ -1511,6 +1512,8 @@ Value Interpreter::lookup(Token const &token) {
   }
   if (token.text == "print")
     return Value(Builtin::print);
+  if (token.text == "str")
+    return Value(Builtin::str);
   if (token.text == "bool")
     return Value(Builtin::boolean);
   if (token.text == "all")
@@ -2239,6 +2242,22 @@ Value Interpreter::eval(Node const &node) {
       Value result(std::make_shared<Dictionary>());
       apply_entries(result, args, keywords, token);
       return result;
+    }
+    if (*builtin == Builtin::str) {
+      if (args.size() > 1)
+        fail(token, "str supports only a single object, not decoding");
+      Value const *object = args.empty() ? nullptr : &args.front();
+      for (auto const &[origin, key, value] : keywords) {
+        auto const &name = std::get<std::string>(key.data);
+        if (name != "object")
+          fail(*origin, "str does not support keyword argument '" + name + "'");
+        if (object)
+          fail(*origin, "str got multiple values for argument 'object'");
+        object = &value;
+      }
+      if (!object) return Value(std::string{});
+      if (std::holds_alternative<std::string>(object->data)) return *object;
+      return Value(display(*object));
     }
     if (*builtin == Builtin::print) {
       std::string_view sep = " ", end = "\n";

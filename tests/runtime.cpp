@@ -44,6 +44,20 @@ void error(std::string_view source, std::string_view message = {}) {
 
 int main() {
     output("", "");
+    output(R"(s = 'word'
+print(len(str()), str(s) is s, str(object=s) is s)
+print(str(None) + str(True), str(-42) + str(1.5))
+print(str({'a': [1, ('b',)]}), str(range(3)))
+convert = str
+str = 7
+print(convert, convert(**{'object': str}) + '!')
+)", "0 True True\nNoneTrue -421.5\n{'a': [1, ('b',)]} range(0, 3)\n<class 'str'> 7!\n");
+    output("s = 'abc'\nprint(len(str(**{})), str(**{'object': s}) is s)\n", "0 True\n");
+    error("str(**{'object': 1}, **{'object': 2})", "multiple values");
+    error("str(None, object=1)", "multiple values");
+    error("str('a', 'utf-8')", "decoding");
+    error("str(encoding='utf-8')", "encoding");
+    error("str(value=1)", "value");
     output(R"(print(bool(), bool(None), bool(0), bool(-0.0), bool(''), bool('False'))
 print(bool([]), bool((0,)), bool(set()), bool({0: None}.values()))
 print(bool(range(0)), bool(range(-9223372036854775808, 9223372036854775807)))
