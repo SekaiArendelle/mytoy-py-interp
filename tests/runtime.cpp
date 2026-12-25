@@ -43,6 +43,27 @@ void error(std::string_view source, std::string_view message = {}) {
 } // namespace
 
 int main() {
+    output(R"(s = 'abababc'
+f = s.translate
+s = ''
+print(f({97: None}), f({97: 'XX', 98: 65}), f(*[{'a': 1, 120: []}]))
+print('abc'.translate({97: 'b', 98: '', 99: ord('a')}))
+s = '\x00\x01\x02z'
+print(s.translate(['A', None, 66]), s.translate((None, 88, 'YY')), s.translate('abc'), s.translate(range(65, 68)))
+print(s.translate('\u732b\U0001f600X') == '\u732b\U0001f600Xz')
+print('\U0001f600\u732b'.translate({128512: 29483, 29483: '\x00!'}) == '\u732b\x00!')
+print(ord('x'.translate({120: True})), ''.translate(None) == '', 'x'.translate([]))
+)", "bbbc XXAXXAXXAc abababc\nba\nABz XYYz abcz ABCz\nTrue\nTrue\n1 True x\n");
+    output("print('ab'.translate({97: 1114111, 98: 55296}) == '\\U0010ffff\\ud800')\n"
+           "print('\\x00\\x01\\x02z'.translate(range(67, 64, -1)))\n", "True\nCBAz\n");
+    error("'a'.translate({97: -1})", "out of range");
+    error("'a'.translate({97: 1114112})", "out of range");
+    error("'a'.translate({97: 65.0})", "integer, string or None");
+    error("'a'.translate(None)", "indexable table");
+    error("''.translate()", "one argument");
+    error("''.translate({}, {})", "one argument");
+    error("''.translate(table={})", "keyword");
+
     output(R"(print(chr(65), ord('a'), ord('\x80'), ord('\u20ac'), ord('\U0001f600'))
 print(chr(0) == '\x00', chr(255) == '\xff', chr(8364) == '\u20ac', chr(128512) == '\U0001f600')
 for n in [0, 127, 128, 2047, 2048, 55296, 57343, 65535, 65536, 1114111]:

@@ -1236,7 +1236,7 @@ Value attribute(Value receiver, Token const &token) {
   bool string_method = is_string_search(name) ||
                        name == "removeprefix" || name == "removesuffix" ||
                        name == "partition" || name == "rpartition" || name == "isascii" || name == "isspace" ||
-                       name == "split" || name == "rsplit" || name == "splitlines" ||
+                       name == "translate" || name == "split" || name == "rsplit" || name == "splitlines" ||
                        name == "expandtabs" || name == "zfill" ||
                        name == "join" || name == "replace" || is_alignment(name) || is_strip_method(name);
   bool list_method = name == "append" || name == "extend" || name == "pop";
@@ -1319,6 +1319,60 @@ std::string_view first_character(std::string_view text) {
   std::size_t bytes = 1;
   while (bytes < text.size() && !starts_code_point(text[bytes])) ++bytes;
   return text.substr(0, bytes);
+}
+
+std::int64_t character_code(std::string_view ch, Token const &token) {
+  if (ch.empty() || ch.size() > 4) fail(token, "invalid character");
+  constexpr unsigned masks[] = {0, 0x7f, 0x1f, 0x0f, 0x07};
+  std::int64_t code = ch.front() & masks[ch.size()];
+  for (std::size_t i = 1; i < ch.size(); ++i)
+    code = (code << 6) | (ch[i] & 0x3f);
+  return code;
+}
+
+Value translate_string(std::string_view text, Value const &table, Token const &token) {
+  auto dict = std::get_if<Dict>(&table.data);
+  auto items = sequence_items(table);
+  auto chars = std::get_if<std::string>(&table.data);
+  auto range = std::get_if<Range>(&table.data);
+  std::vector<std::size_t> offsets;
+  if (chars && !text.empty()) offsets = string_offsets(*chars);
+  std::string result;
+  auto append_code = [&](std::int64_t code) {
+    if (code < 0 || code > 0x10ffff) fail(token, "translation code point out of range");
+    append_utf8(result, static_cast<std::uint32_t>(code), token);
+  };
+  while (!text.empty()) {
+    auto ch = first_character(text);
+    text.remove_prefix(ch.size());
+    auto code = character_code(ch, token);
+    auto index = static_cast<std::size_t>(code);
+    Value const *mapped = nullptr;
+    if (dict) {
+      auto i = key_index(**dict, Value(code), token);
+      if (i < (*dict)->values.size()) mapped = &(*dict)->values[i];
+    } else if (items) {
+      if (index < items->size()) mapped = &(*items)[index];
+    } else if (chars) {
+      if (index + 1 < offsets.size()) {
+        result.append(*chars, offsets[index], offsets[index + 1] - offsets[index]);
+        continue;
+      }
+    } else if (range) {
+      if (auto value = range->at(code)) {
+        append_code(*value);
+        continue;
+      }
+    } else {
+      fail(token, "translate expects an indexable table");
+    }
+    if (!mapped) result += ch;
+    else if (auto replacement = std::get_if<std::string>(&mapped->data)) result += *replacement;
+    else if (integral(*mapped)) append_code(integer(*mapped, token));
+    else if (!std::holds_alternative<std::monostate>(mapped->data))
+      fail(token, "translation must be an integer, string or None");
+  }
+  return Value(std::move(result));
 }
 
 std::string_view last_character(std::string_view text) {
@@ -1602,6 +1656,10 @@ Value search_string(std::string const &text, std::string const &name,
 Value call_method(BoundMethod const &method, std::vector<Value> &args, Token const &token) {
   auto const &receiver = method.receiver;
   if (auto text = std::get_if<std::string>(&receiver.data)) {
+    if (method.name == "translate") {
+      if (args.size() != 1) fail(token, "translate expects one argument");
+      return translate_string(*text, args.front(), token);
+    }
     if (is_string_search(method.name))
       return search_string(*text, method.name, args, token);
     if (is_strip_method(method.name)) return strip_string(method, args, token);
@@ -2839,11 +2897,7 @@ Value Interpreter::eval(Node const &node) {
       auto text = std::get_if<std::string>(&args.front().data);
       if (!text || text->empty() || text->size() > 4 || first_character(*text).size() != text->size())
         fail(token, "ord expects a single character");
-      constexpr unsigned masks[] = {0, 0x7f, 0x1f, 0x0f, 0x07};
-      std::int64_t code = text->front() & masks[text->size()];
-      for (std::size_t i = 1; i < text->size(); ++i)
-        code = (code << 6) | ((*text)[i] & 0x3f);
-      return Value(code);
+      return Value(character_code(*text, token));
     }
     if (*builtin == Builtin::callable) {
       if (args.size() != 1)
