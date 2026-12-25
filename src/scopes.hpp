@@ -1,0 +1,121 @@
+#pragma once
+
+#include "mytoy/parser.hpp"
+
+#include <stdexcept>
+#include <unordered_map>
+#include <unordered_set>
+
+namespace mytoy {
+
+struct ScopeInfo {
+    std::unordered_set<std::string> locals;
+    // Zero denotes the module; positive distances count enclosing functions.
+    std::unordered_map<std::string, std::size_t> redirects;
+};
+
+namespace parser_detail {
+class ScopeAnalysis {
+    ScopeAnalysis const* parent_;
+    ScopeInfo info_;
+    std::unordered_set<std::string> reads_;
+    std::unordered_set<std::string> imports_;
+    std::vector<Node*> functions_;
+
+    [[noreturn]] static void error(Token const& token, std::string const& message) {
+        throw std::runtime_error("line " + std::to_string(token.line) + ", column " +
+                                 std::to_string(token.column) + ": " + message);
+    }
+
+    void declare(Token const& token, std::string const& kind) {
+        auto const& name = token.text;
+        auto prefix = "name '" + name + "' ";
+        if (info_.locals.contains(name)) error(token, prefix + "is assigned to before " + kind + " declaration");
+        if (reads_.contains(name)) error(token, prefix + "is used prior to " + kind + " declaration");
+        auto old = info_.redirects.find(name);
+        if (old != info_.redirects.end() && (old->second == 0) != (kind == "global"))
+            error(token, prefix + "is nonlocal and global");
+        if (kind == "global") {
+            info_.redirects[name] = 0;
+            return;
+        }
+        if (!parent_) error(token, "nonlocal declaration not allowed at module level");
+        std::size_t depth = 1;
+        for (auto outer = parent_; outer->parent_; outer = outer->parent_, ++depth) {
+            auto const& scope = outer->info_;
+            if (auto it = scope.redirects.find(name); it != scope.redirects.end()) {
+                if (!it->second) break;
+                info_.redirects[name] = depth + it->second;
+                return;
+            }
+            if (scope.locals.contains(name)) {
+                info_.redirects[name] = depth;
+                return;
+            }
+        }
+        error(token, "no binding for nonlocal '" + name + "' found");
+    }
+
+    void target(Node& node) {
+        if (node.kind == "name") info_.locals.insert(node.token.text);
+        else if (node.kind == "tuple" || node.kind == "list" || node.kind == "unpack") {
+            for (auto& item : node.children) target(item);
+        } else scan(node); // Indexed targets read their operands.
+    }
+
+    void scan(Node& node, bool comprehension = false) {
+        auto& parts = node.children;
+        auto const& kind = node.kind;
+        if (kind == "global" || kind == "nonlocal") {
+            for (auto const& item : parts) declare(item.token, kind);
+        } else if (kind == "def") {
+            target(parts[0]);
+            for (auto& param : parts[1].children)
+                for (auto& value : param.children) scan(value);
+            functions_.push_back(&node);
+        } else if (kind == "alias") {
+            // Imports establish bindings but don't block later declarations.
+            imports_.insert(parts.empty() ? node.token.text.substr(0, node.token.text.find('.'))
+                                          : parts[0].token.text);
+        } else if (kind == "namedexpr" && comprehension && !parent_) {
+            // At module scope the escaping store is already global.
+            scan(parts[1], true);
+        } else if (kind == "name") {
+            if (!comprehension) reads_.insert(node.token.text);
+        } else if (kind == "listcomp" || kind == "dictcomp" || kind == "setcomp") {
+            // Only the first iterable runs here. Walrus stores still escape the inner scope.
+            scan(parts[0], true);
+            for (std::size_t i = 1; i < parts.size(); ++i) {
+                auto& clause = parts[i].children;
+                for (std::size_t j = 0; j < clause.size(); ++j)
+                    scan(clause[j], comprehension || i != 1 || j != 1);
+            }
+        } else {
+            std::size_t targets = 0;
+            if (kind == "assign") targets = parts.size() - 1;
+            else if (kind == "del") targets = parts.size();
+            else if (kind == "augassign" || kind == "for" || kind == "namedexpr") targets = 1;
+            for (std::size_t i = 0; i < parts.size(); ++i) {
+                if (i < targets) target(parts[i]);
+                else scan(parts[i], comprehension);
+            }
+        }
+    }
+
+public:
+    explicit ScopeAnalysis(ScopeAnalysis const* parent = nullptr) : parent_(parent) {}
+
+    void analyze(Node& node) {
+        if (parent_) {
+            for (auto const& param : node.children[1].children) info_.locals.insert(param.token.text);
+            scan(node.children[2]);
+        } else scan(node);
+        info_.locals.merge(imports_);
+        for (auto const& [name, depth] : info_.redirects) info_.locals.erase(name);
+        // Later assignments in this block can supply a nested nonlocal binding.
+        for (auto* function : functions_) ScopeAnalysis(this).analyze(*function);
+        if (parent_) node.scope = std::make_shared<ScopeInfo>(std::move(info_));
+    }
+};
+} // namespace parser_detail
+} // namespace mytoy

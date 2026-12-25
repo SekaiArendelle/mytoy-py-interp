@@ -1,5 +1,6 @@
 #include "mytoy/runtime.hpp"
 #include "interpreter.hpp"
+#include "scopes.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -1382,7 +1383,7 @@ struct Interpreter::Cursor {
 
 void Interpreter::collect_target_locals(Node const &target, Environment &frame) {
   if (target.kind == "name") {
-    frame.locals[target.token.text] = true;
+    frame.locals.insert(target.token.text);
     return;
   }
   if (target.kind == "list" || target.kind == "tuple" ||
@@ -1417,7 +1418,7 @@ void Interpreter::validate_assignment_target(Node const &target) {
 
 void Interpreter::assign_target(Node const &target, Value const &value) {
   if (target.kind == "name") {
-    scope_->values.insert_or_assign(target.token.text, value);
+    scope_->binding(target.token.text)->values.insert_or_assign(target.token.text, value);
     return;
   }
   if (target.kind == "index") {
@@ -1492,32 +1493,9 @@ void Interpreter::assign_target(Node const &target, Value const &value) {
     assign_target(i == star ? targets[i].children[0] : targets[i], values[i]);
 }
 
-void Interpreter::collect_locals(Node const &node, Environment &frame) {
-  if (node.kind == "def") {
-    frame.locals[node.children.at(0).token.text] = true;
-    if (node.children.size() > 1)
-      for (auto const &parameter : node.children[1].children)
-        for (auto const &part : parameter.children)
-          collect_locals(part, frame);
-    return;
-  }
-  if (node.kind == "assign") {
-    for (std::size_t i = 0; i + 1 < node.children.size(); ++i)
-      collect_target_locals(node.children[i], frame);
-  } else if (node.kind == "augassign" || node.kind == "for")
-    collect_target_locals(node.children.at(0), frame);
-  else if (node.kind == "del") {
-    for (auto const &target : node.children)
-      if (target.kind == "name") frame.locals[target.token.text] = true;
-  } else if (node.kind == "namedexpr") {
-    collect_target_locals(node.children.at(0), frame);
-  }
-  for (auto const &child : node.children)
-    collect_locals(child, frame);
-}
-
 Value Interpreter::lookup(Token const &token) {
   for (auto frame = scope_; frame; frame = frame->parent) {
+    frame = frame->binding(token.text);
     if (auto it = frame->values.find(token.text); it != frame->values.end())
       return it->second;
     if (frame->locals.contains(token.text))
@@ -1654,7 +1632,13 @@ Value Interpreter::call(Function const &function, std::vector<Value> &args,
       fail(token, "missing required argument '" + name + "'");
     }
   }
-  collect_locals(function.definition.children.at(2), *frame);
+  auto const &scope = *function.definition.scope;
+  frame->locals = scope.locals;
+  for (auto const &[name, depth] : scope.redirects) {
+    auto owner = depth ? frame.get() : &globals_;
+    for (std::size_t i = 0; i < depth; ++i) owner = owner->parent;
+    frame->redirects.emplace(name, owner);
+  }
   auto next = frame.get();
   frames_.push_back(std::move(frame));
   struct Guard {
@@ -2098,7 +2082,8 @@ Value Interpreter::eval(Node const &node) {
     auto value = eval(children.at(1));
     auto *environment = scope_;
     while (environment->is_comprehension) environment = environment->parent;
-    environment->values.insert_or_assign(children.at(0).token.text, value);
+    auto const &name = children.at(0).token.text;
+    environment->binding(name)->values.insert_or_assign(name, value);
     return value;
   }
   if (kind == "slice") {
@@ -2299,13 +2284,14 @@ Flow Interpreter::exec(Node const &node, bool in_loop) {
   } else if (node.kind == "del") {
     for (auto const &target : children) {
       if (target.kind == "name") {
-        auto found = scope_->values.find(target.token.text);
-        if (found == scope_->values.end()) {
-          if (scope_->locals.contains(target.token.text))
+        auto owner = scope_->binding(target.token.text);
+        auto found = owner->values.find(target.token.text);
+        if (found == owner->values.end()) {
+          if (owner->locals.contains(target.token.text))
             fail(target.token, "unbound local or free name '" + target.token.text + "'");
           fail(target.token, "name '" + target.token.text + "' is not defined");
         }
-        scope_->values.erase(found);
+        owner->values.erase(found);
         continue;
       }
       auto object = eval(target.children.at(0));
@@ -2379,7 +2365,7 @@ Flow Interpreter::exec(Node const &node, bool in_loop) {
     if (target.kind == "index")
       write_item(object, key, left, target.token);
     else
-      scope_->values.insert_or_assign(target.token.text, std::move(left));
+      scope_->binding(target.token.text)->values.insert_or_assign(target.token.text, std::move(left));
   } else if (node.kind == "def") {
     // Evaluate defaults in the defining scope before rebinding the function name.
     std::vector<Value> defaults;
@@ -2387,8 +2373,8 @@ Flow Interpreter::exec(Node const &node, bool in_loop) {
       if (!param.children.empty())
         defaults.push_back(eval(param.children.front()));
     auto function = std::make_shared<Function>(Function{node, scope_, std::move(defaults)});
-    scope_->values.insert_or_assign(children.at(0).token.text,
-                                    Value(function));
+    auto const &name = children.at(0).token.text;
+    scope_->binding(name)->values.insert_or_assign(name, Value(function));
   } else if (node.kind == "return") {
     if (call_depth_ == 0)
       fail(token, "return outside function");
@@ -2436,7 +2422,7 @@ Flow Interpreter::exec(Node const &node, bool in_loop) {
     if (!in_loop)
       fail(token, node.kind + " outside loop");
     return node.kind == "break" ? Flow::break_loop : Flow::continue_loop;
-  } else if (node.kind != "pass") {
+  } else if (node.kind != "pass" && node.kind != "global" && node.kind != "nonlocal") {
     fail(token, "unsupported statement '" + node.kind + "'");
   }
   return Flow::normal;

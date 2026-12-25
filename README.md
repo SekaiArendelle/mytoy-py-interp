@@ -109,6 +109,8 @@ read-only as a syntax reference.
 - Python 3.15 PEP 798 starred list comprehensions (`[*xs for xs in groups]`)
   and dictionary unpacking comprehensions (`{**d for d in mappings}`),
   plus ordinary list unpacking displays (`[0, *items, *range(3)]`).
+- `global` and `nonlocal` declarations, checked before execution. Closures can
+  update or delete bindings in the nearest enclosing function.
 - `def`, recursion, nested functions, and `return` with or without a value.
   User-defined functions accept positional and explicit keyword arguments.
   Calls can unpack iterables into positional arguments, e.g. `print(*xs, *range(3))`.
@@ -139,7 +141,7 @@ Floating-point behavior and other runtime details are not a promise
 of CPython compatibility. Unicode identifier recognition is approximate, not
 full Unicode identifier validation or normalization.
 
-No `global`/`nonlocal`, keyword arguments to built-ins other than `dict` and `dict.update`,
+No keyword arguments to built-ins other than `dict` and `dict.update`,
 import execution, classes, exceptions, generators, async syntax, or pattern matching yet. `del` does
 not support slices or attributes. The lexer
 keeps each f-string or t-string as one token, including same-quote strings and

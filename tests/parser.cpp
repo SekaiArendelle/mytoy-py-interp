@@ -1150,7 +1150,7 @@ void errors() {
              "for True in []: pass", "for __debug__ in []: pass",
              "for x[:] in []: pass", "for x in: pass", "for x in []:",
              "1 += 2", "True += 2", "__debug__ += 2", "f() += 2", "x[:] += 2",
-             "x +=", "x += 1 = 2", "def f(): global x", "def f(): nonlocal x",
+             "x +=", "x += 1 = 2", "def f(): nonlocal x",
              "try: pass", "raise x", "del x[:]", "del x.attr",
              "del True", "del False", "del None", "del __debug__",
              "del (True)", "del (None)", "del [a, *b]", "del (a, b + 1)",

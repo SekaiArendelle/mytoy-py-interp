@@ -10,6 +10,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -74,7 +75,12 @@ struct Dictionary {
 struct Environment {
   Environment *parent = nullptr;
   std::unordered_map<std::string, Value> values;
-  std::unordered_map<std::string, bool> locals;
+  std::unordered_set<std::string> locals;
+  std::unordered_map<std::string, Environment *> redirects;
+  Environment *binding(std::string const &name) {
+    auto it = redirects.find(name);
+    return it == redirects.end() ? this : it->second;
+  }
   bool is_comprehension = false;
 };
 struct Function {
@@ -106,7 +112,6 @@ class Interpreter {
   static void collect_target_locals(Node const &target, Environment &frame);
   static void validate_assignment_target(Node const &target);
   void assign_target(Node const &target, Value const &value);
-  static void collect_locals(Node const &node, Environment &frame);
   Value lookup(Token const &token);
   static bool is_keyword(Node const &arg);
   Keywords eval_keywords(std::vector<Node> const &children, std::size_t &unpacked);

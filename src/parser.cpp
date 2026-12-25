@@ -1,5 +1,6 @@
 #include "mytoy/parser.hpp"
 #include "mytoy/imports.hpp"
+#include "scopes.hpp"
 
 #include <algorithm>
 #include <functional>
@@ -479,6 +480,15 @@ class Parser {
             auto node_kind = token.text;
             return {std::move(node_kind), std::move(token), {}};
         }
+        if (at("global") || at("nonlocal")) {
+            auto keyword = take();
+            Node declaration{keyword.text, keyword, {}};
+            do {
+                if (!kind("name") || reserved(current().text)) fail("expected declaration name");
+                declaration.children.push_back({"name", take(), {}});
+            } while (accept(","));
+            return checked(std::move(declaration));
+        }
         if (at("return")) {
             auto token = take();
             if (function_depth_ == 0) fail("return outside a function");
@@ -771,6 +781,7 @@ public:
             }
         }
         validate_comprehensions(result);
+        ScopeAnalysis{}.analyze(result);
         return checked(std::move(result));
     }
 };
