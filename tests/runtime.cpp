@@ -43,6 +43,30 @@ void error(std::string_view source, std::string_view message = {}) {
 } // namespace
 
 int main() {
+    output(R"(s = 'ababa'
+print(s.find('aba'), s.rfind('aba'), s.find('aba', 1), s.rfind('aba', 0, -1))
+for f in (s.find, s.rfind):
+    print(f('x'), f('aba', 1, 4), f('', 5), f('', 6), f('', 2, 1), f('', 2, 2))
+    print(f('', -4, -1), f('', None, None), f('ba', True, 4), f('ab', -9223372036854775808, 9223372036854775807))
+print(''.find(''), ''.rfind(''), ''.rfind('a'))
+s = '\u732b\U0001f600\x00\u732b\U0001f600'
+f = s.rfind
+print(s.find('\x00'), s.find('\U0001f600', 2), s.rfind(''), s.rfind('\u732b\U0001f600', 0, -1))
+s = ''
+print(f(*['\u732b\U0001f600', -4]))
+)", "0 2 2 0\n-1 -1 5 -1 -1 2\n1 0 1 0\n-1 -1 5 -1 -1 2\n4 5 1 2\n0 0 -1\n2 4 5 0\n3\n");
+    output("s = 'e\\u0301xe\\u0301'\nprint(s.find('x'), s.rfind('\\u0301', 1, -1), s.find('\\xe9'))\n", "2 1 -1\n");
+    error("''.find()", "one to three");
+    error("''.rfind('', 1, 2, 3)", "one to three");
+    error("''.find('', start=0)", "keyword");
+    error("'abc'.find(('a',))", "expects a string");
+    error("'abc'.rfind(('c',), 0, 3)", "expects a string");
+    error("''.rfind(('a',), 9)", "expects a string");
+    error("''.find(1)", "expects a string");
+    error("''.find('', 1.0)", "expected an integer");
+    error("''.rfind('', None, '1')", "expected an integer");
+    error("[].find('')", "no attribute");
+
     output(R"(s = 'abc'
 print(s.startswith('ab'), s.endswith('bc'), s.startswith('bc'), s.endswith('abcd'))
 for f in (s.startswith, s.endswith):

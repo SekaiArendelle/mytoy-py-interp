@@ -65,6 +65,8 @@ read-only as a syntax reference.
 - String methods `partition(sep, /)` and `rpartition(sep, /)` return `(before, sep, after)` at the
   first or last match. With no match the original string is first or last respectively, and both
   other fields are empty strings. An empty separator is an error.
+- `str.find` and `str.rfind` return the first or last matching Unicode code point index in the
+  original string, or `-1` if no match falls within the optional positional start and end bounds.
 - `startswith` and `endswith` accept a string or a tuple of alternatives and optional positional
   start and end bounds measured in Unicode code points.
 - Strings support `removeprefix(prefix, /)` and `removesuffix(suffix, /)`. Each removes one exact
