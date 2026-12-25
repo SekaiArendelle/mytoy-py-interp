@@ -240,6 +240,18 @@ def mark(label, value):
 del mark('base', a)[mark('start', 0):mark('stop', 3):mark('step', 2)]
 print(a)
 )", "base\nstart\nstop\nstep\n[2]\n");
+    // Compare reverse compaction with filtering the original indices, without slicing.
+    output(R"(original = [[i] for i in range(10)]
+for start in range(10):
+    for stop in range(-1, 10):
+        for step in range(-12, 0):
+            a = list(original)
+            bound = None if stop == -1 else stop
+            del a[start:bound:step]
+            expected = [original[i] for i in range(10) if i not in range(start, stop, step)]
+            if a != expected:
+                print(start, stop, step, a, expected)
+)", "");
     error("del [1, 2][::0]\n", "zero");
     error("del (1, 2)[:]\n", "slice deletion");
     error("del [1, 2][1.0:]\n");
