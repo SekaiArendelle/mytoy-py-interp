@@ -44,6 +44,21 @@ void error(std::string_view source, std::string_view message = {}) {
 
 int main() {
     output("", "");
+    output(R"(def f(x):
+    print('called')
+print(callable(f), callable(len), callable(list), callable([].append), callable(dict.fromkeys))
+print(callable(None), callable(1), callable('f'), callable([]), callable(range(2)))
+check = callable
+callable = False
+print(check, check(*[check]) is True, check(callable) is False)
+)", "True True True True True\nFalse False False False False\n<built-in function callable> True True\n");
+    output("print(callable(len, **{}))\n", "True\n");
+    error("callable(*[])", "one argument");
+    error("callable(*[len, print])", "one argument");
+    error("callable(**{'obj': len})", "keyword");
+    error("callable()", "one argument");
+    error("callable(len, print)", "one argument");
+    error("callable(obj=len)", "keyword");
     output("for f in [bin, oct, hex]:\n    print(f, f(0), f(True), f(42), f(-42))\n",
            "<built-in function bin> 0b0 0b1 0b101010 -0b101010\n"
            "<built-in function oct> 0o0 0o1 0o52 -0o52\n"

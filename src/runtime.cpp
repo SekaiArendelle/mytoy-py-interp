@@ -225,6 +225,7 @@ std::string display(Value const &value, bool repr) {
     }
     default:
         if (auto builtin = std::get_if<Builtin>(&value.data)) {
+            if (*builtin == Builtin::callable) return "<built-in function callable>";
             if (*builtin == Builtin::bin) return "<built-in function bin>";
             if (*builtin == Builtin::oct) return "<built-in function oct>";
             if (*builtin == Builtin::hex) return "<built-in function hex>";
@@ -1517,6 +1518,7 @@ Value Interpreter::lookup(Token const &token) {
   }
   if (token.text == "print")
     return Value(Builtin::print);
+  if (token.text == "callable") return Value(Builtin::callable);
   if (token.text == "bin") return Value(Builtin::bin);
   if (token.text == "oct") return Value(Builtin::oct);
   if (token.text == "hex") return Value(Builtin::hex);
@@ -2300,6 +2302,13 @@ Value Interpreter::eval(Node const &node) {
     }
     if (!keywords.empty())
       fail(token, "keyword arguments are not supported for this built-in");
+    if (*builtin == Builtin::callable) {
+      if (args.size() != 1)
+        fail(token, "callable expects one argument");
+      auto const &data = args.front().data;
+      return Value(std::holds_alternative<Builtin>(data) || std::holds_alternative<Method>(data) ||
+                   std::holds_alternative<std::shared_ptr<Function>>(data));
+    }
     if (*builtin == Builtin::bin || *builtin == Builtin::oct || *builtin == Builtin::hex) {
       if (args.size() != 1) {
         std::string name = *builtin == Builtin::bin ? "bin" : *builtin == Builtin::oct ? "oct" : "hex";
