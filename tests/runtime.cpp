@@ -43,6 +43,29 @@ void error(std::string_view source, std::string_view message = {}) {
 } // namespace
 
 int main() {
+    output(R"(print('aaaaa'.replace('aa', 'x'), 'aaa'.replace('a', 'aa', count=2), 'abba'.replace('b', ''))
+print(['ab'.replace('', '.', n) for n in [-2, 0, 1, 2, 3, 4]])
+print(''.replace('', 'x'), 'ab'.replace('a', 'b', False), 'aa'.replace('a', 'x', True))
+s = '\u732b\U0001f600'
+print(s.replace('', ':') == ':\u732b:\U0001f600:', s.replace('', ':', 2) == ':\u732b:\U0001f600')
+print(s.replace('\u732b', '\x00') == '\x00\U0001f600', 'a\x00b'.replace('\x00', '-') == 'a-b')
+print(s.replace('z', '') is s, s.replace('', '', 3) is s, s.replace('', '.', 0) is s)
+s = 'ababa'
+f = s.replace
+s = ''
+print(f(*['ab', 'X'], **{'count': 1}), f('ab', 'X', -9223372036854775808))
+)", "xxa aaaaa aa\n['.a.b.', 'ab', '.ab', '.a.b', '.a.b.', '.a.b.']\nx ab xa\nTrue True\nTrue True\nTrue True True\nXaba XXa\n");
+    output("s = '\\u732b\\U0001f600'\nprint((s + s).replace(s, 'X', count=1) == 'X' + s)\n", "True\n");
+    error("''.replace('a', 'b', new='c')", "unexpected keyword");
+    error("''.replace('a')", "two or three arguments");
+    error("''.replace('a', 'b', 1, 2)", "two or three arguments");
+    error("''.replace(1, '', 0)", "two strings");
+    error("''.replace('', None)", "two strings");
+    error("''.replace('', '', count=1.0)", "expected an integer");
+    error("''.replace('a', 'b', 1, count=2)", "multiple values");
+    error("''.replace('a', 'b', old='a')", "unexpected keyword");
+    error("[].replace('a', 'b')", "no attribute");
+
     output(R"(print((':'.join([]), ':'.join(('x',)), ':'.join(['', 'a', '']), ''.join(('a', 'b'))))
 print('-'.join('a\u732b\U0001f600') == 'a-\u732b-\U0001f600', '\u3000'.join(['a', 'b']) == 'a\u3000b')
 print('\x00'.join(['a', 'b']) == 'a\x00b', ','.join(range(0)) == '')

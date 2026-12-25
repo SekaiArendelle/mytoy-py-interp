@@ -1229,7 +1229,7 @@ Value attribute(Value receiver, Token const &token) {
   bool string_method = name == "removeprefix" || name == "removesuffix" ||
                        name == "partition" || name == "rpartition" || name == "isascii" || name == "isspace" ||
                        name == "splitlines" || name == "expandtabs" || name == "zfill" ||
-                       name == "join" || is_alignment(name) || is_strip_method(name);
+                       name == "join" || name == "replace" || is_alignment(name) || is_strip_method(name);
   bool list_method = name == "append" || name == "extend" || name == "pop";
   bool dict_method = name == "get" || name == "keys" || name == "values" || name == "items" ||
                      name == "pop" || name == "setdefault" || name == "update" ||
@@ -1316,6 +1316,43 @@ std::string_view last_character(std::string_view text) {
   auto start = text.size() - 1;
   while (start && !starts_code_point(text[start])) --start;
   return text.substr(start);
+}
+
+Value replace_string(Value const &receiver, Value const &old_value, Value const &new_value,
+                     std::int64_t count, Token const &token) {
+  auto pattern = std::get_if<std::string>(&old_value.data);
+  auto replacement = std::get_if<std::string>(&new_value.data);
+  if (!pattern || !replacement) fail(token, "replace expects two strings");
+  if (count == 0 || *pattern == *replacement) return receiver;
+  std::string_view rest = std::get<std::string>(receiver.data);
+  std::string result;
+  auto append = [&](std::string_view part) {
+    if (part.size() > result.max_size() - result.size()) fail(token, "replaced string is too large");
+    result.append(part);
+  };
+  if (pattern->empty()) {
+    // Insert at the initial boundary, then after each complete code point.
+    append(*replacement);
+    while (!rest.empty() && count != 1) {
+      auto ch = first_character(rest);
+      append(ch);
+      rest.remove_prefix(ch.size());
+      append(*replacement);
+      if (count > 0) --count;
+    }
+  } else {
+    auto pos = rest.find(*pattern);
+    if (pos == std::string_view::npos) return receiver;
+    while (pos != std::string_view::npos) {
+      append(rest.substr(0, pos));
+      append(*replacement);
+      rest.remove_prefix(pos + pattern->size());
+      if (count > 0 && --count == 0) break;
+      pos = rest.find(*pattern);
+    }
+  }
+  append(rest);
+  return Value(std::move(result));
 }
 
 Value strip_string(BoundMethod const &method, std::vector<Value> const &args, Token const &token) {
@@ -2539,10 +2576,12 @@ Value Interpreter::eval(Node const &node) {
         return Value{};
       }
       auto const &method_name = (*method)->name;
-      if (method_name == "splitlines" || method_name == "expandtabs") {
-        std::string parameter = method_name == "splitlines" ? "keepends" : "tabsize";
-        if (args.size() > 1) fail(token, method_name + " expects at most one argument");
-        Value const *arg = args.empty() ? nullptr : &args[0];
+      if (method_name == "splitlines" || method_name == "expandtabs" || method_name == "replace") {
+        bool replacing = method_name == "replace";
+        std::string parameter = replacing ? "count" : method_name == "splitlines" ? "keepends" : "tabsize";
+        if (replacing && (args.size() < 2 || args.size() > 3)) fail(token, "replace expects two or three arguments");
+        if (!replacing && args.size() > 1) fail(token, method_name + " expects at most one argument");
+        Value const *arg = args.size() == (replacing ? 3u : 1u) ? &args.back() : nullptr;
         for (auto const &[origin, key, value] : keywords) {
           auto const &name = std::get<std::string>(key.data);
           if (name != parameter) fail(*origin, method_name + " got an unexpected keyword argument '" + name + "'");
@@ -2550,6 +2589,7 @@ Value Interpreter::eval(Node const &node) {
           arg = &value;
         }
         auto const &receiver = (*method)->receiver;
+        if (replacing) return replace_string(receiver, args[0], args[1], arg ? integer(*arg, token) : -1, token);
         if (method_name == "expandtabs") return expand_tabs(receiver, arg ? integer(*arg, token) : 8, token);
         return split_lines(std::get<std::string>(receiver.data), arg && truth(*arg));
       }
