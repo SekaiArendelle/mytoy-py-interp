@@ -65,6 +65,10 @@ print(items, alias, mapping)
 for key in mapping:
     del mapping[key]
 )", "dictionary changed size");
+    expect_output("nested delete targets preserve left-to-right order", R"(items = [10, 20, 30]
+del [items[0], (items[1],)]
+print(items)
+)", "[20]\n");
     expect_output("delete target expressions evaluate left to right", R"(items = [1]
 def container(label, value):
     print(label)

@@ -84,8 +84,9 @@ read-only as a syntax reference.
   assignment (`a = b = []`) and augmented assignment (`counts[key] += 1`).
   Chained assignment evaluates the right side once. Augmented assignment
   evaluates the container and key once, before the right side. `del` removes names,
-  list items by index, and dictionary entries by key; deleting slices and attributes
-  is not supported. Mutations that create cyclic lists or dictionaries are rejected.
+  list items by index, and dictionary entries by key. Nested tuple/list delete targets
+  are supported; deleting slices and attributes is not. Mutations that create cyclic
+  lists or dictionaries are rejected.
 - Tuple and list unpacking in assignments, including swaps (`a, b = b, a`) and
   nested targets (`[key, (first, *rest)] = record`). Each level accepts at most
   one starred target, which receives a new list (at most 1,000,000 items).

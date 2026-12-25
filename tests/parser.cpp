@@ -349,6 +349,14 @@ void statements() {
           assign.children[0].kind == "name" && assign.children[1].kind == "number", "assignment shape");
     check(root.children[2].kind == "expr" && root.children[3].kind == "pass", "simple statement shapes");
 
+    root = mytoy::parse("del (a, [b, (c, d)]), items[0], ()\n");
+    auto const& deletion = root.children[0];
+    check(deletion.kind == "del" && deletion.children.size() == 5 &&
+          deletion.children[0].token.text == "a" && deletion.children[1].token.text == "b" &&
+          deletion.children[2].token.text == "c" && deletion.children[3].token.text == "d" &&
+          deletion.children[4].kind == "index", "nested delete targets flatten in source order");
+    (void)mytoy::parse("del (), []; del (a,), [b,];\n");
+
     root = mytoy::parse("if a:\n    x = 1\n    if b: pass\nelif c: x = 2; pass\nelse:\n    x = 3\n");
     auto const& branch = root.children[0];
     check(branch.kind == "if" && branch.children.size() == 3, "if shape");
@@ -1145,7 +1153,8 @@ void errors() {
              "x +=", "x += 1 = 2", "def f(): global x", "def f(): nonlocal x",
              "try: pass", "raise x", "del x[:]", "del x.attr",
              "del True", "del False", "del None", "del __debug__",
-             "del (True)", "del (None)",
+             "del (True)", "del (None)", "del [a, *b]", "del (a, b + 1)",
+             "del [f()]", "del [x for x in xs]",
              "lambda: 1", "await f()", "yield 1", "async def f(): pass",
              "a[1:2,3]", "a[]",
              "f(*,)", "x := 1",

@@ -439,6 +439,25 @@ class Parser {
         }
     }
 
+    void append_delete_targets(Node target, std::vector<Node>& targets) const {
+        if (target.kind == "name") {
+            if (reserved(target.token.text) || target.token.text == "__debug__")
+                fail("del target must be a writable name or index");
+            targets.push_back(std::move(target));
+            return;
+        }
+        if (target.kind == "index") {
+            targets.push_back(std::move(target));
+            return;
+        }
+        if (target.kind == "list" || target.kind == "tuple") {
+            for (auto& child : target.children)
+                append_delete_targets(std::move(child), targets);
+            return;
+        }
+        fail("del target must be a writable name, index, list, or tuple");
+    }
+
     [[nodiscard]] Node simple_statement() {
         if (at("import") || at("from") ||
             (at("lazy") && position_ + 1 < tokens_.size() &&
@@ -471,13 +490,7 @@ class Parser {
             auto token = take();
             std::vector<Node> targets;
             do {
-                auto target = target_item();
-                if (target.kind != "name" && target.kind != "index")
-                    fail("del target must be a name or index");
-                if (target.kind == "name" &&
-                    (reserved(target.token.text) || target.token.text == "__debug__"))
-                    fail("del target must be a writable name or index");
-                targets.push_back(std::move(target));
+                append_delete_targets(target_item(), targets);
             } while (accept(",") && !kind("newline") && !kind("eof") && !at(";"));
             return checked({"del", std::move(token), std::move(targets)});
         }

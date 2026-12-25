@@ -53,6 +53,14 @@ list = 2
 del len, list
 print(len(list((1, 2))))
 )", "2\n");
+    expect_error("delete nested name targets", R"(a = 1
+b = 2
+c = 3
+d = 4
+del (a, [b, (c, d)]), (), []
+print(a)
+)", "undefined name");
+    expect_output("empty delete targets are no-ops", "del (), []\n", "");
     expect_error("delete missing name", "del missing\n", "is not defined");
     expect_error("delete unbound function local", "def f():\n    del missing\nf()\n", "unbound");
     expect_error("deleted function local is unbound", R"(def f():
@@ -65,6 +73,12 @@ f()
 def f():
     print(a)
     del a
+f()
+)", "unbound");
+    expect_error("nested delete makes local name statically local", R"(a = 1
+def f():
+    print(a)
+    del [a]
 f()
 )", "unbound");
 
