@@ -1256,6 +1256,7 @@ Value attribute(Value receiver, Token const &token) {
   if (((name == "is_integer" || name == "conjugate" || name == "as_integer_ratio") && numeric(receiver)) ||
       ((name == "bit_length" || name == "bit_count") && integral(receiver)) ||
       (string_method && std::holds_alternative<std::string>(receiver.data)) ||
+      (name == "count" && sequence_items(receiver)) ||
       (list_method && std::holds_alternative<List>(receiver.data)) ||
       (dict_method && std::holds_alternative<Dict>(receiver.data)) ||
       (name == "isdisjoint" && set_view(receiver)) ||
@@ -1851,6 +1852,13 @@ Value call_method(BoundMethod const &method, std::vector<Value> &args, Token con
     }
     if (entries.items.empty()) fail(token, "pop from an empty set");
     return erase_item(entries, entries.items.back(), false, token);
+  }
+  if (method.name == "count") {
+    if (args.size() != 1) fail(token, "count expects exactly one argument");
+    auto matches = std::ranges::count_if(*sequence_items(receiver), [&](Value const &item) {
+      return same_item(item, args[0], token);
+    });
+    return Value(static_cast<std::int64_t>(matches));
   }
   if (method.name == "reverse" || method.name == "clear" || method.name == "copy") {
     if (!args.empty()) fail(token, "list." + method.name + " expects no arguments");

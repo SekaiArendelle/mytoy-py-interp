@@ -93,6 +93,8 @@ read-only as a syntax reference.
   `list.copy()` returns a shallow copy, equivalent to `items[:]`.
   `list.insert(index, value, /)` inserts before the given position and returns `None`.
   Negative indices count from the end; out-of-range positions clip to either end.
+  Lists and tuples support `count(value, /)`, returning the number of matching
+  elements (zero if absent) without modifying the sequence.
   `list.remove(value, /)` deletes the first matching item and returns `None`.
   If no item matches, it reports a runtime error without changing the list.
   Except for `dict.update`, methods accept positional arguments only. Saving a method, e.g.

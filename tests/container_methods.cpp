@@ -47,6 +47,28 @@ void expect_error(std::string_view label, std::string_view source,
 } // namespace
 
 int main() {
+    expect_output("list count follows bound receiver and numeric equality", R"(a = [True, 1, 1.0, '1']
+count = a.count
+print(count(1), count('1'), count(None), a)
+a.append(True)
+a = []
+print(count(*[1.0]), a.count(1))
+)", "3 1 0 [True, 1, 1.0, '1']\n4 0\n");
+    expect_output("tuple count and nested equality", R"(a = ([1], [True], (1,), {'x': 1})
+count = a.count
+print(count([1]), count((1,)), count({'x': True}), count(0), ().count(None))
+print(['aa', 'a'].count('a'), ('aa', 'a').count('a'), 'aaa'.count('a'))
+)", "2 1 1 0 0\n1 1 3\n");
+    expect_output("count uses identity before equality", R"(inf = 1e308 * 2.0
+nan = inf - inf
+print([nan, nan, inf - inf].count(nan), (nan,).count(inf - inf))
+)", "2 0\n");
+    expect_error("list count missing argument", "[].count()\n", "one argument");
+    expect_error("tuple count extra argument", "().count(1, 2)\n", "one argument");
+    expect_error("list count keyword", "[].count(value=1)\n", "keyword");
+    expect_error("tuple count keyword", "().count(value=1)\n", "keyword");
+    expect_error("set has no count", "{1}.count(1)\n", "no attribute");
+
     expect_output("remove first equal item through saved method", R"(a = [True, 1, 2, 1]
 alias = a
 drop = a.remove
