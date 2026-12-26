@@ -618,6 +618,18 @@ print(round(1.4e-315, 315) == 1e-315, round(5e-324, 324) == 5e-324, round(1e300,
 print(round(float('inf'), 1), round(float('nan'), 0), (3.5).__round__(), (250).__round__(-2))
 )", "<built-in function round> [-4, -2, 0, 0, 2, 2, 1]\n2.67 1.2 -0.0 2\n20 -20 1000 9007199254741000\n"
     "30.0 20.0 -200.0 1000.0\n-9000000000000000000 0 -0.0\nTrue True True\ninf nan 4 200\n");
+    output(R"(for x in [-1.5, 1.5, -0.0, -5e-324, True, False]:
+    print(x.__trunc__(), x.__floor__(), x.__ceil__())
+n = 9007199254740993
+print(n.__trunc__() is n, n.__floor__() is n, n.__ceil__() is n)
+f = (-1.2).__floor__
+print(f(), (-9223372036854775808.0).__ceil__())
+)", "-1 -2 -1\n1 1 2\n0 0 0\n0 -1 0\n1 1 1\n0 0 0\nTrue True True\n-2 -9223372036854775808\n");
+    error("float('nan').__trunc__()", "NaN");
+    error("float('-inf').__floor__()", "infinity");
+    error("(9223372036854775808.0).__ceil__()", "integer overflow");
+    error("True.__ceil__(1)", "expects no arguments");
+    error("(1.0).__floor__(x=1)", "keyword arguments");
     error("round(9223372036854775807, -19)", "integer overflow");
     error("round(1.79e308, -308)", "too large");
     error("round(float('inf'))", "infinity");

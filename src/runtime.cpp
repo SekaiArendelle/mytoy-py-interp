@@ -1296,6 +1296,13 @@ Value real_part(Value const &receiver) {
   return receiver;
 }
 
+Value checked_float_integer(double x, Token const &token) {
+  if (std::isnan(x)) fail(token, "cannot convert float NaN to integer");
+  if (std::isinf(x)) fail(token, "cannot convert float infinity to integer");
+  if (x < -0x1p63 || x >= 0x1p63) fail(token, "integer overflow");
+  return Value(static_cast<std::int64_t>(x));
+}
+
 // Round a decimal magnitude to a multiple of 10**places without scaling a
 // binary float. A discarded fractional part breaks an otherwise exact tie.
 void round_left(std::string &digits, std::size_t places, bool fraction) {
@@ -1333,10 +1340,7 @@ Value round_number(Value const &number, Value const *precision, Token const &tok
     return Value(result);
   }
   auto x = std::get<double>(number.data);
-  if (!std::isfinite(x)) {
-    if (!whole) return Value(x);
-    fail(token, std::isnan(x) ? "cannot convert float NaN to integer" : "cannot convert float infinity to integer");
-  }
+  if (!std::isfinite(x)) return whole ? checked_float_integer(x, token) : Value(x);
   if (n > 323) return Value(x);
   if (n < -308) return Value(std::copysign(0.0, x));
   // Fixed formatting rounds the actual binary64 value, not its shortest repr.
@@ -1351,9 +1355,7 @@ Value round_number(Value const &number, Value const *precision, Token const &tok
   if (std::from_chars(digits.data(), digits.data() + digits.size(), result).ec != std::errc{})
     fail(token, "rounded value too large to represent");
   result = std::copysign(result, x);
-  if (!whole) return Value(result);
-  if (result < -0x1p63 || result >= 0x1p63) fail(token, "integer overflow");
-  return Value(static_cast<std::int64_t>(result));
+  return whole ? checked_float_integer(result, token) : Value(result);
 }
 
 Value float_hex(double x, Token const &token) {
@@ -1574,7 +1576,8 @@ std::optional<Value> Interpreter::lookup_attribute(Value receiver, Token const &
   bool set_method = name == "add" || name == "remove" || name == "discard" ||
                     name == "pop" || name == "clear" || name == "copy" ||
                     is_set_relation(name) || !set_operator(name).empty();
-  if (((name == "__round__" || name == "is_integer" || name == "conjugate" || name == "as_integer_ratio") && numeric(receiver)) ||
+  if (((name == "__round__" || name == "__trunc__" || name == "__floor__" || name == "__ceil__" ||
+        name == "is_integer" || name == "conjugate" || name == "as_integer_ratio") && numeric(receiver)) ||
       (name == "hex" && std::holds_alternative<double>(receiver.data)) ||
       ((name == "bit_length" || name == "bit_count") && integral(receiver)) ||
       (string_method && std::holds_alternative<std::string>(receiver.data)) ||
@@ -2434,6 +2437,13 @@ Value call_method(BoundMethod const &method, std::vector<Value> &args, Token con
       return round_number(receiver, args.empty() ? nullptr : &args.front(), token);
     }
     if (!args.empty()) fail(token, method.name + " expects no arguments");
+    if (method.name == "__trunc__" || method.name == "__floor__" || method.name == "__ceil__") {
+      if (integral(receiver)) return real_part(receiver);
+      auto x = std::get<double>(receiver.data);
+      if (method.name == "__floor__") x = std::floor(x);
+      if (method.name == "__ceil__") x = std::ceil(x);
+      return checked_float_integer(x, token);
+    }
     if (method.name == "hex") return float_hex(std::get<double>(receiver.data), token);
     if (method.name == "as_integer_ratio") return integer_ratio(receiver, token);
     if (method.name == "conjugate") return real_part(receiver);
