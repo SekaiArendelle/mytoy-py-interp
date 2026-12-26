@@ -218,15 +218,18 @@ read-only as a syntax reference.
 - `enumerate(iterable, start=0)` lazily yields `(index, item)` tuples. Both arguments
   accept keywords. An existing input iterator shares progress with the wrapper.
   Indices are signed 64-bit; overflow is reported only when another item requires
-  an unrepresentable index. Nesting is limited to 128 combined enumerate/zip/map wrappers.
+  an unrepresentable index. Nesting is limited to 128 combined enumerate/zip/map/filter wrappers.
 - `reversed(object, /)` lazily traverses lists, tuples, Unicode strings, ranges,
   dictionaries and dictionary views backwards. Reverse list iteration starts at
   the original last index and reads live elements. Sets and iterators are rejected.
+- `filter(function, iterable, /)` lazily yields the original items for which
+  the predicate is truthy. With `None` it tests each item directly. The output
+  length is unknown, so materialization counts accepted items, not input rows.
 - `map(function, iterable, /, *iterables, strict=False)` calls the function once
   per complete input row, lazily and from left to right. As with `zip`, unequal
   lengths are errors only in strict mode. Range materialization checks count
   input rows before invoking callbacks. Sequence, set and dictionary constructors
-  and starred list comprehensions also cap each map, zip or callable iterator
+  and starred list comprehensions also cap each filter, map, zip or callable iterator
   expansion at one million actual rows, even if callbacks grow the inputs.
 - `zip(*iterables, strict=False)` produces tuples lazily, advancing inputs from left
   to right until the shortest ends. A truthy keyword-only `strict` reports unequal

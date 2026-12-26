@@ -39,7 +39,7 @@ using List = std::shared_ptr<std::vector<Value>>;
 using Tuple = std::shared_ptr<std::vector<Value> const>;
 enum class Builtin {
     print, len, range, list, tuple, dict, set, all, any, boolean, str, repr, absolute,
-    bin, oct, hex, callable, divmod, pow, chr, ord, maketrans, ascii, sorted, minimum, maximum, sum, iter, next, enumerate, zip, reversed, map, count
+    bin, oct, hex, callable, divmod, pow, chr, ord, maketrans, ascii, sorted, minimum, maximum, sum, iter, next, enumerate, zip, reversed, map, filter, count
 };
 struct Value {
     using Data =
@@ -72,6 +72,7 @@ struct IteratorState {
     bool counter_overflow = false;
     unsigned wrapper_depth = 0;
     bool reverse = false; // index counts consumed elements (bytes for strings) in either direction.
+    bool filtering = false;
     std::optional<Builtin> parallel; // zip owns its inputs; map also owns a leading callback.
     bool strict = false;
 
@@ -80,6 +81,7 @@ struct IteratorState {
 
   private:
     bool advance(Value &value, Token const &origin);
+    bool advance_filter(Value &value, Token const &origin);
     bool advance_parallel(Value &value, Token const &origin);
     Value invoke_callback(Value const &function, std::vector<Value> args, Token const &origin);
     bool advance_callable(Value &value, Token const &origin);

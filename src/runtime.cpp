@@ -260,6 +260,7 @@ std::string display(Value const &value, bool repr) {
             if (*builtin == Builtin::maximum) return "<built-in function max>";
             if (*builtin == Builtin::minimum) return "<built-in function min>";
             if (*builtin == Builtin::reversed) return "<class 'reversed'>";
+            if (*builtin == Builtin::filter) return "<class 'filter'>";
             if (*builtin == Builtin::map) return "<class 'map'>";
             if (*builtin == Builtin::zip) return "<class 'zip'>";
             if (*builtin == Builtin::enumerate) return "<class 'enumerate'>";
@@ -297,9 +298,11 @@ std::string display(Value const &value, bool repr) {
         }
         if (auto method = std::get_if<Method>(&value.data))
             return "<built-in method " + (*method)->name + ">";
-        if (auto it = std::get_if<Iterator>(&value.data))
+        if (auto it = std::get_if<Iterator>(&value.data)) {
+            if ((*it)->filtering) return "<filter object>";
             return (*it)->parallel == Builtin::map ? "<map object>" : (*it)->parallel ? "<zip object>" :
                    (*it)->counter ? "<enumerate object>" : "<iterator>";
+        }
         return "<function>";
     }
 }
@@ -2153,6 +2156,27 @@ bool IteratorState::next(Value &value, Token const &origin) {
     return true;
 }
 
+bool IteratorState::advance_filter(Value &value, Token const &origin) {
+    auto const &owned = *std::get<Tuple>(source.data);
+    auto const &predicate = owned.front();
+    auto const &input = std::get<Iterator>(owned.back().data);
+    auto builtin = std::get_if<Builtin>(&predicate.data);
+    bool direct = std::holds_alternative<std::monostate>(predicate.data) ||
+                  (builtin && *builtin == Builtin::boolean);
+    Value item;
+    while (input->next(item, origin)) {
+      try {
+        if (direct ? truth(item) : truth(invoke_callback(predicate, {item}, origin))) {
+          value = std::move(item);
+          return true;
+        }
+      } catch (StopIteration const &) {
+        return false;
+      }
+    }
+    return false;
+}
+
 bool IteratorState::advance_parallel(Value &value, Token const &origin) {
     auto inputs = parallel_inputs(*this);
     std::vector<Value> row;
@@ -2222,6 +2246,7 @@ bool IteratorState::advance_callable(Value &value, Token const &origin) {
 }
 
 bool IteratorState::advance(Value &value, Token const &origin) {
+    if (filtering) return advance_filter(value, origin);
     if (parallel) return advance_parallel(value, origin);
     if (callback_owner) return advance_callable(value, origin);
     if (auto it = std::get_if<Iterator>(&source.data)) return (*it)->next(value, origin);
@@ -2449,6 +2474,7 @@ Value Interpreter::lookup(Token const &token) {
   if (token.text == "max") return Value(Builtin::maximum);
   if (token.text == "min") return Value(Builtin::minimum);
   if (token.text == "reversed") return Value(Builtin::reversed);
+  if (token.text == "filter") return Value(Builtin::filter);
   if (token.text == "map") return Value(Builtin::map);
   if (token.text == "zip") return Value(Builtin::zip);
   if (token.text == "enumerate") return Value(Builtin::enumerate);
@@ -3325,20 +3351,22 @@ Value Interpreter::invoke_native(Value const &callee, std::vector<Value> &args, 
       apply_entries(result, args, keywords, token);
       return result;
     }
-    if (*builtin == Builtin::zip || *builtin == Builtin::map) {
-      bool mapping = *builtin == Builtin::map;
-      std::string function = mapping ? "map" : "zip";
+    if (*builtin == Builtin::zip || *builtin == Builtin::map || *builtin == Builtin::filter) {
+      bool filtering = *builtin == Builtin::filter;
+      bool callback = *builtin != Builtin::zip;
+      std::string function = filtering ? "filter" : callback ? "map" : "zip";
+      if (filtering && !keywords.empty()) fail(token, "filter does not accept keyword arguments");
+      if (filtering && args.size() != 2) fail(token, "filter expects exactly two arguments");
       bool strict = false;
       for (auto const &[origin, name, value] : keywords) {
         auto const &option = std::get<std::string>(name.data);
         if (option != "strict") fail(*origin, function + " got an unexpected keyword argument '" + option + "'");
         strict = truth(value);
       }
-      if (mapping && args.size() < 2) fail(token, "map expects at least two arguments");
+      if (*builtin == Builtin::map && args.size() < 2) fail(token, "map expects at least two arguments");
       unsigned depth = 0;
-      // Only validate input iterability here. A non-callable map function
-      // fails on the first complete row, not on construction or empty input.
-      for (auto &input : std::span<Value>(args).subspan(mapping ? 1 : 0)) {
+      // Validate inputs now, callbacks only when an item or row is available.
+      for (auto &input : std::span<Value>(args).subspan(callback ? 1 : 0)) {
         if (auto it = std::get_if<Iterator>(&input.data))
           depth = std::max(depth, (*it)->wrapper_depth);
         else input = Value(std::make_shared<IteratorState>(std::move(input), token));
@@ -3347,8 +3375,9 @@ Value Interpreter::invoke_native(Value const &callee, std::vector<Value> &args, 
       // Tuple storage lets cycle detection follow all owned inputs.
       auto inputs = std::make_shared<std::vector<Value> const>(std::move(args));
       auto state = std::make_shared<IteratorState>(Value(std::move(inputs)), token);
-      state->parallel = *builtin;
-      if (mapping) state->callback_owner = this;
+      if (filtering) state->filtering = true;
+      else state->parallel = *builtin;
+      if (callback) state->callback_owner = this;
       state->strict = strict;
       state->wrapper_depth = depth + 1;
       return Value(std::move(state));

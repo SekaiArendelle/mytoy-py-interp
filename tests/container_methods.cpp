@@ -48,6 +48,56 @@ void expect_error(std::string_view label, std::string_view source,
 } // namespace
 
 int main() {
+    expect_output("filter identity and truth", R"(a = [2]
+f = filter(None, [0, False, '', [], (), {}, None, a, 3, 'ok'])
+print(filter, callable(filter), f, iter(f) is f, next(f) is a)
+print(list(f), next(f, 'end'))
+print(list(filter(bool, [0.0, -1, 2])), list(filter(len, ['', '猫'])))
+print(list(filter(42, [])))
+)", "<class 'filter'> True <filter object> True True\n[3, 'ok'] end\n[-1, 2] ['猫']\n[]\n");
+    expect_output("filter lazy closure and shared progress", R"(calls = []
+def make(i, n):
+    def keep(x):
+        calls.append(x)
+        return x % n
+    return filter(keep, i)
+i = iter(range(6))
+f = make(i, 2)
+print(calls)
+print(next(f), calls, next(i))
+print(list(f), calls)
+print(list(zip(filter(None, range(9223372036854775807)), 'ab')))
+print(list(enumerate(filter(None, map(len, ['', 'hi', 'a'])))))
+)", "[]\n1 [0, 1] 2\n[3, 5] [0, 1, 3, 4, 5]\n[(1, 'a'), (2, 'b')]\n[(0, 2), (1, 1)]\n");
+    expect_output("filter reentry, mutation and StopIteration", R"(def keep(x):
+    if x == 1:
+        return next(f)
+    return x
+f = filter(keep, [1, 2, 3])
+print(list(f))
+i = iter([1])
+f = filter(next, [iter([]), i])
+print(next(f, None), next(f) is i)
+a = [1, 0, 2]
+f = filter(None, a)
+print(next(f))
+a.append(3)
+print(list(f))
+)", "[1, 3]\nNone True\n1\n[2, 3]\n");
+    expect_output("filter depth", "f = [1]\nfor i in range(128):\n    f = filter(None, f)\nprint(next(f))\n", "1\n");
+    expect_error("filter depth limit", "f = [1]\nfor i in range(129):\n    f = filter(None, f)\n", "nesting too deep");
+    expect_output("filter counts accepted rows only", "print(list(filter(None, [0] * 1000000 + [7])))\n", "[7]\n");
+    expect_error("filter accepted row limit", "list(filter(None, range(1, 1000002)))\n", "too many iterator rows");
+    expect_error("filter missing", "filter(None)\n", "exactly two");
+    expect_error("filter extra", "filter(None, [], [])\n", "exactly two");
+    expect_error("filter keyword", "filter(None, iterable=[])\n", "keyword");
+    expect_error("filter invalid input", "filter(None, 0)\n", "not iterable");
+    expect_error("filter deferred callback", "next(filter(0, [1]), None)\n", "not callable");
+    expect_error("filter predicate error", "next(filter(len, [0]), False)\n", "len");
+    expect_error("filter input mutation", "s = {1}\nf = filter(None, s)\ns.add(2)\nnext(f, None)\n", "set changed size");
+    expect_error("filter predicate cycle", "a = []\na.append(filter(a.append, []))\n", "cyclic lists");
+    expect_error("filter input cycle", "a = []\na.append(filter(None, a))\n", "cyclic lists");
+    expect_error("filter recursion", "def keep(x):\n    return next(f)\nf = filter(keep, range(100))\nnext(f)\n", "recursion depth");
     expect_output("map lazy callbacks and alias progress", R"(calls = []
 def square(x):
     calls.append(x)
