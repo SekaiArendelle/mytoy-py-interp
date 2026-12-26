@@ -652,6 +652,7 @@ print(y.__float__() is y)
     error("(1.0).__index__()", "no attribute");
     error("(1).__index__(2)", "no arguments");
     error("True.__float__(x=1)", "keyword arguments");
+    error("int(float('nan'))", "cannot convert float NaN to integer");
     error("float('nan').__trunc__()", "NaN");
     error("float('-inf').__floor__()", "infinity");
     error("(9223372036854775808.0).__ceil__()", "integer overflow");

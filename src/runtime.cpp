@@ -4278,9 +4278,9 @@ Value Interpreter::invoke_native(Value const &callee, std::vector<Value> &args, 
       if (std::holds_alternative<std::int64_t>(arg.data)) return arg;
       if (auto b = std::get_if<bool>(&arg.data)) return Value(std::int64_t{*b});
       if (auto f = std::get_if<double>(&arg.data)) {
-        if (std::isnan(*f)) fail(token, "cannot convert float NaN to integer");
-        if (*f < -0x1p63 || *f >= 0x1p63) fail(token, "integer overflow");
-        return Value(static_cast<std::int64_t>(*f));
+        // Preserve int()'s overflow diagnostic for infinities.
+        if (std::isinf(*f)) fail(token, "integer overflow");
+        return checked_float_integer(*f, token);
       }
       fail(token, "int() argument must be a string or a number");
     }

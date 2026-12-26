@@ -96,7 +96,12 @@ print(f.__annotations__['n'] is int, f.__annotations__['return'] is int)
     }
     overflow("int('9223372036854775808')");
     overflow("int('-9223372036854775809')");
+    output("float to int at signed 64-bit limits",
+           "print(int(-9223372036854775808.0), int(9223372036854774784.0))\n",
+           "-9223372036854775808 9223372036854774784\n");
     overflow("int(1e309)");
+    overflow("int(-1e309)");
+    overflow("int(-9223372036854777856.0)");
     overflow("int(9223372036854775808.0)");
     output("decimal exponents",
            "print(1e0, 1E+2, 125e-2, .5e1, 5.e-1)\n",
