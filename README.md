@@ -202,6 +202,8 @@ read-only as a syntax reference.
   shared with calls, or `None` if absent. `__kwdefaults__` is the live dictionary
   of keyword-only defaults, or `None` if absent. Adding, changing or deleting
   entries affects subsequent calls, but explicit arguments take precedence.
+  Both default collections can be replaced, set to `None` or deleted. A new
+  positional tuple aligns with the rightmost positional parameters.
   `__doc__` is the first statement's string literal with tabs expanded and
   common indentation removed, or `None` if there is no docstring.
   A function's `__module__` captures the global `__name__` at definition time

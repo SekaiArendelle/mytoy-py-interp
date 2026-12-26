@@ -90,6 +90,31 @@ f.__defaults__[0].append(1)
 f().append(2)
 print(f.__defaults__, f() is f.__defaults__[0], g.__defaults__)
 )", "([1, 2],) True ([],)\n");
+    expect_output("replace, extend and clear live function defaults", R"(def f(a, /, b=2, *args, c, **kw): return a, b, args, c, kw
+alias = f
+values = (3, 4)
+opts = {'c': 5}
+f.__defaults__ = values
+alias.__kwdefaults__ = opts
+print(alias.__defaults__ is values, f.__kwdefaults__ is opts, f())
+opts['c'] = 6
+f.__defaults__ += (7,)
+print(f(), f(1, b=8, c=9))
+f.__defaults__ = (10,)
+print(f(11))
+del alias.__defaults__, f.__kwdefaults__
+print(f.__defaults__, alias.__kwdefaults__, f(1, 2, c=3))
+f.__defaults__ = f.__kwdefaults__ = None
+del f.__defaults__, f.__kwdefaults__
+)", "True True (3, 4, (), 5, {})\n(4, 7, (), 6, {}) (1, 8, (), 9, {})\n(11, 10, (), 6, {})\nNone None (1, 2, (), 3, {})\n");
+    expect_error("wrong positional defaults", "def f(): pass\nf.__defaults__ = []", "tuple object");
+    expect_error("wrong keyword defaults", "def f(): pass\nf.__kwdefaults__ = ()", "dict object");
+    expect_error("removed default", "def f(x=1): pass\nf.__defaults__ = None\nf()", "missing required argument");
+    expect_error("removed kw default", "def f(*, x=1): pass\ndel f.__kwdefaults__\nf()", "missing required keyword-only");
+    expect_error("circular defaults", "def f(): pass\nf.__defaults__ = (f,)", "cyclic function");
+    expect_error("circular keyword defaults", "def f(): pass\nf.__kwdefaults__ = {'x': [f]}", "cyclic function");
+    expect_error("mutual default cycle", "def f(): pass\ndef g(): pass\nf.__defaults__ = (g,)\ng.__kwdefaults__ = {'x': f}", "cyclic function");
+    expect_error("late replacement cycle", "def f(): pass\na = []\nf.__defaults__ = (a,)\na.append(f)", "cyclic lists");
     expect_error("cycle via exposed defaults", "a = []\ndef f(x=a): pass\na.append(f.__defaults__)\n", "cyclic lists");
     expect_error("cycle via keyword default", "a = []\ndef f(x=1, *, y=a): pass\na.append(f)\n", "cyclic lists");
     expect_output("live keyword defaults and explicit overrides", R"(def required(a=1, *, b): pass

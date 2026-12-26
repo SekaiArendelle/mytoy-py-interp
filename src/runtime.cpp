@@ -1201,7 +1201,9 @@ struct ActiveSort {
 void reject_cycle(Value const &object, std::vector<Value> const &values, Token const &token) {
   auto list = std::get_if<List>(&object.data);
   auto set = std::get_if<Set>(&object.data);
-  auto target = list ? list->get() : set ? &(*set)->items : &std::get<Dict>(object.data)->values;
+  auto function = std::get_if<std::shared_ptr<Function>>(&object.data);
+  auto target = function ? nullptr : list ? list->get() : set ? &(*set)->items : &std::get<Dict>(object.data)->values;
+  std::unordered_set<Function const *> functions;
   std::vector<std::vector<Value> const *> pending{std::addressof(values)};
   std::unordered_set<std::vector<Value> const *> visited;
   std::vector<Value const *> edges;
@@ -1248,6 +1250,8 @@ void reject_cycle(Value const &object, std::vector<Value> const &values, Token c
       pending.push_back(&(*view)->owner->keys);
       pending.push_back(&(*view)->owner->values);
     } else if (auto fn = std::get_if<std::shared_ptr<Function>>(&value.data)) {
+      if (function && *fn == *function) fail(token, "cyclic function attributes are not supported");
+      if (!functions.insert(fn->get()).second) continue;
       edges.push_back(&(*fn)->defaults);
       edges.push_back(&(*fn)->keyword_defaults);
       edges.push_back(&(*fn)->module);
@@ -1330,11 +1334,26 @@ Value function_attributes(Function &fn) {
   return fn.attributes;
 }
 
+bool set_function_defaults(Value const &receiver, Token const &token, Value const &value) {
+  auto fn = std::get_if<std::shared_ptr<Function>>(&receiver.data);
+  if (!fn || (token.text != "__defaults__" && token.text != "__kwdefaults__")) return false;
+  bool positional = token.text == "__defaults__";
+  if (!std::holds_alternative<std::monostate>(value.data)) {
+    if (positional && !std::holds_alternative<Tuple>(value.data))
+      fail(token, "__defaults__ must be set to a tuple object");
+    if (!positional && !std::holds_alternative<Dict>(value.data))
+      fail(token, "__kwdefaults__ must be set to a dict object");
+    reject_cycle(receiver, {value}, token);
+  }
+  (positional ? (*fn)->defaults : (*fn)->keyword_defaults) = value;
+  return true;
+}
+
 Value writable_attributes(Value const &receiver, Token const &token) {
   auto fn = std::get_if<std::shared_ptr<Function>>(&receiver.data);
   auto const &name = token.text;
   if (!fn || name == "__dict__" || name == "__name__" || name == "__qualname__" ||
-      name == "__defaults__" || name == "__kwdefaults__" || name == "__doc__" || name == "__module__")
+      name == "__doc__" || name == "__module__")
     fail(token, "invalid attribute assignment target '" + name + "'");
   return function_attributes(**fn);
 }
@@ -2298,6 +2317,11 @@ void write_item(Value const &object, Value const &key, Value const &value, Token
   }
 }
 
+void write_attribute(Value const &receiver, Token const &token, Value const &value) {
+  if (!set_function_defaults(receiver, token, value))
+    write_item(writable_attributes(receiver, token), Value(token.text), value, token);
+}
+
 } // namespace
 
 IteratorState::IteratorState(Value value, Token const &token) : source(std::move(value)) {
@@ -2549,8 +2573,7 @@ void Interpreter::assign_target(Node const &target, Value const &value) {
     return;
   }
   if (target.kind == "attribute") {
-    auto attrs = writable_attributes(eval(target.children.at(0)), target.token);
-    write_item(attrs, Value(target.token.text), value, target.token);
+    write_attribute(eval(target.children.at(0)), target.token, value);
     return;
   }
   if (target.kind == "index") {
@@ -2804,7 +2827,14 @@ Value Interpreter::call(Function const &function, std::vector<Value> &args,
     frame->values.emplace(params.back().token.text, Value(std::move(remaining)));
   if (extra)
     frame->values.emplace(star->token.text, sequence_result(std::move(extra), true));
-  std::size_t next_default = 0, keyword_slot = 0;
+  // The live tuple aligns with the rightmost positional parameters, even
+  // when its length no longer matches the defaults in the syntax tree.
+  auto defaults = std::get_if<Tuple>(&function.defaults.data);
+  auto count = defaults ? (*defaults)->size() : 0;
+  auto used = std::min(positional, count);
+  for (std::size_t i = 0; i < used; ++i)
+    frame->values.try_emplace(params[positional - used + i].token.text, (**defaults)[count - used + i]);
+  std::size_t keyword_slot = 0;
   for (auto const &param : params) {
     auto const &name = param.token.text;
     if (param.kind == "kwonly") {
@@ -2823,8 +2853,6 @@ Value Interpreter::call(Function const &function, std::vector<Value> &args,
         }
       }
       fail(token, "missing required keyword-only argument '" + name + "'");
-    } else if (!param.children.empty()) {
-      frame->values.try_emplace(name, std::get<Tuple>(function.defaults.data)->at(next_default++));
     } else if (!frame->values.contains(name)) {
       fail(token, "missing required argument '" + name + "'");
     }
@@ -4065,6 +4093,7 @@ Flow Interpreter::exec(Node const &node, bool in_loop) {
       }
       auto object = eval(target.children.at(0));
       bool const attr = target.kind == "attribute";
+      if (attr && set_function_defaults(object, target.token, Value{})) continue;
       if (attr) object = writable_attributes(object, target.token);
       auto key = attr ? Value(target.token.text) : eval(target.children.at(1));
       if (auto dict = std::get_if<Dict>(&object.data)) {
@@ -4147,7 +4176,7 @@ Flow Interpreter::exec(Node const &node, bool in_loop) {
     else if (target.kind == "index")
       write_item(object, key, left, target.token);
     else if (target.kind == "attribute")
-      write_item(writable_attributes(object, target.token), Value(target.token.text), left, target.token);
+      write_attribute(object, target.token, left);
     else
       scope_->binding(target.token.text)->values.insert_or_assign(target.token.text, std::move(left));
   } else if (node.kind == "def") {
