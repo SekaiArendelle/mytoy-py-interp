@@ -114,6 +114,44 @@ print(f.__kwdefaults__, f(b=1, c=2, d=3))
                  "def f(*, x=[]): pass\nf.__kwdefaults__['x'].append(f.__kwdefaults__)\n", "cyclic lists");
     expect_error("function in own keyword defaults",
                  "def f(*, x=1): pass\nf.__kwdefaults__['x'] = f\n", "cyclic dictionaries");
+    expect_output("function docstrings are definition metadata", R"py(def outer():
+    ('  title  ')
+    'not the docstring'
+    def inner():
+        r'raw\ntext'
+        return 42
+    return inner
+f = outer()
+print(repr(outer.__doc__), repr(f.__doc__), f.__doc__ is f.__doc__, f())
+def empty(): ''
+def late():
+    pass
+    'too late'
+def computed(): 'a' + 'b'
+print(repr(empty.__doc__), empty(), late.__doc__, computed.__doc__)
+)py", "'title  ' 'raw\\\\ntext' True 42\n'' None None None\n");
+    expect_output("docstring tab stops, margins and blank lines", R"py(def f():
+    """  Heading
+        first
+          second
+
+        last
+    """
+def g(): '\n\tone\n\t  two\n'
+def h(): '   a\n   \n  '
+print(repr(f.__doc__), repr(g.__doc__), repr(h.__doc__))
+)py", "'Heading\\nfirst\\n  second\\n\\nlast\\n' '\\none\\n  two\\n' 'a\\n   \\n  '\n");
+    expect_output("docstrings normalize physical newlines before decoding",
+                  "def f(): '''title\r\n    a\r\n\r\n    b\\r'''\n"
+                  "def g(): r'''title\r    a\r    b'''\n"
+                  "print(repr(f.__doc__), repr(g.__doc__))\n",
+                  "'title\\na\\n\\nb\\r' 'title\\na\\nb'\n");
+    expect_output("docstring prefixes", R"(def lower(): u'one'
+def upper(): U'two'
+def binary(): b'bytes'
+def formatted(): f'text'
+print(lower.__doc__, upper.__doc__, binary.__doc__, formatted.__doc__)
+)", "one two None None\n");
     expect_output("recursive positional function", R"(def factorial(n):
     if n <= 1:
         return 1

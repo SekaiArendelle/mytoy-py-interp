@@ -142,6 +142,7 @@ struct Function {
   Environment *closure;
   Value defaults; // None or a persistent tuple, including its Python identity.
   Value keyword_defaults; // None or the live __kwdefaults__ dictionary.
+  Value doc;
   std::shared_ptr<std::string const> lexical_name;
 };
 

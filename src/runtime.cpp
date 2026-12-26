@@ -1342,6 +1342,7 @@ Value attribute(Value receiver, Token const &token) {
     if (name == "__qualname__") return Value(*(*fn)->lexical_name);
     if (name == "__defaults__") return (*fn)->defaults;
     if (name == "__kwdefaults__") return (*fn)->keyword_defaults;
+    if (name == "__doc__") return (*fn)->doc;
   }
   auto builtin = std::get_if<Builtin>(&receiver.data);
   if (name == "maketrans" && (std::holds_alternative<std::string>(receiver.data) ||
@@ -1793,6 +1794,47 @@ Value expand_tabs(Value const &receiver, std::int64_t size, Token const &token) 
       if (byte == '\r' || byte == '\n') column = 0;
       else if (starts_code_point(byte)) ++column;
     }
+  }
+  return Value(std::move(result));
+}
+
+Value function_docstring(Token &token) {
+  // Normalize the copied literal before decoding; escaped carriage returns are data.
+  auto &source = token.text;
+  if (auto pos = source.find('\r'); pos != source.npos) {
+    auto out = pos;
+    for (; pos < source.size(); ++pos) {
+      if (source[pos] == '\r') {
+        source[out++] = '\n';
+        if (pos + 1 < source.size() && source[pos + 1] == '\n') ++pos;
+      } else {
+        source[out++] = source[pos];
+      }
+    }
+    source.resize(out);
+  }
+  auto expanded = expand_tabs(string_literal(token), 8, token);
+  std::string_view text = std::get<std::string>(expanded.data);
+  // Only nonblank lines after the first determine the common space margin.
+  auto margin = std::string_view::npos;
+  for (auto newline = text.find('\n'); newline != text.npos; newline = text.find('\n', newline + 1)) {
+    auto start = newline + 1;
+    auto content = text.find_first_not_of(' ', start);
+    if (content != text.npos && text[content] != '\n') margin = std::min(margin, content - start);
+  }
+  if (margin == text.npos) margin = 0;
+  std::string result;
+  result.reserve(text.size());
+  auto limit = text.size(); // Strip all leading spaces on the first line only.
+  while (!text.empty()) {
+    auto end = text.find('\n');
+    auto line = text.substr(0, end);
+    auto indent = std::min(line.size(), line.find_first_not_of(' '));
+    result.append(line.substr(std::min(indent, limit)));
+    if (end == text.npos) break;
+    result += '\n';
+    text.remove_prefix(end + 1);
+    limit = margin;
   }
   return Value(std::move(result));
 }
@@ -4092,7 +4134,12 @@ Flow Interpreter::exec(Node const &node, bool in_loop) {
     auto positional = defaults ? sequence_result(std::move(defaults), true) : Value{};
     auto named = keyword_defaults ? Value(std::move(keyword_defaults)) : Value{};
     auto function = std::make_shared<Function>(Function{node, scope_, std::move(positional),
-                                                        std::move(named), std::move(lexical)});
+                                                        std::move(named), {}, std::move(lexical)});
+    auto &body = function->definition.children.at(2).children;
+    if (!body.empty() && parser_detail::is_docstring(body.front())) {
+      function->doc = function_docstring(body.front().children.front().token);
+      body.erase(body.begin()); // Metadata, not an expression to evaluate on every call.
+    }
     binding->values.insert_or_assign(name, Value(function));
   } else if (node.kind == "return") {
     if (call_depth_ == 0)

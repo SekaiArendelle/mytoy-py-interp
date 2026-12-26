@@ -15,6 +15,15 @@ struct ScopeInfo {
 };
 
 namespace parser_detail {
+
+[[nodiscard]] inline bool is_docstring(Node const& node) {
+    if (node.kind != "expr" || node.children.empty() || node.children[0].kind != "string") return false;
+    std::string_view text = node.children[0].token.text;
+    if (text.starts_with('r') || text.starts_with('R') ||
+        text.starts_with('u') || text.starts_with('U'))
+        text.remove_prefix(1);
+    return text.starts_with('\'') || text.starts_with('"');
+}
 class ScopeAnalysis {
     ScopeAnalysis const* parent_;
     ScopeInfo info_;

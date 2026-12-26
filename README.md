@@ -202,6 +202,8 @@ read-only as a syntax reference.
   shared with calls, or `None` if absent. `__kwdefaults__` is the live dictionary
   of keyword-only defaults, or `None` if absent. Adding, changing or deleting
   entries affects subsequent calls, but explicit arguments take precedence.
+  `__doc__` is the first statement's string literal with tabs expanded and
+  common indentation removed, or `None` if there is no docstring.
   Functions accept positional and explicit keyword arguments.
   Calls can unpack iterables into positional arguments, e.g. `print(*xs, *range(3))`.
   Calls also unpack dictionaries into keyword arguments, e.g. `scale(3, **options)`.
