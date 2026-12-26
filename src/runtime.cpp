@@ -242,6 +242,7 @@ std::string display(Value const &value, bool repr) {
             if (*builtin == Builtin::maketrans) return "<built-in function maketrans>";
             if (*builtin == Builtin::absolute) return "<built-in function abs>";
             if (*builtin == Builtin::ascii) return "<built-in function ascii>";
+            if (*builtin == Builtin::minimum) return "<built-in function min>";
             if (*builtin == Builtin::sorted) return "<built-in function sorted>";
             if (*builtin == Builtin::repr) return "<built-in function repr>";
             if (*builtin == Builtin::print) return "<built-in function print>";
@@ -2191,6 +2192,7 @@ Value Interpreter::lookup(Token const &token) {
   if (token.text == "abs")
     return Value(Builtin::absolute);
   if (token.text == "ascii") return Value(Builtin::ascii);
+  if (token.text == "min") return Value(Builtin::minimum);
   if (token.text == "sorted") return Value(Builtin::sorted);
   if (token.text == "repr")
     return Value(Builtin::repr);
@@ -3036,6 +3038,39 @@ Value Interpreter::invoke(Value const &callee, std::vector<Value> args, Keywords
       Value result(std::make_shared<Dictionary>());
       apply_entries(result, args, keywords, token);
       return result;
+    }
+    if (*builtin == Builtin::minimum) {
+      if (args.empty()) fail(token, "min expected at least 1 argument, got 0");
+      Value const *key = nullptr, *fallback = nullptr;
+      for (auto const &[origin, name, value] : keywords) {
+        auto const &option = std::get<std::string>(name.data);
+        if (option == "key") {
+          if (!std::holds_alternative<std::monostate>(value.data)) key = &value;
+        } else if (option == "default") fallback = &value;
+        else fail(*origin, "min got an unexpected keyword argument '" + option + "'");
+      }
+      if (args.size() > 1 && fallback) fail(token, "min cannot use default with multiple arguments");
+      std::optional<Value> best;
+      Value best_key;
+      auto consider = [&](Value const &item) {
+        auto score = key ? invoke(*key, {item}, {}, token) : item;
+        if (!best || comparison("<", score, best_key, token)) {
+          best = item;
+          best_key = std::move(score);
+        }
+      };
+      if (args.size() == 1) {
+        auto range = std::get_if<Range>(&args.front().data);
+        if (!key && range && range->size()) return Value(*range->at(range->step > 0 ? 0 : -1));
+        Cursor cursor(std::move(args.front()), token);
+        Value item;
+        while (cursor.next(item)) consider(item);
+      } else {
+        for (auto const &item : args) consider(item);
+      }
+      if (best) return *best;
+      if (fallback) return *fallback;
+      fail(token, "min() iterable argument is empty");
     }
     if (*builtin == Builtin::sorted) {
       if (args.size() != 1) fail(token, "sorted expects exactly one positional argument");

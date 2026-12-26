@@ -208,6 +208,9 @@ read-only as a syntax reference.
   or `0x` prefix. A negative sign precedes the prefix.
 - `abs(number)` accepts integers, booleans (returning 0 or 1), and floats.
   The absolute value of the minimum signed 64-bit integer raises an overflow error.
+- `min(iterable, /, *, key=None)` also accepts a keyword-only `default` for empty
+  inputs. `min(a, b, *args, key=None)` compares positional arguments instead.
+  Ties return the first item. Unkeyed ranges use constant-time endpoint lookup.
 - `sorted(iterable, /, *, key=None, reverse=False)` returns a new, stably sorted
   list, sharing the input elements. It uses the same range limit as `list()`
   (1,000,000 items) and the same ordering rules as `list.sort()`.
@@ -229,9 +232,9 @@ Floating-point behavior and other runtime details are not a promise
 of CPython compatibility. Unicode identifier recognition is approximate, not
 full Unicode identifier validation or normalization.
 
-No keyword arguments to built-ins other than `dict`, `dict.update`, `str` (`object` only) and `print`
-(`sep`, `end`, `flush` and `file=None` only),
-import execution, classes, exceptions, generators, async syntax, or pattern matching yet. `del` does
+Keyword support varies by built-in; see the signatures above, including `min`, `sorted` and `print`
+(`sep`, `end`, `flush` and `file=None` only).
+Import execution, classes, exceptions, generators, async syntax and pattern matching are not supported yet. `del` does
 not support attributes. The lexer
 keeps each f-string or t-string as one token, including same-quote strings and
 multiline replacement fields. `--check` does not validate the expressions

@@ -48,6 +48,42 @@ void expect_error(std::string_view label, std::string_view source,
 } // namespace
 
 int main() {
+    expect_output("min forms and first tie", R"(f = min
+print(f, callable(f), f is min, f(3, 1, 2.5), f('cba'), f({3, 1}), f((2, 1)))
+a = [2]
+b = [1]
+print(min(a, b, key=len) is a, min([a, b], key=len) is a, min(True, 1), min([None], default=1))
+print(min([], default=a, key=0) is a, min('', default=None), min(*[2, 3], **{'key': None}))
+d = {'b': 2, 'a': 3}
+print(min(d), min(d.values()), min(d, key=d.get))
+)", "<built-in function min> True True 1 a 1 1\nTrue True True None\nTrue None 2\na 2 b\n");
+    expect_output("min live iteration and key order", R"(a = [2, 1]
+seen = []
+def score(x):
+    seen.append(x)
+    if x == 2: a.append(3)
+    return -x
+print(min(a, key=score), seen)
+)", "3 [2, 1, 3]\n");
+    expect_output("min visits descending range in order", R"(seen = []
+def score(x):
+    seen.append(x)
+    return abs(x)
+print(min(range(3, -4, -2), key=score), seen)
+)", "1 [3, 1, -1, -3]\n");
+    expect_output("min lazy ranges", R"(lo = -9223372036854775808
+hi = 9223372036854775807
+print(min(range(lo, hi)), min(range(hi, lo, -1), key=None), min(range(hi, lo, lo)))
+print(min(range(-3, 2), key=abs), min(range(0), default=42))
+)", "-9223372036854775808 -9223372036854775807 -1\n0 42\n");
+    expect_error("min missing", "min(default=1)\n", "at least 1");
+    expect_error("min empty", "min([])\n", "iterable argument is empty");
+    expect_error("min noniterable", "min(1, default=0)\n", "not iterable");
+    expect_error("min default with multiple", "min(1, 2, default=None)\n", "multiple arguments");
+    expect_error("min unexpected keyword", "min([], bad=1)\n", "unexpected keyword");
+    expect_error("min incomparable", "min(1, 'a')\n", "cannot be ordered");
+    expect_error("min single key failure", "min([1], key=len)\n", "no length");
+    expect_error("min dictionary mutation", "d = {1: 2}\nmin(d, key=d.pop)\n", "changed size");
     expect_output("range index is relative to the first element", R"(f = range(5, -6, -2).index
 print(f(5), f(True), f(-3.0), f(-5), range(-2, 3).index(False))
 lo = -9223372036854775808
