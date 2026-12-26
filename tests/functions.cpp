@@ -239,6 +239,30 @@ del f.y, f.a
 print(f.__dict__)
 )", "rhs\nreceiver\nreceiver\nrhs\n{'x': 6, 'z': 6, 'b': [2, 3]}\n");
     expect_error("missing augmented function attribute", "def f(): pass\nf.x += 1\n", "no attribute");
+    expect_output("dynamic attributes distinguish absent values from None", R"(def f(): pass
+key = 'not an identifier'
+fallback = []
+print(hasattr(f, key), getattr(f, key, fallback) is fallback)
+print(setattr(f, key, None), hasattr(f, key), getattr(f, key, 42))
+print(delattr(f, key), hasattr(f, key), f.__dict__)
+setattr(f, '__defaults__', (1,))
+print(f.__defaults__, delattr(f, '__defaults__'), getattr(f, '__defaults__', 7))
+getattr(fallback, 'append')(3)
+print(fallback, getattr(range(5), 'stop'), hasattr(None, 'missing'))
+g = (i for i in [])
+setattr(g, '__name__', 'renamed')
+print(g.__name__, hasattr(g, 'gi_yieldfrom'), getattr(g, 'gi_yieldfrom', 8))
+)", "False True\nNone True None\nNone False {}\n(1,) None None\n[3] 5 False\nrenamed True None\n");
+    expect_error("dynamic missing attribute", "getattr([], 'abc')", "no attribute");
+    expect_error("dynamic dictionary deletion", "def f(): pass\ndelattr(f, '__dict__')", "cannot delete __dict__");
+    expect_error("dynamic read-only deletion", "delattr(range(3), 'stop')", "assignment target");
+    expect_error("dynamic missing deletion", "def f(): pass\ndelattr(f, 'abc')", "no attribute");
+    expect_error("dynamic cycle", "def f(): pass\nsetattr(f, 'self', f)", "cyclic dictionaries");
+    expect_error("dynamic invalid name", "getattr([], 1, None)", "attribute name must be string");
+    expect_error("hasattr invalid name", "hasattr([], None)", "attribute name must be string");
+    expect_error("dynamic keyword", "getattr([], name='abc')", "keyword");
+    expect_error("dynamic setter arity", "setattr([], 'a')", "three arguments");
+    expect_error("dynamic deletion arity", "delattr()", "two arguments");
     expect_output("mutable function metadata does not change lexical nesting", R"(def f():
     def inner(): pass
     return inner

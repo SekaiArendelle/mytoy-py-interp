@@ -249,6 +249,10 @@ std::string display(Value const &value, bool repr) {
             if (*builtin == Builtin::pow) return "<built-in function pow>";
             if (*builtin == Builtin::divmod) return "<built-in function divmod>";
             if (*builtin == Builtin::callable) return "<built-in function callable>";
+            if (*builtin == Builtin::getattr) return "<built-in function getattr>";
+            if (*builtin == Builtin::hasattr) return "<built-in function hasattr>";
+            if (*builtin == Builtin::setattr) return "<built-in function setattr>";
+            if (*builtin == Builtin::delattr) return "<built-in function delattr>";
             if (*builtin == Builtin::bin) return "<built-in function bin>";
             if (*builtin == Builtin::oct) return "<built-in function oct>";
             if (*builtin == Builtin::hex) return "<built-in function hex>";
@@ -1385,7 +1389,7 @@ bool update_metadata(Value const &receiver, Function &fn, Token const &token, Va
   return true;
 }
 
-Value attribute(Value receiver, Token const &token) {
+std::optional<Value> lookup_attribute(Value receiver, Token const &token) {
   auto const &name = token.text;
   if (auto range = std::get_if<Range>(&receiver.data)) {
     if (name == "start") return Value(range->start);
@@ -1474,7 +1478,12 @@ Value attribute(Value receiver, Token const &token) {
       (name == "isdisjoint" && set_view(receiver)) ||
       (set_method && std::holds_alternative<Set>(receiver.data)))
     return Value(std::make_shared<BoundMethod const>(std::move(receiver), name));
-  fail(token, "value has no attribute '" + name + "'");
+  return std::nullopt;
+}
+
+Value attribute(Value receiver, Token const &token) {
+  if (auto value = lookup_attribute(std::move(receiver), token)) return std::move(*value);
+  fail(token, "value has no attribute '" + token.text + "'");
 }
 
 std::span<Value const> parallel_inputs(IteratorState const &state) {
@@ -2344,6 +2353,25 @@ void write_item(Value const &object, Value const &key, Value const &value, Token
   }
 }
 
+void erase_entry(Dictionary &dict, Value const &key, Token const &token, bool attribute) {
+  auto index = key_index(dict, key, token);
+  if (index == dict.keys.size()) {
+    if (attribute) fail(token, "value has no attribute '" + token.text + "'");
+    fail(token, "dictionary key not found: " + display(key, true));
+  }
+  dict.keys.erase(dict.keys.begin() + index);
+  dict.values.erase(dict.values.begin() + index);
+  ++dict.removals;
+}
+
+void delete_attribute(Value const &receiver, Token const &token) {
+  if (update_name(receiver, token, Value{})) return;
+  auto &fn = attribute_owner(receiver, token);
+  if (update_metadata(receiver, fn, token, nullptr)) return;
+  auto attrs = function_attributes(fn);
+  erase_entry(*std::get<Dict>(attrs.data), Value(token.text), token, true);
+}
+
 void write_attribute(Value const &receiver, Token const &token, Value const &value) {
   if (update_name(receiver, token, value)) return;
   auto &fn = attribute_owner(receiver, token);
@@ -2709,6 +2737,10 @@ Value Interpreter::lookup(Token const &token) {
   if (token.text == "pow") return Value(Builtin::pow);
   if (token.text == "divmod") return Value(Builtin::divmod);
   if (token.text == "callable") return Value(Builtin::callable);
+  if (token.text == "getattr") return Value(Builtin::getattr);
+  if (token.text == "hasattr") return Value(Builtin::hasattr);
+  if (token.text == "setattr") return Value(Builtin::setattr);
+  if (token.text == "delattr") return Value(Builtin::delattr);
   if (token.text == "bin") return Value(Builtin::bin);
   if (token.text == "oct") return Value(Builtin::oct);
   if (token.text == "hex") return Value(Builtin::hex);
@@ -3955,6 +3987,27 @@ Value Interpreter::invoke_native(Value const &callee, std::vector<Value> &args, 
         fail(token, "ord expects a single character");
       return Value(character_code(*text, token));
     }
+    if (*builtin == Builtin::getattr || *builtin == Builtin::hasattr ||
+        *builtin == Builtin::setattr || *builtin == Builtin::delattr) {
+      if (*builtin == Builtin::getattr && args.size() != 2 && args.size() != 3)
+        fail(token, "getattr expects two or three arguments");
+      if (*builtin == Builtin::hasattr && args.size() != 2) fail(token, "hasattr expects two arguments");
+      if (*builtin == Builtin::delattr && args.size() != 2) fail(token, "delattr expects two arguments");
+      if (*builtin == Builtin::setattr && args.size() != 3) fail(token, "setattr expects three arguments");
+      auto name = std::get_if<std::string>(&args[1].data);
+      if (!name) fail(token, "attribute name must be string");
+      auto attr = token;
+      attr.text = *name;
+      if (*builtin == Builtin::hasattr) return Value(lookup_attribute(args[0], attr).has_value());
+      if (*builtin == Builtin::getattr) {
+        if (args.size() == 2) return attribute(args[0], attr);
+        if (auto result = lookup_attribute(args[0], attr)) return std::move(*result);
+        return args[2];
+      }
+      if (*builtin == Builtin::setattr) write_attribute(args[0], attr, args[2]);
+      else delete_attribute(args[0], attr);
+      return Value{};
+    }
     if (*builtin == Builtin::callable) {
       if (args.size() != 1)
         fail(token, "callable expects one argument");
@@ -4121,23 +4174,13 @@ Flow Interpreter::exec(Node const &node, bool in_loop) {
         continue;
       }
       auto object = eval(target.children.at(0));
-      bool const attr = target.kind == "attribute";
-      if (attr) {
-        if (update_name(object, target.token, Value{})) continue;
-        auto &fn = attribute_owner(object, target.token);
-        if (update_metadata(object, fn, target.token, nullptr)) continue;
-        object = function_attributes(fn);
+      if (target.kind == "attribute") {
+        delete_attribute(object, target.token);
+        continue;
       }
-      auto key = attr ? Value(target.token.text) : eval(target.children.at(1));
+      auto key = eval(target.children.at(1));
       if (auto dict = std::get_if<Dict>(&object.data)) {
-        auto index = key_index(**dict, key, target.token);
-        if (attr && index == (*dict)->keys.size())
-          fail(target.token, "value has no attribute '" + target.token.text + "'");
-        if (index == (*dict)->keys.size())
-          fail(target.token, "dictionary key not found: " + display(key, true));
-        (*dict)->keys.erase((*dict)->keys.begin() + index);
-        (*dict)->values.erase((*dict)->values.begin() + index);
-        ++(*dict)->removals;
+        erase_entry(**dict, key, target.token, false);
       } else if (auto list = std::get_if<List>(&object.data)) {
         auto index = position(integer(key, target.token), (*list)->size(), target.token);
         (*list)->erase((*list)->begin() + index);
