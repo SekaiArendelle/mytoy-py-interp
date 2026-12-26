@@ -177,6 +177,8 @@ read-only as a syntax reference.
 - Lazy generator expressions, including `(x*x for x in xs if x)`, `sum(x for x in xs)`,
   nested clauses and starred heads (`(*row for row in rows)`). The outer iterator
   is created immediately; filters, inner iterables and results run on demand.
+  Generator expressions expose `__name__` (`<genexpr>`) and lexical
+  `__qualname__` even after closing. Assigning these names is not supported.
   Read-only `gi_state` reports `GEN_CREATED`, `GEN_RUNNING`, `GEN_SUSPENDED`
   or `GEN_CLOSED`; `gi_running` and `gi_suspended` are boolean flags.
   Read-only `gi_yieldfrom` is `None` for generator expressions, including

@@ -299,7 +299,7 @@ std::string display(Value const &value, bool repr) {
         if (auto method = std::get_if<Method>(&value.data))
             return "<built-in method " + (*method)->name + ">";
         if (auto it = std::get_if<Iterator>(&value.data)) {
-            if ((*it)->is_generator) return "<generator object <genexpr>>";
+            if ((*it)->generator_qualname) return "<generator object <genexpr>>";
             if ((*it)->filtering) return "<filter object>";
             return (*it)->parallel == Builtin::map ? "<map object>" : (*it)->parallel ? "<zip object>" :
                    (*it)->counter ? "<enumerate object>" : "<iterator>";
@@ -1345,7 +1345,9 @@ Value attribute(Value receiver, Token const &token) {
     return Value(std::make_shared<BoundMethod const>(Value(Builtin::dict), name));
   }
   auto iterator = std::get_if<Iterator>(&receiver.data);
-  if (iterator && (*iterator)->is_generator) {
+  if (iterator && (*iterator)->generator_qualname) {
+    if (name == "__name__") return Value(std::string("<genexpr>"));
+    if (name == "__qualname__") return Value(*(*iterator)->generator_qualname);
     using Phase = Generator::Phase;
     auto const &frame = (*iterator)->generator;
     if (name == "gi_running") return Value(frame && frame->suspended->phase == Phase::running);
@@ -2353,7 +2355,7 @@ bool IteratorState::advance_callable(Value &value, Token const &origin) {
 }
 
 bool IteratorState::advance(Value &value, Token const &origin) {
-    if (is_generator) {
+    if (generator_qualname) {
       if (!generator) return false;
       if (callback_owner->resume(*generator, value, origin)) return true;
       finish_generator(*this);
@@ -2687,6 +2689,7 @@ Value Interpreter::call(Function const &function, std::vector<Value> &args,
     fail(token, "maximum recursion depth exceeded");
   auto frame = std::make_unique<Environment>();
   frame->parent = function.closure;
+  frame->lexical_name = function.lexical_name;
   for (std::size_t i = 0; i < args.size(); ++i) {
     if (i < positional)
       frame->values.emplace(params[i].token.text, std::move(args[i]));
@@ -3125,6 +3128,8 @@ Value Interpreter::comprehension(Node const &node) {
   if (scope_->is_comprehension) local.enclosing_comprehension = scope_->shared_from_this();
   local.parent = scope_;
   local.is_comprehension = true;
+  // Eager comprehensions are inlined for naming purposes.
+  local.lexical_name = scope_->lexical_name;
   for (std::size_t i = 1; i < children.size(); ++i) {
     auto const &generator = children[i];
     if (generator.kind != "compfor" || generator.children.size() < 2)
@@ -3146,7 +3151,8 @@ Value Interpreter::comprehension(Node const &node) {
       prune_generators_at_ = 64 + 2 * generators_.size();
     }
     generators_.push_back(frame);
-    auto state = std::make_shared<IteratorState>(*this, std::move(frame));
+    local.lexical_name = std::make_shared<std::string const>(scope_->qualify("<genexpr>"));
+    auto state = std::make_shared<IteratorState>(*this, std::move(frame), local.lexical_name);
     state->wrapper_depth = depth + 1;
     return Value(std::move(state));
   }
@@ -4047,9 +4053,12 @@ Flow Interpreter::exec(Node const &node, bool in_loop) {
     for (auto const &param : children.at(1).children)
       if (!param.children.empty())
         defaults.push_back(eval(param.children.front()));
-    auto function = std::make_shared<Function>(Function{node, scope_, std::move(defaults)});
     auto const &name = children.at(0).token.text;
-    scope_->binding(name)->values.insert_or_assign(name, Value(function));
+    auto *binding = scope_->binding(name);
+    auto qualified = binding == &globals_ ? name : scope_->qualify(name);
+    auto lexical = std::make_shared<std::string const>(qualified + ".<locals>");
+    auto function = std::make_shared<Function>(Function{node, scope_, std::move(defaults), std::move(lexical)});
+    binding->values.insert_or_assign(name, Value(function));
   } else if (node.kind == "return") {
     if (call_depth_ == 0)
       fail(token, "return outside function");

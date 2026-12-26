@@ -75,12 +75,14 @@ struct IteratorState {
     unsigned wrapper_depth = 0;
     bool reverse = false; // index counts consumed elements (bytes for strings) in either direction.
     bool filtering = false;
-    bool is_generator = false; // Remains true after releasing the suspended frame.
+    // Also identifies a generator after releasing its suspended frame.
+    std::shared_ptr<std::string const> generator_qualname;
     std::optional<Builtin> parallel; // zip owns its inputs; map also owns a leading callback.
     bool strict = false;
 
-    IteratorState(Interpreter &owner, std::shared_ptr<Environment> frame)
-        : generator(std::move(frame)), callback_owner(&owner), is_generator(true) {}
+    IteratorState(Interpreter &owner, std::shared_ptr<Environment> frame,
+                  std::shared_ptr<std::string const> name)
+        : generator(std::move(frame)), callback_owner(&owner), generator_qualname(std::move(name)) {}
     IteratorState(Value value, Token const &token);
     bool next(Value &value, Token const &origin);
 
@@ -120,6 +122,10 @@ struct Environment : std::enable_shared_from_this<Environment> {
   std::unique_ptr<Generator> suspended;
   std::shared_ptr<Environment> enclosing_comprehension;
   Environment *parent = nullptr;
+  std::shared_ptr<std::string const> lexical_name;
+  std::string qualify(std::string const &name) const {
+    return lexical_name ? *lexical_name + "." + name : name;
+  }
   std::unordered_map<std::string, Value> values;
   std::unordered_set<std::string> locals;
   std::unordered_map<std::string, Environment *> redirects;
@@ -133,6 +139,7 @@ struct Function {
   Node definition;
   Environment *closure;
   std::vector<Value> defaults;
+  std::shared_ptr<std::string const> lexical_name;
 };
 
 enum class Flow { normal, break_loop, continue_loop, return_function };

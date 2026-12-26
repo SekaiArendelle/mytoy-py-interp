@@ -102,6 +102,40 @@ print(list((*[x] if x else [] for x in range(3))))
     expect_error("generator cycle through expanded cursor", "a = [1]\ng = (*a for x in [0])\nnext(g)\na.append(g.__next__)\n", "cyclic lists");
     expect_error("generator cycle through captured target", "a = []\ng = [(x for i in [0]) for x in [a]][0]\na.append(g)\n", "cyclic lists");
     expect_output("generator nested ownership release", "g = None\nfor i in range(3000): g = (x for x in [g])\ng = None\nprint(g)\n", "None\n");
+    expect_output("generator names survive frame release", R"(g = (x for x in [])
+print(g.__name__, g.__qualname__)
+list(g)
+print(g.__name__, g.__qualname__)
+def outer():
+    def make():
+        return [((x for x in [i]) for i in [1]) for j in [0]][0]
+    return make
+alias = outer()
+g = alias()
+child = next(g)
+g.close()
+print(g.__name__, g.__qualname__)
+print(child.__qualname__, list(child))
+)", "<genexpr> <genexpr>\n<genexpr> <genexpr>\n<genexpr> outer.<locals>.make.<locals>.<genexpr>\nouter.<locals>.make.<locals>.<genexpr>.<genexpr> [1]\n");
+    expect_output("generator names in defaults and global definitions", R"(def outer():
+    global make
+    def make(g=(x for x in [])):
+        return g.__qualname__, (x for x in []).__qualname__
+outer()
+print(make())
+)", "('outer.<locals>.<genexpr>', 'make.<locals>.<genexpr>')\n");
+    expect_output("nonlocal definition retains lexical generator names", R"(def outer():
+    make = None
+    def install():
+        nonlocal make
+        def make():
+            return ((g.__qualname__, (i for i in []).__qualname__) for g in [(j for j in [])])
+    install()
+    return make
+print(next(outer()()))
+)", "('outer.<locals>.install.<locals>.make.<locals>.<genexpr>', 'outer.<locals>.install.<locals>.make.<locals>.<genexpr>.<genexpr>')\n");
+    expect_error("plain iterator has no generator name", "iter([]).__name__\n", "no attribute");
+    expect_error("plain iterator has no generator qualname", "iter([]).__qualname__\n", "no attribute");
     expect_output("generator expression never delegates", R"(g = (g.gi_yieldfrom for i in [1])
 print(g.gi_yieldfrom, next(g) is None, g.gi_yieldfrom)
 print(next(g, 'done'), g.gi_yieldfrom)
