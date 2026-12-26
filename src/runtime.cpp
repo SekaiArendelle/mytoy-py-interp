@@ -1350,6 +1350,8 @@ Value attribute(Value receiver, Token const &token) {
     auto const &frame = (*iterator)->generator;
     if (name == "gi_running") return Value(frame && frame->suspended->phase == Phase::running);
     if (name == "gi_suspended") return Value(frame && frame->suspended->phase == Phase::suspended);
+    // Even starred generator expressions iterate their input without yield-from delegation.
+    if (name == "gi_yieldfrom") return Value{};
     if (name == "gi_state") {
       if (!frame) return Value(std::string("GEN_CLOSED"));
       switch (frame->suspended->phase) {

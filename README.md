@@ -179,6 +179,8 @@ read-only as a syntax reference.
   is created immediately; filters, inner iterables and results run on demand.
   Read-only `gi_state` reports `GEN_CREATED`, `GEN_RUNNING`, `GEN_SUSPENDED`
   or `GEN_CLOSED`; `gi_running` and `gi_suspended` are boolean flags.
+  Read-only `gi_yieldfrom` is `None` for generator expressions, including
+  starred expansion, which iterates rather than delegating with `yield from`.
   `g.send(None)` advances like `next(g)`. After the first result, `send()`
   also accepts non-None values, which generator expressions discard.
   Calling `g.close()` permanently exhausts a generator expression without

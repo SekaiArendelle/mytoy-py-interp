@@ -102,6 +102,16 @@ print(list((*[x] if x else [] for x in range(3))))
     expect_error("generator cycle through expanded cursor", "a = [1]\ng = (*a for x in [0])\nnext(g)\na.append(g.__next__)\n", "cyclic lists");
     expect_error("generator cycle through captured target", "a = []\ng = [(x for i in [0]) for x in [a]][0]\na.append(g)\n", "cyclic lists");
     expect_output("generator nested ownership release", "g = None\nfor i in range(3000): g = (x for x in [g])\ng = None\nprint(g)\n", "None\n");
+    expect_output("generator expression never delegates", R"(g = (g.gi_yieldfrom for i in [1])
+print(g.gi_yieldfrom, next(g) is None, g.gi_yieldfrom)
+print(next(g, 'done'), g.gi_yieldfrom)
+r = (i for i in range(3))
+g = (*row for row in [r])
+print(next(g), g.gi_yieldfrom, g.send(42), g.gi_yieldfrom)
+print(g.close(), g.gi_yieldfrom, next(r))
+)", "None True None\ndone None\n0 None 1 None\nNone None 2\n");
+    expect_error("generator delegation read only", "g = (x for x in [])\ng.gi_yieldfrom = None\n", "assignment target");
+    expect_error("iterator has no generator delegation", "iter([]).gi_yieldfrom\n", "no attribute");
     expect_output("generator state across send and exhaustion", R"(def show(g):
     print(g.gi_state, g.gi_running, g.gi_suspended)
     return 7
