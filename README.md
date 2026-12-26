@@ -212,6 +212,9 @@ read-only as a syntax reference.
   an exhausted iterator stays exhausted. Lists remain live until exhaustion;
   dictionary and set mutation checks apply. Iterators display as `<iterator>`.
   The callable/sentinel form is not supported yet.
+- `next(iterator, /)` advances an iterator once. `next(iterator, default, /)`
+  returns the default only on exhaustion. Without a default, exhaustion is a
+  `StopIteration` runtime error, not yet a catchable exception.
 - `sum(iterable, /, start=0)` streams values in order with checked 64-bit integer
   addition and compensated floating-point summation. A list or tuple start permits
   concatenation without modifying the start object. String starts are rejected.

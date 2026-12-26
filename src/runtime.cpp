@@ -244,6 +244,7 @@ std::string display(Value const &value, bool repr) {
             if (*builtin == Builtin::ascii) return "<built-in function ascii>";
             if (*builtin == Builtin::maximum) return "<built-in function max>";
             if (*builtin == Builtin::minimum) return "<built-in function min>";
+            if (*builtin == Builtin::next) return "<built-in function next>";
             if (*builtin == Builtin::iter) return "<built-in function iter>";
             if (*builtin == Builtin::sum) return "<built-in function sum>";
             if (*builtin == Builtin::sorted) return "<built-in function sorted>";
@@ -2242,6 +2243,7 @@ Value Interpreter::lookup(Token const &token) {
   if (token.text == "ascii") return Value(Builtin::ascii);
   if (token.text == "max") return Value(Builtin::maximum);
   if (token.text == "min") return Value(Builtin::minimum);
+  if (token.text == "next") return Value(Builtin::next);
   if (token.text == "iter") return Value(Builtin::iter);
   if (token.text == "sum") return Value(Builtin::sum);
   if (token.text == "sorted") return Value(Builtin::sorted);
@@ -3244,6 +3246,15 @@ Value Interpreter::invoke(Value const &callee, std::vector<Value> args, Keywords
     }
     if (!keywords.empty())
       fail(token, "keyword arguments are not supported for this built-in");
+    if (*builtin == Builtin::next) {
+      if (args.empty() || args.size() > 2) fail(token, "next expects one or two arguments");
+      auto it = std::get_if<Iterator>(&args[0].data);
+      if (!it) fail(token, "value is not an iterator");
+      Value item;
+      if ((*it)->next(item, token)) return item;
+      if (args.size() == 2) return args[1];
+      fail(token, "StopIteration");
+    }
     if (*builtin == Builtin::iter) {
       if (args.size() != 1) fail(token, "iter expects one iterable argument");
       if (std::holds_alternative<Iterator>(args[0].data)) return args[0];

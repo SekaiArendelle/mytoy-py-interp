@@ -38,7 +38,7 @@ using List = std::shared_ptr<std::vector<Value>>;
 using Tuple = std::shared_ptr<std::vector<Value> const>;
 enum class Builtin {
     print, len, range, list, tuple, dict, set, all, any, boolean, str, repr, absolute,
-    bin, oct, hex, callable, divmod, pow, chr, ord, maketrans, ascii, sorted, minimum, maximum, sum, iter, count
+    bin, oct, hex, callable, divmod, pow, chr, ord, maketrans, ascii, sorted, minimum, maximum, sum, iter, next, count
 };
 struct Value {
     using Data =

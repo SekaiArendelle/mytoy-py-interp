@@ -48,6 +48,41 @@ void expect_error(std::string_view label, std::string_view source,
 } // namespace
 
 int main() {
+    expect_output("next advances aliases and preserves defaults", R"(f = next
+i = iter(range(2))
+a = []
+print(f, f is next, callable(f), f(i), next(iter(i)), next(i, a) is a)
+print(next(i, None), next(i, False) is False, next(i, i) is i)
+i = iter([None, a, 3])
+print(next(i, 42), next(i) is a, list(i))
+)", "<built-in function next> True True 0 1 True\nNone True True\nNone True [3]\n");
+    expect_output("next live and exhausted sources", R"(a = [1]
+i = iter(a)
+print(next(i))
+a.append(2)
+print(next(i), next(i, 99))
+a.append(3)
+print(next(i, 100))
+i = iter('熊猫')
+print(next(i), next(i), next(i, 'done'))
+d = {'x': 1}
+i = iter(d.values())
+d['x'] = 7
+print(next(i), next(i, 0))
+d['y'] = 9
+print(next(i, 0))
+i = iter(range(-9223372036854775808, 9223372036854775807))
+print(next(i), next(i))
+)", "1\n2 99\n100\n熊 猫 done\n7 0\n0\n-9223372036854775808 -9223372036854775807\n");
+    expect_error("next exhausted", "next(iter([]))\n", "StopIteration");
+    expect_error("next still exhausted", "i = iter(())\nnext(i, 1)\nnext(i)\n", "StopIteration");
+    expect_error("next list not iterator", "next([], 0)\n", "not an iterator");
+    expect_error("next range not iterator", "next(range(2))\n", "not an iterator");
+    expect_error("next mutation not masked", "d = {}\ni = iter(d)\nd[1] = 2\nnext(i, None)\n", "changed size");
+    expect_error("next set mutation not masked", "s = {1}\ni = iter(s)\ns.add(2)\nnext(i, 0)\n", "set changed size");
+    expect_error("next missing", "next()\n", "expects one or two");
+    expect_error("next extra", "next(iter([]), 1, 2)\n", "expects one or two");
+    expect_error("next positional default", "next(iter([]), default=0)\n", "keyword");
     expect_output("iter aliases and independent traversal", R"(a = [1, 2, 3]
 i = iter(a)
 j = iter(i)
