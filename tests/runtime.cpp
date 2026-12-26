@@ -595,6 +595,20 @@ print(check, check(*[check]) is True, check(callable) is False)
            "-0x1.8000000000000p+0 0x1.999999999999ap-4 0x0.0p+0 -0x0.0p+0\n"
            "0x0.0000000000001p-1022 0x1.0000000000000p-1022 0x1.fffffffffffffp+1023\n"
            "inf -inf nan False\n");
+    output(R"(h = (1.0).fromhex
+print(h('  -0X.8P+2 '), float.fromhex('1e2'), h('f.'), h('+Inf'), h('-INFINITY'), h('NaN'))
+print(h('-1p-999999999999999999999'), h('0p999999999999999999999'), h('1p-1075'))
+print(h('1.00000000000008p0').hex(), h('1.00000000000018p0').hex(), h('3p-1075').hex())
+print(all(float.fromhex(x.hex()).hex() == x.hex() for x in [-0.0, 0.1, -5e-324, 1.7976931348623157e308]))
+)", "-2.0 482.0 15.0 inf -inf nan\n-0.0 0.0 0.0\n"
+    "0x1.0000000000000p+0 0x1.0000000000002p+0 0x0.0000000000002p-1022\nTrue\n");
+    for (auto s : {"", ".", "0x", "0x-1", "1_p0", "1p", "1p+", "1 2", "nan(1)", "0xinf", "１"})
+        error(std::string("float.fromhex('") + s + "')", "invalid hexadecimal");
+    error("float.fromhex('1.fffffffffffff8p1023')", "too large");
+    error("float.fromhex('1p999999999999999999999')", "too large");
+    error("float.fromhex(1)", "expects a string");
+    error("float.fromhex()", "expects one argument");
+    error("float.fromhex(string='1')", "keyword arguments");
     error("(1.0).hex(1)", "expects no arguments");
     error("(2.0 ** -63).as_integer_ratio()", "integer overflow");
     error("(2.0 ** 63).as_integer_ratio()", "integer overflow");

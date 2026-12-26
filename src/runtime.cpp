@@ -1463,6 +1463,9 @@ std::optional<Value> Interpreter::lookup_attribute(Value receiver, Token const &
   if (name == "maketrans" && (std::holds_alternative<std::string>(receiver.data) ||
                               (builtin && *builtin == Builtin::str)))
     return Value(Builtin::maketrans);
+  if (name == "fromhex" && (std::holds_alternative<double>(receiver.data) ||
+                            (builtin && *builtin == Builtin::float_type)))
+    return Value(std::make_shared<BoundMethod const>(Value(Builtin::float_type), name));
   if (name == "fromkeys" && (std::holds_alternative<Dict>(receiver.data) ||
                              (builtin && *builtin == Builtin::dict))) {
     // This class method never retains the instance used to access it.
@@ -1762,6 +1765,46 @@ Value parse_float(std::string_view input, Token const &token) {
     if (parsed.ptr != clean.data() + clean.size() || parsed.ec == std::errc::invalid_argument)
       fail(token, "could not convert string to float");
     if (parsed.ec == std::errc::result_out_of_range) value = decimal_range_limit(clean);
+  }
+  return Value(negative ? -value : value);
+}
+
+Value float_from_hex(std::string_view input, Token const &token) {
+  auto text = trim_numeric(input);
+  bool negative = text.starts_with('-');
+  if (negative || text.starts_with('+')) text.remove_prefix(1);
+  if (text.starts_with('i') || text.starts_with('I') || text.starts_with('n') || text.starts_with('N')) {
+    std::string special(text);
+    for (auto &c : special) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+    if (special == "inf" || special == "infinity" || special == "nan")
+      return parse_float(input, token);
+    fail(token, "invalid hexadecimal floating-point string");
+  }
+  if (text.starts_with("0x") || text.starts_with("0X")) text.remove_prefix(2);
+  if (text.empty() || std::string_view("0123456789abcdefABCDEF.").find(text.front()) == text.npos)
+    fail(token, "invalid hexadecimal floating-point string");
+  double value{};
+  auto parsed = std::from_chars(text.data(), text.data() + text.size(), value, std::chars_format::hex);
+  if (parsed.ptr != text.data() + text.size() || parsed.ec == std::errc::invalid_argument)
+    fail(token, "invalid hexadecimal floating-point string");
+  if (parsed.ec == std::errc::result_out_of_range) {
+    // Distinguish underflow from overflow using the first significant nibble.
+    auto p = text.find_first_of("pP");
+    auto coefficient = text.substr(0, p);
+    auto first = coefficient.find_first_not_of("0.");
+    auto point = coefficient.find('.');
+    if (point == text.npos) point = coefficient.size();
+    std::int64_t exponent{};
+    if (p != text.npos) {
+      auto exp = text.substr(p + 1);
+      if (exp.starts_with('+')) exp.remove_prefix(1);
+      auto e = std::from_chars(exp.data(), exp.data() + exp.size(), exponent);
+      if (e.ec == std::errc::result_out_of_range)
+        exponent = exp.starts_with('-') ? INT64_MIN : INT64_MAX;
+    }
+    if (first != text.npos && exponent >= 4 * (static_cast<std::int64_t>(first) - static_cast<std::int64_t>(point)))
+      fail(token, "hexadecimal value too large to represent as a float");
+    value = 0.0;
   }
   return Value(negative ? -value : value);
 }
@@ -3897,6 +3940,12 @@ Value Interpreter::invoke_native(Value const &callee, std::vector<Value> &args, 
       }
       if (!keywords.empty())
         fail(token, "keyword arguments are not supported for this method");
+      if (method_name == "fromhex") {
+        if (args.size() != 1) fail(token, "float.fromhex expects one argument");
+        auto text = std::get_if<std::string>(&args.front().data);
+        if (!text) fail(token, "float.fromhex expects a string");
+        return float_from_hex(*text, token);
+      }
       if (method_name == "join") {
         if (args.size() != 1) fail(token, "join expects one argument");
         auto const &separator = std::get<std::string>((*method)->receiver.data);
