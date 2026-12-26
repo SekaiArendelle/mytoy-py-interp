@@ -48,6 +48,42 @@ void expect_error(std::string_view label, std::string_view source,
 } // namespace
 
 int main() {
+    expect_output("sorted creates an independent shallow list", R"(child = [2]
+a = [child, [1]]
+b = sorted(a)
+print(a, b, a is b, b[1] is child)
+b.clear()
+print(a, b, sorted([]) is sorted([]))
+)", "[[2], [1]] [[1], [2]] False True\n[[2], [1]] [] False\n");
+    expect_output("sorted snapshots before running key callbacks", R"(a = ['bb', 'a', 'cc']
+seen = []
+def measure(x):
+    seen.append(x)
+    a.append('z')
+    return len(x)
+print(sorted(a, key=measure, reverse=True))
+print(seen, a)
+)", "['bb', 'cc', 'a']\n['bb', 'a', 'cc'] ['bb', 'a', 'cc', 'z', 'z', 'z']\n");
+    expect_output("sorted iterable sources and builtin identity", R"(f = sorted
+print(f, f is sorted, callable(f))
+print(f(range(5, 0, -2)), f({3, 2, 1}), f((3, 1, 2), key=None))
+d = {'b': 1, 'a': 3}
+print(f(d), f(d.values(), reverse=True), f(d.items()))
+print(f(*[('b', 'ccc', 'aa')], **{'key': len, 'reverse': True}))
+print(''.join(f('\U0001f600a\xe9')) == 'a\xe9\U0001f600')
+)", "<built-in function sorted> True True\n[1, 3, 5] [1, 2, 3] [1, 2, 3]\n"
+    "['a', 'b'] [3, 1] [('a', 3), ('b', 1)]\n['ccc', 'aa', 'b']\nTrue\n");
+    expect_output("sorted ignores shadowed list", "list = None\nprint(sorted([3, 1, 2]))\n", "[1, 2, 3]\n");
+    expect_error("sorted missing iterable", "sorted()\n", "one positional");
+    expect_error("sorted positional key", "sorted([], len)\n", "one positional");
+    expect_error("sorted keyword iterable", "sorted(iterable=[])\n", "one positional");
+    expect_error("sorted unknown keyword", "sorted([], bad=True)\n", "unexpected keyword");
+    expect_error("sorted invalid reverse", "sorted([], reverse=None)\n", "expected an integer");
+    expect_error("sorted key failure", "sorted([1], key=len)\n", "no length");
+    expect_error("sorted incomparable", "sorted([1, 'a'])\n", "cannot be ordered");
+    expect_error("sorted non-iterable", "sorted(1)\n", "not iterable");
+    expect_error("sorted large range", "sorted(range(1000001))\n", "range too large");
+
     expect_output("keys see empty receiver through comparisons", R"(a = [2, 1]
 keys = {2: a, 1: []}
 a.sort(key=keys.get)

@@ -242,6 +242,7 @@ std::string display(Value const &value, bool repr) {
             if (*builtin == Builtin::maketrans) return "<built-in function maketrans>";
             if (*builtin == Builtin::absolute) return "<built-in function abs>";
             if (*builtin == Builtin::ascii) return "<built-in function ascii>";
+            if (*builtin == Builtin::sorted) return "<built-in function sorted>";
             if (*builtin == Builtin::repr) return "<built-in function repr>";
             if (*builtin == Builtin::print) return "<built-in function print>";
             if (*builtin == Builtin::str) return "<class 'str'>";
@@ -2171,6 +2172,7 @@ Value Interpreter::lookup(Token const &token) {
   if (token.text == "abs")
     return Value(Builtin::absolute);
   if (token.text == "ascii") return Value(Builtin::ascii);
+  if (token.text == "sorted") return Value(Builtin::sorted);
   if (token.text == "repr")
     return Value(Builtin::repr);
   if (token.text == "str")
@@ -3014,6 +3016,12 @@ Value Interpreter::invoke(Value const &callee, std::vector<Value> args, Keywords
     if (*builtin == Builtin::dict) {
       Value result(std::make_shared<Dictionary>());
       apply_entries(result, args, keywords, token);
+      return result;
+    }
+    if (*builtin == Builtin::sorted) {
+      if (args.size() != 1) fail(token, "sorted expects exactly one positional argument");
+      auto result = invoke(Value(Builtin::list), std::move(args), {}, token);
+      sort_list(result, keywords, token);
       return result;
     }
     if (*builtin == Builtin::pow) {

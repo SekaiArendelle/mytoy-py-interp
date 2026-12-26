@@ -203,6 +203,9 @@ read-only as a syntax reference.
   or `0x` prefix. A negative sign precedes the prefix.
 - `abs(number)` accepts integers, booleans (returning 0 or 1), and floats.
   The absolute value of the minimum signed 64-bit integer raises an overflow error.
+- `sorted(iterable, /, *, key=None, reverse=False)` returns a new, stably sorted
+  list, sharing the input elements. It uses the same range limit as `list()`
+  (1,000,000 items) and the same ordering rules as `list.sort()`.
 - `ascii(object, /)` escapes non-ASCII code points in the representation with `\x`, `\u` or `\U`, including inside containers.
 - `repr(obj)` uses the same formatting as container elements, quoting strings and
   escaping ASCII control characters. Non-ASCII characters are emitted as-is.
