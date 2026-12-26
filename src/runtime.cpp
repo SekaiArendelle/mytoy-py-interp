@@ -299,6 +299,7 @@ std::string display(Value const &value, bool repr) {
         if (auto method = std::get_if<Method>(&value.data))
             return "<built-in method " + (*method)->name + ">";
         if (auto it = std::get_if<Iterator>(&value.data)) {
+            if ((*it)->generator) return "<generator object <genexpr>>";
             if ((*it)->filtering) return "<filter object>";
             return (*it)->parallel == Builtin::map ? "<map object>" : (*it)->parallel ? "<zip object>" :
                    (*it)->counter ? "<enumerate object>" : "<iterator>";
@@ -1203,34 +1204,51 @@ void reject_cycle(Value const &object, std::vector<Value> const &values, Token c
   auto target = list ? list->get() : set ? &(*set)->items : &std::get<Dict>(object.data)->values;
   std::vector<std::vector<Value> const *> pending{std::addressof(values)};
   std::unordered_set<std::vector<Value> const *> visited;
-  while (!pending.empty()) {
-    auto current = pending.back();
-    pending.pop_back();
-    if (current == target)
-      fail(token, list ? "cyclic lists are not supported" : set ? "cyclic sets are not supported"
-                                                             : "cyclic dictionaries are not supported");
-    if (!visited.insert(current).second)
+  std::vector<Value const *> edges;
+  std::vector<IteratorState const *> iterators;
+  std::unordered_set<Environment const *> frames;
+  while (!pending.empty() || !edges.empty() || !iterators.empty()) {
+    if (!iterators.empty()) {
+      auto state = iterators.back();
+      iterators.pop_back();
+      edges.push_back(&state->source);
+      for (auto frame = state->generator.get(); frame && frames.insert(frame).second;
+           frame = frame->enclosing_comprehension.get()) {
+        for (auto const &entry : frame->values) edges.push_back(&entry.second);
+        if (auto &gen = frame->suspended) {
+          for (auto const &cursor : gen->cursors) iterators.push_back(cursor.get());
+          if (gen->expanded) iterators.push_back(gen->expanded.get());
+        }
+      }
       continue;
-    for (auto sort = ActiveSort::current; sort; sort = sort->previous) {
-      if (current == &sort->receiver) pending.push_back(&sort->saved);
     }
-    for (auto const &item : *current) {
-      // A saved method owns its receiver even after the original name is rebound.
-      auto method = std::get_if<Method>(&item.data);
-      auto const &owner = method ? (*method)->receiver : item;
-      auto underlying = &owner;
-      while (auto it = std::get_if<Iterator>(&underlying->data)) underlying = &(*it)->source;
-      auto const &value = *underlying;
-      if (auto nested = iteration_items(value)) {
-        pending.push_back(nested);
-        if (auto dict = std::get_if<Dict>(&value.data))
-          pending.push_back(&(*dict)->values);
-      } else if (auto view = std::get_if<View>(&value.data)) {
-        pending.push_back(&(*view)->owner->keys);
-        pending.push_back(&(*view)->owner->values);
-      } else if (auto fn = std::get_if<std::shared_ptr<Function>>(&value.data))
-        pending.push_back(std::addressof((*fn)->defaults));
+    if (edges.empty()) {
+      auto current = pending.back();
+      pending.pop_back();
+      if (current == target)
+        fail(token, list ? "cyclic lists are not supported" : set ? "cyclic sets are not supported"
+                                                               : "cyclic dictionaries are not supported");
+      if (!visited.insert(current).second) continue;
+      for (auto sort = ActiveSort::current; sort; sort = sort->previous) {
+        if (current == &sort->receiver) pending.push_back(&sort->saved);
+      }
+      for (auto const &item : *current) edges.push_back(&item);
+      continue;
     }
+    auto const &value = *edges.back();
+    edges.pop_back();
+    if (auto method = std::get_if<Method>(&value.data)) {
+      edges.push_back(&(*method)->receiver);
+    } else if (auto it = std::get_if<Iterator>(&value.data)) {
+      iterators.push_back(it->get());
+    } else if (auto nested = iteration_items(value)) {
+      pending.push_back(nested);
+      if (auto dict = std::get_if<Dict>(&value.data)) pending.push_back(&(*dict)->values);
+    } else if (auto view = std::get_if<View>(&value.data)) {
+      pending.push_back(&(*view)->owner->keys);
+      pending.push_back(&(*view)->owner->values);
+    } else if (auto fn = std::get_if<std::shared_ptr<Function>>(&value.data))
+      pending.push_back(std::addressof((*fn)->defaults));
   }
   // Every operation that can populate an empty list validates its incoming
   // values here. Remember writes even if a later deletion releases storage.
@@ -2182,6 +2200,14 @@ IteratorState::IteratorState(Value value, Token const &token) : source(std::move
 }
 
 bool IteratorState::next(Value &value, Token const &origin) {
+    // Dynamically selected inner clauses may add wrappers not known at construction.
+    static thread_local unsigned active_wrappers = 0;
+    if (wrapper_depth && active_wrappers >= 128) fail(origin, "iterator nesting too deep");
+    struct WrapperGuard {
+      bool counted;
+      ~WrapperGuard() { if (counted) --active_wrappers; }
+    } guard{wrapper_depth != 0};
+    if (guard.counted) ++active_wrappers;
     if (!advance(value, origin)) return false;
     if (!counter) return true;
     // INT64_MAX itself is valid; only a subsequent item needs a larger index.
@@ -2286,6 +2312,7 @@ bool IteratorState::advance_callable(Value &value, Token const &origin) {
 }
 
 bool IteratorState::advance(Value &value, Token const &origin) {
+    if (generator) return callback_owner->resume(*generator, value, origin);
     if (filtering) return advance_filter(value, origin);
     if (parallel) return advance_parallel(value, origin);
     if (callback_owner) return advance_callable(value, origin);
@@ -2951,13 +2978,113 @@ void Interpreter::add_entry(Dictionary &dict, Node const &entry) {
   merge_entries(dict, **mapping, entry.token);
 }
 
+// Both eager comprehensions and suspended generators stop here at each accepted head.
+bool Interpreter::advance_clauses(Node const &node, std::vector<Iterator> &cursors) {
+  auto const &children = node.children;
+  while (!cursors.empty()) {
+    auto const &generator = children[cursors.size()];
+    Value value;
+    if (!cursors.back()->next(value, generator.token)) {
+      cursors.pop_back();
+      continue;
+    }
+    assign_target(generator.children[0], value);
+    bool accepted = true;
+    for (std::size_t i = 2; i < generator.children.size(); ++i) {
+      if (!truth(eval(generator.children[i]))) {
+        accepted = false;
+        break;
+      }
+    }
+    if (!accepted)
+      continue;
+    if (cursors.size() + 1 < children.size()) {
+      auto const &next = children[cursors.size() + 1];
+      cursors.push_back(std::get<Iterator>(iterator_for(eval(next.children[1]), next.token).data));
+      continue;
+    }
+    return true;
+  }
+  return false;
+}
+
+Interpreter::~Interpreter() {
+  // A suspended cursor or captured variable may refer to the generator itself.
+  for (auto const &weak : generators_) {
+    if (auto frame = weak.lock()) {
+      frame->suspended.reset();
+      frame->values.clear();
+      frame->enclosing_comprehension.reset();
+    }
+  }
+}
+
+bool Interpreter::resume(Environment &frame, Value &value, Token const &origin) {
+  if (!frame.suspended) return false;
+  auto &gen = *frame.suspended;
+  if (gen.running) fail(origin, "generator already executing");
+  if (callback_depth_ >= 16) fail(origin, "maximum iterator callback recursion depth exceeded");
+  struct Guard {
+    Interpreter &self;
+    Environment *previous;
+    ~Guard() { self.scope_ = previous; --self.callback_depth_; }
+  } guard{*this, scope_};
+  scope_ = &frame;
+  ++callback_depth_;
+  gen.running = true;
+  try {
+    auto const &head = gen.expression.children.front();
+    for (;;) {
+      if (gen.expanded) {
+        if (gen.expanded->next(value, head.token)) break;
+        gen.expanded.reset();
+      }
+      if (!advance_clauses(gen.expression, gen.cursors)) {
+        frame.suspended.reset();
+        if (frame.weak_from_this().use_count() == 1) {
+          frame.values.clear();
+          frame.enclosing_comprehension.reset();
+          frame.parent = nullptr;
+        }
+        return false;
+      }
+      if (head.kind != "unpack") {
+        value = eval(head);
+        break;
+      }
+      gen.expanded = std::get<Iterator>(iterator_for(eval(head.children[0]), head.token).data);
+    }
+    gen.running = false;
+    return true;
+  } catch (StopIteration const &) {
+    fail(origin, "generator raised StopIteration");
+  }
+}
+
 Value Interpreter::comprehension(Node const &node) {
   auto const &children = node.children;
   auto const &token = node.token;
   if (children.size() < 2 || (children[0].kind == "unpack" &&
                               children[0].children.size() != 1))
     fail(token, "malformed comprehension");
-  Environment local;
+  // Generator sources may form long chains through containers. Queue final
+  // releases rather than recursively destroying another frame on this stack.
+  auto frame = std::shared_ptr<Environment>(new Environment, [](Environment *dead) noexcept {
+    static thread_local Environment *pending = nullptr;
+    static thread_local bool draining = false;
+    dead->parent = pending; // The non-owning parent link is unused after final release.
+    pending = dead;
+    if (draining) return;
+    draining = true;
+    while (pending) {
+      auto current = pending;
+      pending = current->parent;
+      delete current;
+    }
+    draining = false;
+  });
+  auto &local = *frame;
+  if (scope_->is_comprehension) local.enclosing_comprehension = scope_->shared_from_this();
   local.parent = scope_;
   local.is_comprehension = true;
   for (std::size_t i = 1; i < children.size(); ++i) {
@@ -2967,10 +3094,24 @@ Value Interpreter::comprehension(Node const &node) {
     validate_assignment_target(generator.children[0]);
     collect_target_locals(generator.children[0], local);
   }
-  std::vector<Cursor> cursors;
+  std::vector<Iterator> cursors;
   cursors.reserve(children.size() - 1);
   // Only the outermost iterable is evaluated in the enclosing scope.
-  cursors.emplace_back(eval(children[1].children[1]), children[1].token);
+  auto outer = iterator_for(eval(children[1].children[1]), children[1].token);
+  cursors.push_back(std::get<Iterator>(outer.data));
+  if (node.kind == "genexpr") {
+    auto depth = cursors.front()->wrapper_depth;
+    if (depth >= 128) fail(token, "generator nesting too deep");
+    local.suspended = std::make_unique<Generator>(Generator{node, std::move(cursors), {}});
+    if (generators_.size() >= prune_generators_at_) {
+      std::erase_if(generators_, [](auto const &weak) { return weak.expired(); });
+      prune_generators_at_ = 64 + 2 * generators_.size();
+    }
+    generators_.push_back(frame);
+    auto state = std::make_shared<IteratorState>(*this, std::move(frame));
+    state->wrapper_depth = depth + 1;
+    return Value(std::move(state));
+  }
   auto *previous = scope_;
   scope_ = &local;
   struct ScopeGuard {
@@ -2987,28 +3128,8 @@ Value Interpreter::comprehension(Node const &node) {
     dict = std::make_shared<Dictionary>();
   else
     result = std::make_shared<std::vector<Value>>();
-  while (!cursors.empty()) {
-    auto const &generator = children[cursors.size()];
+  while (advance_clauses(node, cursors)) {
     Value value;
-    if (!cursors.back().next(value)) {
-      cursors.pop_back();
-      continue;
-    }
-    assign_target(generator.children[0], value);
-    bool accepted = true;
-    for (std::size_t i = 2; i < generator.children.size(); ++i) {
-      if (!truth(eval(generator.children[i]))) {
-        accepted = false;
-        break;
-      }
-    }
-    if (!accepted)
-      continue;
-    if (cursors.size() + 1 < children.size()) {
-      auto const &next = children[cursors.size() + 1];
-      cursors.emplace_back(eval(next.children[1]), next.token);
-      continue;
-    }
     auto const &head = children[0];
     if (dict) {
       add_entry(*dict, head);
@@ -3156,7 +3277,7 @@ Value Interpreter::eval(Node const &node) {
     }
     return sequence_result(std::move(result), kind == "tuple");
   }
-  if (kind == "listcomp" || kind == "dictcomp" || kind == "setcomp")
+  if (kind == "listcomp" || kind == "dictcomp" || kind == "setcomp" || kind == "genexpr")
     return comprehension(node);
   if (kind == "unary") {
     if (token.text == "-" && children.at(0).kind == "number")

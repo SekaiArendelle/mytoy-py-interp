@@ -82,7 +82,7 @@ class ScopeAnalysis {
             scan(parts[1], true);
         } else if (kind == "name") {
             if (!comprehension) reads_.insert(node.token.text);
-        } else if (kind == "listcomp" || kind == "dictcomp" || kind == "setcomp") {
+        } else if (kind == "listcomp" || kind == "dictcomp" || kind == "setcomp" || kind == "genexpr") {
             // Only the first iterable runs here. Walrus stores still escape the inner scope.
             scan(parts[0], true);
             for (std::size_t i = 1; i < parts.size(); ++i) {

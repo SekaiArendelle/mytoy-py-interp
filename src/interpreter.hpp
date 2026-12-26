@@ -62,7 +62,9 @@ struct Value {
 };
 
 class Interpreter;
+struct Environment;
 struct IteratorState {
+    std::shared_ptr<Environment> generator;
     Interpreter *callback_owner = nullptr; // Non-owning, like function closure frames.
     Value source;
     std::uint64_t index = 0;
@@ -76,6 +78,8 @@ struct IteratorState {
     std::optional<Builtin> parallel; // zip owns its inputs; map also owns a leading callback.
     bool strict = false;
 
+    IteratorState(Interpreter &owner, std::shared_ptr<Environment> frame)
+        : generator(std::move(frame)), callback_owner(&owner) {}
     IteratorState(Value value, Token const &token);
     bool next(Value &value, Token const &origin);
 
@@ -104,7 +108,15 @@ struct Dictionary {
     std::size_t removals = 0;
 };
 
-struct Environment {
+struct Generator {
+  Node expression;
+  std::vector<Iterator> cursors;
+  Iterator expanded;
+  bool running = false;
+};
+struct Environment : std::enable_shared_from_this<Environment> {
+  std::unique_ptr<Generator> suspended;
+  std::shared_ptr<Environment> enclosing_comprehension;
   Environment *parent = nullptr;
   std::unordered_map<std::string, Value> values;
   std::unordered_set<std::string> locals;
@@ -130,6 +142,9 @@ class Interpreter {
   Environment globals_;
   Environment *scope_ = &globals_;
   std::vector<std::unique_ptr<Environment>> frames_;
+  // Weak tracking permits prompt release and lets teardown break cycles via locals.
+  std::vector<std::weak_ptr<Environment>> generators_;
+  std::size_t prune_generators_at_ = 64;
   std::size_t call_depth_ = 0;
   Value returned_;
   std::ostream &out_;
@@ -163,6 +178,8 @@ class Interpreter {
   void add_set_item(SetStorage &set, Node const &item);
   void add_entry(Dictionary &dict, Node const &entry);
   Value comprehension(Node const &node);
+  bool advance_clauses(Node const &node, std::vector<Iterator> &cursors);
+  bool resume(Environment &frame, Value &value, Token const &origin);
   struct SliceOperands {
     Value object, start, stop, step;
     Value read(Token const &token) const;
@@ -177,6 +194,7 @@ class Interpreter {
 
 public:
   explicit Interpreter(std::ostream &out) : out_(out) {}
+  ~Interpreter();
   void execute(Node const &root) { exec(root); }
 };
 

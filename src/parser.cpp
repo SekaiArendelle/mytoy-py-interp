@@ -229,6 +229,12 @@ class Parser {
                             if (seen_keyword) fail("positional argument follows keyword argument");
                             children.push_back(named_expression());
                         }
+                        if (at("for")) {
+                            if (children.size() != 2 || seen_keyword)
+                                fail("generator argument must be parenthesized");
+                            children.back() = generator_expression(token, std::move(children.back()));
+                            break;
+                        }
                         if (!accept(",")) break;
                     } while (!at(")"));
                 }
@@ -278,7 +284,8 @@ class Parser {
     }
     [[nodiscard]] Node tuple_expression(std::string_view closing = {}, Token const* opening = nullptr,
                                         bool allow_named = false) {
-        auto first = list_item(allow_named);
+        auto first = opening && at("*") && comprehension_ahead() ? subscript_item() : list_item(allow_named);
+        if (opening && at("for")) return generator_expression(*opening, std::move(first));
         if (!at(",")) {
             if (first.kind == "unpack") fail("unpacking requires a comma-separated display");
             return first;
@@ -293,6 +300,12 @@ class Parser {
         }
         return checked({"tuple", std::move(token), std::move(children)});
     }
+    [[nodiscard]] Node generator_expression(Token token, Node head) {
+        std::vector<Node> children;
+        children.push_back(std::move(head));
+        while (at("for")) children.push_back(comprehension_for());
+        return checked({"genexpr", std::move(token), std::move(children)});
+    }
     [[nodiscard]] Node comprehension_for() {
         auto token = expect("for");
         std::vector<Node> children;
@@ -303,9 +316,9 @@ class Parser {
         while (accept("if")) children.push_back(disjunction());
         return checked({"compfor", std::move(token), std::move(children)});
     }
-    // A ** display accepts bitwise_or, but a ** comprehension accepts a full
+    // Starred generator and ** dictionary comprehension heads accept a full
     // expression. Ignore nested clauses without speculatively parsing twice.
-    [[nodiscard]] bool mapping_comprehension_ahead() const {
+    [[nodiscard]] bool comprehension_ahead() const {
         std::size_t nesting = 0;
         for (auto i = position_; i < tokens_.size(); ++i) {
             auto const& text = tokens_[i].text;
@@ -344,7 +357,7 @@ class Parser {
                 check_depth();
                 DepthGuard guard(recursion_depth_);
                 auto stars = take();
-                auto operand = entries.empty() && mapping_comprehension_ahead() ? expression() : bit_or();
+                auto operand = entries.empty() && comprehension_ahead() ? expression() : bit_or();
                 entries.push_back(checked({"mapping_unpack", std::move(stars), {std::move(operand)}}));
             } else {
                 bool parenthesized_key = at("(");
@@ -749,7 +762,7 @@ class Parser {
             if (target_expr && node.kind == "name" &&
                 std::find(walrus_names.begin(), walrus_names.end(), node.token.text) != walrus_names.end())
                 error(node.token, "comprehension target conflicts with assignment expression target");
-            if (node.kind == "listcomp" || node.kind == "setcomp" || node.kind == "dictcomp") {
+            if (node.kind == "listcomp" || node.kind == "setcomp" || node.kind == "dictcomp" || node.kind == "genexpr") {
                 Names nested_walrus_names;
                 auto head_names = active;
                 auto add_target_names = [&](auto&& self, Node const& target, Names& destination) -> void {

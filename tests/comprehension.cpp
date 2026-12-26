@@ -49,6 +49,65 @@ void expect_error(std::string_view label, std::string_view source,
 } // namespace
 
 int main() {
+    expect_output("lazy generator protocol and calls", R"(g = (x*x for x in range(10) if x % 2)
+print(iter(g) is g, next(g), g.__next__(), list(g), next(g, None))
+print(sum(x*x for x in range(5)), list((x for x in ())))
+print(list(zip((x for x in '猫🙂'), range(5))))
+)", "True 1 9 [25, 49, 81] None\n30 []\n[('猫', 0), ('🙂', 1)]\n");
+    expect_output("generator early outer and late inner binding", R"(events = []
+def rows():
+    events.append('outer')
+    return [(1, 2), (3, 4)]
+x = 30
+limit = 0
+g = ((x, y, z) for x, y in rows() if x > limit for z in range(n) if z)
+print(events, x)
+n = 3
+print(next(g))
+limit = 1
+n = 2
+print(list(g), x)
+)", "['outer'] 30\n(1, 2, 1)\n[(1, 2, 2), (3, 4, 1)] 30\n");
+    expect_output("escaped generator scopes", R"(def make(n):
+    g = (i + n for i in range(n))
+    n = 10
+    return g
+print(list(make(3)))
+a = [(i + j for j in range(i)) for i in [1, 2]]
+print(list(a[0]), list(a[1]))
+b = list((i for j in [0]) for i in [3, 4])
+print(next(b[0]), next(b[1]))
+)", "[10, 11, 12]\n[2] [2, 3]\n4 4\n");
+    expect_output("generator walrus and starred head", R"(def f():
+    x = 10
+    g = (x := i for i in range(3))
+    print(x, next(g), x, list(g), x)
+f()
+r = iter(range(3))
+g = (*row for row in [[], r, '猫🙂'])
+print(next(g), next(r), list(g))
+print(next(i for i in range(2000000)))
+)", "10 0 0 [1, 2] 2\n0 1 [2, '猫', '🙂']\n0\n");
+    expect_output("generator escapes aborted eager comprehension", R"(saved = []
+def f(x):
+    return [(saved.append((i for j in [0])), next(iter([]))) for i in [42]]
+print(list(map(f, [0])), next(saved[0]))
+)", "[] 42\n");
+    expect_output("starred conditional generator heads", R"(print(list(*[x] if x else [] for x in range(3)))
+print(list((*[x] if x else [] for x in range(3))))
+)", "[1, 2]\n[1, 2]\n");
+    expect_error("generator mixed nesting", "r = range(1)\nfor i in range(128): r = zip(r)\ng = (x for x in r)\n", "nesting too deep");
+    expect_error("generator inner nesting", "r = range(1)\nfor i in range(128): r = zip(r)\nnext(x for i in [0] for x in r)\n", "nesting too deep");
+    expect_error("generator cycle through outer cursor", "a = []\ng = (x for x in a)\na.append(g)\n", "cyclic lists");
+    expect_error("generator cycle through expanded cursor", "a = [1]\ng = (*a for x in [0])\nnext(g)\na.append(g.__next__)\n", "cyclic lists");
+    expect_error("generator cycle through captured target", "a = []\ng = [(x for i in [0]) for x in [a]][0]\na.append(g)\n", "cyclic lists");
+    expect_output("generator nested ownership release", "g = None\nfor i in range(3000): g = (x for x in [g])\ng = None\nprint(g)\n", "None\n");
+    expect_error("generator eager iterable", "g = (x for x in 1)\n", "not iterable");
+    expect_error("generator body stop", "next((next(iter([])) for x in [1]), 9)\n", "generator raised StopIteration");
+    expect_error("generator reentry", "g = (next(g) for i in [1])\nnext(g)\n", "already executing");
+    expect_error("generator target rebind", "g = (i := 1 for i in [1])\n", "cannot rebind");
+    expect_error("generator argument comma", "sum(x for x in [1], 0)\n");
+    expect_error("generator argument second", "print(1, x for x in [1])\n");
     expect_output("list and range comprehensions", R"(print([x * x for x in [3, 1, 2]])
 print([x + 1 for x in range(4)])
 print([x for x in range(5, 0, -2)])

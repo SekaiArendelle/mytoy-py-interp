@@ -174,8 +174,11 @@ read-only as a syntax reference.
   `for` clauses: `[x + y for x in range(3) for y in range(x) if y > 0]`.
   Dictionary comprehensions such as `{k: v for k, v in pairs if v}` evaluate the
   key before the value. Comprehension targets do not leak into the enclosing scope.
+- Lazy generator expressions, including `(x*x for x in xs if x)`, `sum(x for x in xs)`,
+  nested clauses and starred heads (`(*row for row in rows)`). The outer iterator
+  is created immediately; filters, inner iterables and results run on demand.
 - Assignment expressions (`:=`) in conditions, parenthesized expressions, displays,
-  simple subscripts, and eager comprehensions. Comprehension bindings write to
+  simple subscripts, and comprehensions (including generator expressions). Comprehension bindings write to
   the enclosing non-comprehension scope.
 - Python 3.15 PEP 798 starred list comprehensions (`[*xs for xs in groups]`)
   and dictionary unpacking comprehensions (`{**d for d in mappings}`),
@@ -234,7 +237,7 @@ read-only as a syntax reference.
   per complete input row, lazily and from left to right. As with `zip`, unequal
   lengths are errors only in strict mode. Range materialization checks count
   input rows before invoking callbacks. Sequence, set and dictionary constructors
-  and starred list comprehensions also cap each filter, map, zip or callable iterator
+  and starred list comprehensions also cap each generator expression, filter, map, zip or callable iterator
   expansion at one million actual rows, even if callbacks grow the inputs.
 - `zip(*iterables, strict=False)` produces tuples lazily, advancing inputs from left
   to right until the shortest ends. A truthy keyword-only `strict` reports unequal
@@ -272,7 +275,7 @@ full Unicode identifier validation or normalization.
 
 Keyword support varies by built-in; see the signatures above, including `sum`, `min`, `max`, `sorted` and `print`
 (`sep`, `end`, `flush` and `file=None` only).
-Import execution, classes, exceptions, generators, async syntax and pattern matching are not supported yet. `del` does
+Import execution, classes, exceptions, generator functions (`yield`), async syntax and pattern matching are not supported yet. `del` does
 not support attributes. The lexer
 keeps each f-string or t-string as one token, including same-quote strings and
 multiline replacement fields. `--check` does not validate the expressions
