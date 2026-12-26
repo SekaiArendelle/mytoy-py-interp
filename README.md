@@ -208,6 +208,9 @@ read-only as a syntax reference.
   or `0x` prefix. A negative sign precedes the prefix.
 - `abs(number)` accepts integers, booleans (returning 0 or 1), and floats.
   The absolute value of the minimum signed 64-bit integer raises an overflow error.
+- `sum(iterable, /, start=0)` streams values in order with checked 64-bit integer
+  addition and compensated floating-point summation. A list or tuple start permits
+  concatenation without modifying the start object. String starts are rejected.
 - `min(iterable, /, *, key=None)` also accepts a keyword-only `default` for empty
   inputs. `min(a, b, *args, key=None)` compares positional arguments instead.
   `max()` accepts the same arguments and selects the largest item instead.
@@ -233,7 +236,7 @@ Floating-point behavior and other runtime details are not a promise
 of CPython compatibility. Unicode identifier recognition is approximate, not
 full Unicode identifier validation or normalization.
 
-Keyword support varies by built-in; see the signatures above, including `min`, `max`, `sorted` and `print`
+Keyword support varies by built-in; see the signatures above, including `sum`, `min`, `max`, `sorted` and `print`
 (`sep`, `end`, `flush` and `file=None` only).
 Import execution, classes, exceptions, generators, async syntax and pattern matching are not supported yet. `del` does
 not support attributes. The lexer

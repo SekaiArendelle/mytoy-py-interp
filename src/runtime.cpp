@@ -244,6 +244,7 @@ std::string display(Value const &value, bool repr) {
             if (*builtin == Builtin::ascii) return "<built-in function ascii>";
             if (*builtin == Builtin::maximum) return "<built-in function max>";
             if (*builtin == Builtin::minimum) return "<built-in function min>";
+            if (*builtin == Builtin::sum) return "<built-in function sum>";
             if (*builtin == Builtin::sorted) return "<built-in function sorted>";
             if (*builtin == Builtin::repr) return "<built-in function repr>";
             if (*builtin == Builtin::print) return "<built-in function print>";
@@ -2195,6 +2196,7 @@ Value Interpreter::lookup(Token const &token) {
   if (token.text == "ascii") return Value(Builtin::ascii);
   if (token.text == "max") return Value(Builtin::maximum);
   if (token.text == "min") return Value(Builtin::minimum);
+  if (token.text == "sum") return Value(Builtin::sum);
   if (token.text == "sorted") return Value(Builtin::sorted);
   if (token.text == "repr")
     return Value(Builtin::repr);
@@ -3040,6 +3042,50 @@ Value Interpreter::invoke(Value const &callee, std::vector<Value> args, Keywords
       Value result(std::make_shared<Dictionary>());
       apply_entries(result, args, keywords, token);
       return result;
+    }
+    if (*builtin == Builtin::sum) {
+      if (args.empty() || args.size() > 2) fail(token, "sum expects one or two positional arguments");
+      Value const *start = args.size() == 2 ? &args[1] : nullptr;
+      for (auto const &[origin, name, value] : keywords) {
+        auto const &option = std::get<std::string>(name.data);
+        if (option != "start") fail(*origin, "sum got an unexpected keyword argument '" + option + "'");
+        if (start) fail(*origin, "sum got multiple values for argument 'start'");
+        start = &value;
+      }
+      Cursor cursor(std::move(args.front()), token);
+      if (start && std::holds_alternative<std::string>(start->data))
+        fail(token, "sum() can't sum strings; use ''.join(seq) instead");
+      Value total = start ? *start : Value(std::int64_t{0});
+      Value item;
+      double correction = 0.0;
+      bool compensate = !std::holds_alternative<bool>(total.data);
+      auto finish = [&] {
+        // Adding zero here would change the sign of a negative zero.
+        if (correction != 0.0 && std::isfinite(correction))
+          total = Value(std::get<double>(total.data) + correction);
+      };
+      while (cursor.next(item)) {
+        auto high = std::get_if<double>(&total.data);
+        if (compensate && high && (std::holds_alternative<double>(item.data) ||
+                                   std::holds_alternative<std::int64_t>(item.data))) {
+          // Neumaier compensation: recover the rounding loss using the larger addend.
+          double x = real(item, token);
+          double next = *high + x;
+          if (std::isfinite(next))
+            correction += std::abs(*high) >= std::abs(x) ? (*high - next) + x : (x - next) + *high;
+          total = Value(next);
+        } else {
+          // The first float is added to an integer subtotal by ordinary addition.
+          // A bool after a float ends the specialized loop, unlike an exact int.
+          if (compensate && high) {
+            finish();
+            compensate = false;
+          }
+          total = binary("+", total, item, token);
+        }
+      }
+      if (compensate) finish();
+      return total;
     }
     if (*builtin == Builtin::minimum || *builtin == Builtin::maximum) {
       bool const maximum = *builtin == Builtin::maximum;

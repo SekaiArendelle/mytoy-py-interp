@@ -48,6 +48,40 @@ void expect_error(std::string_view label, std::string_view source,
 } // namespace
 
 int main() {
+    expect_output("sum forms and iterable inputs", R"(f = sum
+print(f, callable(f), f is sum, f([]), f([True, False, True]), f((2, 3), 10))
+print(f(range(10), start=1000), f(range(5, -3, -2)), f({1, 3}), f({1: 5, 2: 6}))
+print(f(*[[1, 2]], **{'start': 5}), f({'a': 2, 'b': 4}.values()), f(range(1000001)))
+print(f([], False) is False, f([], start=None), f([], -0.0))
+)", "<built-in function sum> True True 0 2 15\n1045 8 4 3\n8 6 500000500000\nTrue None -0.0\n");
+    expect_output("sum floating precision, cancellation and special values", R"(print(sum([0.1] * 10) == 1.0, sum([1e16, 1.0, -1e16]), sum([1.0, 1e16, -1e16]))
+print(sum([0.5, 1]), sum([1, 0.5]), sum([1, 2], start=0.25))
+print(sum([-0.0]), sum([-0.0], -0.0), sum([1e308, 1e308]))
+inf = 1e308 * 2
+n = sum([inf, -inf])
+print(sum([inf, inf]) == inf, n != n)
+)", "True 1.0 1.0\n1.5 1.5 3.25\n0.0 -0.0 inf\nTrue True\n");
+    expect_output("sum numeric transitions", R"(print(sum([1, 1e16, -1e16]), sum([1e16, -1e16], start=1))
+print(sum([1e16, 1, -1e16]), sum([1e16, True, -1e16]), sum([1e16, 1, -1e16], False))
+print(sum([1e16, 1, -1e16, True]), sum([0.0, False, 1e16, 1, -1e16]))
+)", "0.0 0.0\n1.0 0.0 0.0\n2.0 0.0\n");
+    expect_output("sum uses non-mutating sequence addition", R"(a = [0]
+b = [1]
+r = sum([[b], [2]], start=a)
+print(a, r, r[1] is b, r is a, sum([], a) is a)
+print(sum([(1,), (2, 3)], ()))
+)", "[0] [0, [1], 2] True False True\n(1, 2, 3)\n");
+    expect_error("sum missing", "sum()\n", "positional");
+    expect_error("sum extra", "sum([], 1, 2)\n", "positional");
+    expect_error("sum positional only", "sum(iterable=[])\n", "positional");
+    expect_error("sum duplicate start", "sum([], 0, start=1)\n", "multiple values");
+    expect_error("sum bad keyword", "sum([], bad=1)\n", "unexpected keyword");
+    expect_error("sum noniterable", "sum(1)\n", "not iterable");
+    expect_error("sum string start", "sum([], '')\n", "can't sum strings");
+    expect_error("sum strings", "sum(['x'])\n", "invalid operands");
+    expect_error("sum incompatible item", "sum([0.1, 'x'])\n", "invalid operands");
+    expect_error("sum overflow", "sum([9223372036854775807, 1, -1])\n", "integer overflow");
+    expect_error("sum underflow", "sum([-1], start=-9223372036854775808)\n", "integer overflow");
     expect_output("max forms, first tie and defaults", R"(f = max
 print(f, f is max, f is min, callable(f), f(3, 5.0, 4), f('abc'), f({3, 2}))
 a = [1, 2]
