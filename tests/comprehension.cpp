@@ -102,6 +102,30 @@ print(list((*[x] if x else [] for x in range(3))))
     expect_error("generator cycle through expanded cursor", "a = [1]\ng = (*a for x in [0])\nnext(g)\na.append(g.__next__)\n", "cyclic lists");
     expect_error("generator cycle through captured target", "a = []\ng = [(x for i in [0]) for x in [a]][0]\na.append(g)\n", "cyclic lists");
     expect_output("generator nested ownership release", "g = None\nfor i in range(3000): g = (x for x in [g])\ng = None\nprint(g)\n", "None\n");
+    expect_output("generator send shares progress", R"(g = (x for x in range(8) if x % 2)
+push = g.send
+print(push(None), next(g), push(42), g.send(g), list(g))
+g = (*row for row in [[1, 2], [], [3]])
+print(next(g), g.send('ignored'), g.send(False), list(g))
+)", "1 3 5 7 []\n1 2 3 []\n");
+    expect_output("saved send retains generator", R"(push = (x for x in range(3)).send
+print(list(map(push, [None, 0, False, 1])))
+)", "[0, 1, 2]\n");
+    expect_output("saved send stops after close without consuming input", R"(r = iter([1, 2])
+g = (x for x in r)
+push = g.send
+print(push(None), g.close(), list(map(push, [42])), next(r))
+)", "1 None [] 2\n");
+    expect_error("saved send after close", "g = (x for x in [1, 2])\npush = g.send\npush(None)\ng.close()\npush(42)\n", "StopIteration");
+    expect_error("generator send before start", "(x for x in []).send(False)\n", "just-started generator");
+    expect_error("generator send closed", "g = (x for x in [1])\ng.close()\ng.send(1)\n", "StopIteration");
+    expect_error("generator send exhausted", "g = (x for x in [])\nlist(g)\ng.send(None)\n", "StopIteration");
+    expect_error("generator send running", "g = (g.send(1) for x in [1])\nnext(g)\n", "already executing");
+    expect_error("generator send missing", "(x for x in []).send()\n", "one argument");
+    expect_error("generator send extra", "(x for x in []).send(None, None)\n", "one argument");
+    expect_error("generator send keyword", "(x for x in []).send(value=None)\n", "keyword");
+    expect_error("plain iterator send", "iter([]).send\n", "no attribute");
+    expect_error("generator send cycle", "a = []\na.append((x for x in a).send)\n", "cyclic lists");
     expect_output("generator close before start and after exhaustion", R"(r = iter([1, 2])
 g = (missing for x in r)
 print(g.close(), g.close(), next(g, 'done'), next(r))

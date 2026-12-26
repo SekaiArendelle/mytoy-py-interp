@@ -113,7 +113,8 @@ struct Generator {
   Node expression;
   std::vector<Iterator> cursors;
   Iterator expanded;
-  bool running = false;
+  enum class Phase { created, running, suspended };
+  Phase phase = Phase::created;
 };
 struct Environment : std::enable_shared_from_this<Environment> {
   std::unique_ptr<Generator> suspended;

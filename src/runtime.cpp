@@ -1345,7 +1345,7 @@ Value attribute(Value receiver, Token const &token) {
     return Value(std::make_shared<BoundMethod const>(Value(Builtin::dict), name));
   }
   auto iterator = std::get_if<Iterator>(&receiver.data);
-  if ((name == "close" && iterator && (*iterator)->is_generator) ||
+  if (((name == "close" || name == "send") && iterator && (*iterator)->is_generator) ||
       (name == "__reversed__" && has_reverse_method(receiver)) ||
       (name == "__iter__" && (iteration_items(receiver) || std::holds_alternative<View>(receiver.data) ||
                               std::holds_alternative<Range>(receiver.data) ||
@@ -1965,10 +1965,19 @@ void finish_generator(IteratorState &state) {
 
 Value call_method(BoundMethod const &method, std::vector<Value> &args, Token const &token) {
   auto const &receiver = method.receiver;
+  if (method.name == "send") {
+    if (args.size() != 1) fail(token, "send expects one argument");
+    auto const &frame = std::get<Iterator>(receiver.data)->generator;
+    if (frame && frame->suspended->phase == Generator::Phase::created &&
+        !std::holds_alternative<std::monostate>(args.front().data))
+      fail(token, "can't send non-None value to a just-started generator");
+    // Generator expressions discard the value received at each yield point.
+    return next_item(receiver, token);
+  }
   if (method.name == "close") {
     if (!args.empty()) fail(token, "close expects no arguments");
     auto &state = *std::get<Iterator>(receiver.data);
-    if (state.generator && state.generator->suspended->running) fail(token, "generator already executing");
+    if (state.generator && state.generator->suspended->phase == Generator::Phase::running) fail(token, "generator already executing");
     finish_generator(state);
     return Value{};
   }
@@ -3042,7 +3051,7 @@ Interpreter::~Interpreter() {
 bool Interpreter::resume(Environment &frame, Value &value, Token const &origin) {
   if (!frame.suspended) return false;
   auto &gen = *frame.suspended;
-  if (gen.running) fail(origin, "generator already executing");
+  if (gen.phase == Generator::Phase::running) fail(origin, "generator already executing");
   if (callback_depth_ >= 16) fail(origin, "maximum iterator callback recursion depth exceeded");
   struct Guard {
     Interpreter &self;
@@ -3051,7 +3060,7 @@ bool Interpreter::resume(Environment &frame, Value &value, Token const &origin) 
   } guard{*this, scope_};
   scope_ = &frame;
   ++callback_depth_;
-  gen.running = true;
+  gen.phase = Generator::Phase::running;
   try {
     auto const &head = gen.expression.children.front();
     for (;;) {
@@ -3066,7 +3075,7 @@ bool Interpreter::resume(Environment &frame, Value &value, Token const &origin) 
       }
       gen.expanded = std::get<Iterator>(iterator_for(eval(head.children[0]), head.token).data);
     }
-    gen.running = false;
+    gen.phase = Generator::Phase::suspended;
     return true;
   } catch (StopIteration const &) {
     fail(origin, "generator raised StopIteration");
