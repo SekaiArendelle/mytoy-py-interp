@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <iosfwd>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -38,7 +39,7 @@ using List = std::shared_ptr<std::vector<Value>>;
 using Tuple = std::shared_ptr<std::vector<Value> const>;
 enum class Builtin {
     print, len, range, list, tuple, dict, set, all, any, boolean, str, repr, absolute,
-    bin, oct, hex, callable, divmod, pow, chr, ord, maketrans, ascii, sorted, minimum, maximum, sum, iter, next, count
+    bin, oct, hex, callable, divmod, pow, chr, ord, maketrans, ascii, sorted, minimum, maximum, sum, iter, next, enumerate, count
 };
 struct Value {
     using Data =
@@ -65,9 +66,14 @@ struct IteratorState {
     std::uint64_t index = 0;
     std::size_t initial_size = 0;
     std::size_t initial_removals = 0;
+    std::optional<std::int64_t> counter;
+    bool counter_overflow = false;
 
     IteratorState(Value value, Token const &token);
     bool next(Value &value, Token const &origin);
+
+  private:
+    bool advance(Value &value, Token const &origin);
 };
 
 struct BoundMethod {
@@ -152,6 +158,7 @@ class Interpreter {
   SliceOperands eval_slice_operands(Node const &node);
   Value eval(Node const &node);
   Value invoke(Value const &callee, std::vector<Value> args, Keywords keywords, Token const &token);
+  Value invoke_native(Value const &callee, std::vector<Value> &args, Keywords &keywords, Token const &token);
   Value sort_list(Value const &receiver, Keywords const &keywords, Token const &token);
   Flow exec(Node const &node, bool in_loop = false);
 

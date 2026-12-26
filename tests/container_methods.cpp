@@ -48,6 +48,58 @@ void expect_error(std::string_view label, std::string_view source,
 } // namespace
 
 int main() {
+    expect_output("enumerate signatures and tuple identity", R"(f = enumerate
+print(f, callable(f), f is enumerate, list(f('a猫')))
+print(list(f(['x', 'y'], -2)), tuple(f(start=True, iterable='ab')))
+print(list(f(**{'iterable': range(2), 'start': 5})), list(f([])))
+a = []
+e = f([a, a])
+p = next(e)
+q = next(e)
+print(e, iter(e) is e, p, q, p is q, p[1] is a, next(e, None))
+)", "<class 'enumerate'> True True [(0, 'a'), (1, '猫')]\n[(-2, 'x'), (-1, 'y')] ((1, 'a'), (2, 'b'))\n[(5, 0), (6, 1)] []\n<enumerate object> True (0, []) (1, []) False True None\n");
+    expect_output("enumerate shares input but not counts", R"(i = iter('abcd')
+e = enumerate(i, start=10)
+f = enumerate(i)
+print(next(i), next(e), next(f), next(e), list(f), list(e))
+print(list(enumerate(enumerate('xy'), -1)))
+a = [20]
+e = enumerate(a)
+a.append(30)
+print([i + x for i, x in e])
+a.append(40)
+print(list(e), dict(enumerate('xy', 1)))
+)", "a (10, 'b') (0, 'c') (11, 'd') [] []\n[(-1, (0, 'x')), (0, (1, 'y'))]\n[20, 31]\n[] {1: 'x', 2: 'y'}\n");
+    expect_output("enumerate signed endpoints and lazy input", R"(hi = 9223372036854775807
+e = enumerate(range(hi), -9223372036854775808)
+print(next(e), next(e))
+print(list(enumerate('a', hi)), list(enumerate([], hi)))
+i = iter(range(1000002))
+e = enumerate(i)
+print(999999 in i, list(e))
+)", "(-9223372036854775808, 0) (-9223372036854775807, 1)\n[(9223372036854775807, 'a')] []\nTrue [(0, 1000000), (1, 1000001)]\n");
+    expect_output("enumerate depth boundary and nested range suffix", R"(e = [1]
+for x in range(128):
+    e = enumerate(e)
+print(next(e)[0], next(e, None))
+i = iter(range(1000002))
+e = enumerate(enumerate(i))
+print(999999 in i, dict(e))
+)", "0 None\nTrue {0: (0, 1000000), 1: (1, 1000001)}\n");
+    expect_error("enumerate dict bound", "dict(enumerate(range(1000001)))\n", "range too large");
+    expect_error("enumerate update bound", "d = {}\nd.update(enumerate(iter(range(1000001))))\n", "range too large");
+    expect_error("enumerate missing", "enumerate(start=0)\n", "requires an iterable");
+    expect_error("enumerate extra", "enumerate([], 0, 0)\n", "at most two");
+    expect_error("enumerate duplicate iterable", "enumerate([], iterable=[])\n", "multiple values");
+    expect_error("enumerate duplicate start", "enumerate([], 0, start=1)\n", "multiple values");
+    expect_error("enumerate unknown keyword", "enumerate([], bad=0)\n", "unexpected keyword");
+    expect_error("enumerate noniterable", "enumerate(4)\n", "not iterable");
+    expect_error("enumerate float start", "enumerate([], 1.0)\n", "expected an integer");
+    expect_error("enumerate overflow", "list(enumerate('ab', 9223372036854775807))\n", "index overflow");
+    expect_error("enumerate nested range bound", "list(enumerate(enumerate(iter(range(1000001)))))\n", "range too large");
+    expect_error("enumerate nested cycle", "a = []\na.append(enumerate(enumerate(iter(a))))\n", "cyclic lists");
+    expect_error("enumerate mutation", "d = {}\ne = enumerate(d.items())\nd[1] = 2\nnext(e, 0)\n", "changed size");
+    expect_error("enumerate depth", "e = []\nfor x in range(129):\n    e = enumerate(e)\n", "nesting too deep");
     expect_output("next advances aliases and preserves defaults", R"(f = next
 i = iter(range(2))
 a = []

@@ -244,6 +244,7 @@ std::string display(Value const &value, bool repr) {
             if (*builtin == Builtin::ascii) return "<built-in function ascii>";
             if (*builtin == Builtin::maximum) return "<built-in function max>";
             if (*builtin == Builtin::minimum) return "<built-in function min>";
+            if (*builtin == Builtin::enumerate) return "<class 'enumerate'>";
             if (*builtin == Builtin::next) return "<built-in function next>";
             if (*builtin == Builtin::iter) return "<built-in function iter>";
             if (*builtin == Builtin::sum) return "<built-in function sum>";
@@ -278,7 +279,8 @@ std::string display(Value const &value, bool repr) {
         }
         if (auto method = std::get_if<Method>(&value.data))
             return "<built-in method " + (*method)->name + ">";
-        if (std::holds_alternative<Iterator>(value.data)) return "<iterator>";
+        if (auto it = std::get_if<Iterator>(&value.data))
+            return (*it)->counter ? "<enumerate object>" : "<iterator>";
         return "<function>";
     }
 }
@@ -1194,8 +1196,9 @@ void reject_cycle(Value const &object, std::vector<Value> const &values, Token c
       // A saved method owns its receiver even after the original name is rebound.
       auto method = std::get_if<Method>(&item.data);
       auto const &owner = method ? (*method)->receiver : item;
-      auto it = std::get_if<Iterator>(&owner.data);
-      auto const &value = it ? (*it)->source : owner;
+      auto underlying = &owner;
+      while (auto it = std::get_if<Iterator>(&underlying->data)) underlying = &(*it)->source;
+      auto const &value = *underlying;
       if (auto nested = iteration_items(value)) {
         pending.push_back(nested);
         if (auto dict = std::get_if<Dict>(&value.data))
@@ -1326,11 +1329,13 @@ Value attribute(Value receiver, Token const &token) {
 
 // Count only the unconsumed suffix when a range is wrapped in an iterator.
 std::uint64_t remaining_range(Value const &value) {
-  if (auto range = std::get_if<Range>(&value.data)) return range->size();
-  if (auto it = std::get_if<Iterator>(&value.data)) {
-    if (auto range = std::get_if<Range>(&(*it)->source.data))
-      return range->size() - (*it)->index;
+  auto source = &value;
+  std::uint64_t consumed = 0;
+  while (auto it = std::get_if<Iterator>(&source->data)) {
+    consumed = (*it)->index;
+    source = &(*it)->source;
   }
+  if (auto range = std::get_if<Range>(&source->data)) return range->size() - consumed;
   return 0;
 }
 
@@ -2035,6 +2040,21 @@ IteratorState::IteratorState(Value value, Token const &token) : source(std::move
 }
 
 bool IteratorState::next(Value &value, Token const &origin) {
+    if (!advance(value, origin)) return false;
+    if (!counter) return true;
+    // INT64_MAX itself is valid; only a subsequent item needs a larger index.
+    if (counter_overflow) fail(origin, "enumerate index overflow");
+    auto pair = std::make_shared<std::vector<Value>>();
+    pair->reserve(2);
+    pair->emplace_back(*counter);
+    pair->push_back(std::move(value));
+    value = sequence_result(std::move(pair), true);
+    if (*counter == std::numeric_limits<std::int64_t>::max()) counter_overflow = true;
+    else ++*counter;
+    return true;
+}
+
+bool IteratorState::advance(Value &value, Token const &origin) {
     if (auto it = std::get_if<Iterator>(&source.data)) return (*it)->next(value, origin);
     // Discard the owner on the first failed advance. Later mutations cannot revive it.
     auto exhaust = [&] { source = Value{}; return false; };
@@ -2243,6 +2263,7 @@ Value Interpreter::lookup(Token const &token) {
   if (token.text == "ascii") return Value(Builtin::ascii);
   if (token.text == "max") return Value(Builtin::maximum);
   if (token.text == "min") return Value(Builtin::minimum);
+  if (token.text == "enumerate") return Value(Builtin::enumerate);
   if (token.text == "next") return Value(Builtin::next);
   if (token.text == "iter") return Value(Builtin::iter);
   if (token.text == "sum") return Value(Builtin::sum);
@@ -2633,6 +2654,9 @@ void Interpreter::update_dict(Value const &receiver, Value const &source, Token 
     merge_entries(*target, **mapping, token);
     return;
   }
+  if (auto it = std::get_if<Iterator>(&source.data);
+      it && (*it)->counter && remaining_range(source) > max_unpacked)
+    fail(token, "range too large for dictionary entries");
   Cursor rows(source, token);
   Value row;
   while (rows.next(row)) {
@@ -3019,6 +3043,12 @@ Value Interpreter::invoke(Value const &callee, std::vector<Value> args, Keywords
                           Token const &token) {
     if (auto function = std::get_if<std::shared_ptr<Function>>(&callee.data))
       return call(**function, args, keywords, token);
+    // Keep native dispatch temporaries off the recursive user-function path.
+    return invoke_native(callee, args, keywords, token);
+}
+
+Value Interpreter::invoke_native(Value const &callee, std::vector<Value> &args, Keywords &keywords,
+                                 Token const &token) {
     if (auto method = std::get_if<Method>(&callee.data)) {
       if ((*method)->name == "update" && std::holds_alternative<Dict>((*method)->receiver.data)) {
         apply_entries((*method)->receiver, args, keywords, token);
@@ -3094,6 +3124,28 @@ Value Interpreter::invoke(Value const &callee, std::vector<Value> args, Keywords
       Value result(std::make_shared<Dictionary>());
       apply_entries(result, args, keywords, token);
       return result;
+    }
+    if (*builtin == Builtin::enumerate) {
+      if (args.size() > 2) fail(token, "enumerate expects at most two arguments");
+      Value *source = args.empty() ? nullptr : &args[0];
+      Value *start = args.size() < 2 ? nullptr : &args[1];
+      for (auto &[origin, name, value] : keywords) {
+        auto const &option = std::get<std::string>(name.data);
+        if (option != "iterable" && option != "start")
+          fail(*origin, "enumerate got an unexpected keyword argument '" + option + "'");
+        auto &slot = option == "iterable" ? source : start;
+        if (slot) fail(*origin, "enumerate got multiple values for argument '" + option + "'");
+        slot = &value;
+      }
+      if (!source) fail(token, "enumerate requires an iterable argument");
+      auto first = start ? integer(*start, token) : 0;
+      // Each wrapper advances its source recursively and creates a nested tuple.
+      unsigned depth = 0;
+      for (auto p = source; auto it = std::get_if<Iterator>(&p->data); p = &(*it)->source)
+        if ((*it)->counter && ++depth >= 128) fail(token, "enumerate nesting too deep");
+      auto state = std::make_shared<IteratorState>(std::move(*source), token);
+      state->counter = first;
+      return Value(std::move(state));
     }
     if (*builtin == Builtin::sum) {
       if (args.empty() || args.size() > 2) fail(token, "sum expects one or two positional arguments");

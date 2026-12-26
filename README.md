@@ -212,6 +212,10 @@ read-only as a syntax reference.
   an exhausted iterator stays exhausted. Lists remain live until exhaustion;
   dictionary and set mutation checks apply. Iterators display as `<iterator>`.
   The callable/sentinel form is not supported yet.
+- `enumerate(iterable, start=0)` lazily yields `(index, item)` tuples. Both arguments
+  accept keywords. An existing input iterator shares progress with the wrapper.
+  Indices are signed 64-bit; overflow is reported only when another item requires
+  an unrepresentable index. Nesting is limited to 128 enumerate wrappers.
 - `next(iterator, /)` advances an iterator once. `next(iterator, default, /)`
   returns the default only on exhaustion. Without a default, exhaustion is a
   `StopIteration` runtime error, not yet a catchable exception.
