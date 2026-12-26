@@ -625,6 +625,22 @@ print(n.__trunc__() is n, n.__floor__() is n, n.__ceil__() is n)
 f = (-1.2).__floor__
 print(f(), (-9223372036854775808.0).__ceil__())
 )", "-1 -2 -1\n1 1 2\n0 0 0\n0 -1 0\n1 1 1\n0 0 0\nTrue True True\n-2 -9223372036854775808\n");
+    output(R"(n = 9007199254740993
+print(n.__int__() is n, n.__index__() is n, n.__float__() == 9007199254740992.0)
+print(True.__int__(), False.__float__(), True.__index__(), False.__index__())
+x = -0.0
+print(x.__float__() is x, x.__float__(), x.__int__(), hasattr(x, '__index__'))
+f = (-3.9).__int__
+print(f(), (3.9).__int__(), (-9223372036854775808.0).__int__())
+y = float('nan')
+print(y.__float__() is y)
+)", "True True True\n1 0.0 1 0\nTrue -0.0 0 False\n-3 3 -9223372036854775808\nTrue\n");
+    error("float('nan').__int__()", "NaN");
+    error("float('-inf').__int__()", "infinity");
+    error("(9223372036854775808.0).__int__()", "integer overflow");
+    error("(1.0).__index__()", "no attribute");
+    error("(1).__index__(2)", "no arguments");
+    error("True.__float__(x=1)", "keyword arguments");
     error("float('nan').__trunc__()", "NaN");
     error("float('-inf').__floor__()", "infinity");
     error("(9223372036854775808.0).__ceil__()", "integer overflow");

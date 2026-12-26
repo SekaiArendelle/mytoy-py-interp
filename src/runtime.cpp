@@ -1576,10 +1576,10 @@ std::optional<Value> Interpreter::lookup_attribute(Value receiver, Token const &
   bool set_method = name == "add" || name == "remove" || name == "discard" ||
                     name == "pop" || name == "clear" || name == "copy" ||
                     is_set_relation(name) || !set_operator(name).empty();
-  if (((name == "__round__" || name == "__trunc__" || name == "__floor__" || name == "__ceil__" ||
+  if (((name == "__int__" || name == "__float__" || name == "__round__" || name == "__trunc__" || name == "__floor__" || name == "__ceil__" ||
         name == "is_integer" || name == "conjugate" || name == "as_integer_ratio") && numeric(receiver)) ||
       (name == "hex" && std::holds_alternative<double>(receiver.data)) ||
-      ((name == "bit_length" || name == "bit_count") && integral(receiver)) ||
+      ((name == "__index__" || name == "bit_length" || name == "bit_count") && integral(receiver)) ||
       (string_method && std::holds_alternative<std::string>(receiver.data)) ||
       ((name == "count" || name == "index") &&
        (sequence_items(receiver) || std::holds_alternative<Range>(receiver.data))) ||
@@ -2437,7 +2437,10 @@ Value call_method(BoundMethod const &method, std::vector<Value> &args, Token con
       return round_number(receiver, args.empty() ? nullptr : &args.front(), token);
     }
     if (!args.empty()) fail(token, method.name + " expects no arguments");
-    if (method.name == "__trunc__" || method.name == "__floor__" || method.name == "__ceil__") {
+    if (method.name == "__float__") return integral(receiver) ? Value(real(receiver, token)) : receiver;
+    if (method.name == "__index__") return real_part(receiver);
+    if (method.name == "__int__" || method.name == "__trunc__" ||
+        method.name == "__floor__" || method.name == "__ceil__") {
       if (integral(receiver)) return real_part(receiver);
       auto x = std::get<double>(receiver.data);
       if (method.name == "__floor__") x = std::floor(x);
