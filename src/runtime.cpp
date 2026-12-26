@@ -1250,6 +1250,7 @@ void reject_cycle(Value const &object, std::vector<Value> const &values, Token c
     } else if (auto fn = std::get_if<std::shared_ptr<Function>>(&value.data)) {
       edges.push_back(&(*fn)->defaults);
       edges.push_back(&(*fn)->keyword_defaults);
+      edges.push_back(&(*fn)->module);
     }
   }
   // Every operation that can populate an empty list validates its incoming
@@ -1343,6 +1344,7 @@ Value attribute(Value receiver, Token const &token) {
     if (name == "__defaults__") return (*fn)->defaults;
     if (name == "__kwdefaults__") return (*fn)->keyword_defaults;
     if (name == "__doc__") return (*fn)->doc;
+    if (name == "__module__") return (*fn)->module;
   }
   auto builtin = std::get_if<Builtin>(&receiver.data);
   if (name == "maketrans" && (std::holds_alternative<std::string>(receiver.data) ||
@@ -4133,8 +4135,10 @@ Flow Interpreter::exec(Node const &node, bool in_loop) {
     auto lexical = std::make_shared<std::string const>(std::move(qualified));
     auto positional = defaults ? sequence_result(std::move(defaults), true) : Value{};
     auto named = keyword_defaults ? Value(std::move(keyword_defaults)) : Value{};
-    auto function = std::make_shared<Function>(Function{node, scope_, std::move(positional),
-                                                        std::move(named), {}, std::move(lexical)});
+    auto module = globals_.values.find("__name__");
+    auto function = std::make_shared<Function>(Function{
+        node, scope_, std::move(positional), std::move(named), {},
+        module == globals_.values.end() ? Value{} : module->second, std::move(lexical)});
     auto &body = function->definition.children.at(2).children;
     if (!body.empty() && parser_detail::is_docstring(body.front())) {
       function->doc = function_docstring(body.front().children.front().token);

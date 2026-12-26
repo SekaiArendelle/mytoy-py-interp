@@ -152,6 +152,31 @@ def binary(): b'bytes'
 def formatted(): f'text'
 print(lower.__doc__, upper.__doc__, binary.__doc__, formatted.__doc__)
 )", "one two None None\n");
+    expect_output("function module captures the global name at definition", R"(def outer(__name__):
+    def inner(): pass
+    return inner
+if __name__ == '__main__':
+    print(outer.__module__, outer.__module__ is __name__)
+__name__ = 'package.example'
+f = outer('local')
+del __name__
+g = outer('local')
+print(outer.__module__, f.__module__, g.__module__)
+)", "__main__ True\n__main__ package.example None\n");
+    expect_output("function captures module before rebinding its name", R"(def __name__(): pass
+print(__name__.__module__)
+)", "__main__\n");
+    expect_output("function module follows default evaluation and shares objects", R"(def rename():
+    global __name__
+    __name__ = []
+def f(x=rename()): pass
+alias = __name__
+__name__ = 'later'
+alias.append(42)
+print(f.__module__ is alias, f.__module__)
+)", "True [42]\n");
+    expect_error("function in its own module list",
+                 "__name__ = []\ndef f(): pass\n__name__.append(f)\n", "cyclic lists");
     expect_output("recursive positional function", R"(def factorial(n):
     if n <= 1:
         return 1

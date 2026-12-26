@@ -143,6 +143,7 @@ struct Function {
   Value defaults; // None or a persistent tuple, including its Python identity.
   Value keyword_defaults; // None or the live __kwdefaults__ dictionary.
   Value doc;
+  Value module; // Global __name__ at definition time, not necessarily a string.
   std::shared_ptr<std::string const> lexical_name;
 };
 
@@ -206,7 +207,9 @@ class Interpreter {
   Flow exec(Node const &node, bool in_loop = false);
 
 public:
-  explicit Interpreter(std::ostream &out) : out_(out) {}
+  explicit Interpreter(std::ostream &out) : out_(out) {
+    globals_.values.emplace("__name__", Value(std::string("__main__")));
+  }
   ~Interpreter();
   void execute(Node const &root) { exec(root); }
 };

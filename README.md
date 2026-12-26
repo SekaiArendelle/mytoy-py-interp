@@ -204,6 +204,8 @@ read-only as a syntax reference.
   entries affects subsequent calls, but explicit arguments take precedence.
   `__doc__` is the first statement's string literal with tabs expanded and
   common indentation removed, or `None` if there is no docstring.
+  A function's `__module__` captures the global `__name__` at definition time
+  (initially `"__main__"`), or `None` if the global has been deleted.
   Functions accept positional and explicit keyword arguments.
   Calls can unpack iterables into positional arguments, e.g. `print(*xs, *range(3))`.
   Calls also unpack dictionaries into keyword arguments, e.g. `scale(3, **options)`.
