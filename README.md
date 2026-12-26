@@ -252,6 +252,9 @@ read-only as a syntax reference.
   zero) and strings with optional signs, underscores and Unicode decimal digits.
   Strings support `base=0` (prefix detection) or bases 2 through 36. Results must
   fit in a signed 64-bit integer.
+- `float()` returns 0.0. `float(x)` accepts integers, booleans, floats and decimal
+  strings, including exponents, Unicode decimal digits, underscores, signed
+  infinities and NaNs.
 - `abs(number)` accepts integers, booleans (returning 0 or 1), and floats.
   The absolute value of the minimum signed 64-bit integer raises an overflow error.
 - Supported containers, dictionary views and iterators expose `__iter__()`.

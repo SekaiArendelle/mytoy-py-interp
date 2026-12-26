@@ -275,6 +275,7 @@ std::string display(Value const &value, bool repr) {
             if (*builtin == Builtin::repr) return "<built-in function repr>";
             if (*builtin == Builtin::print) return "<built-in function print>";
             if (*builtin == Builtin::str) return "<class 'str'>";
+            if (*builtin == Builtin::float_type) return "<class 'float'>";
             if (*builtin == Builtin::integer_type) return "<class 'int'>";
             if (*builtin == Builtin::boolean) return "<class 'bool'>";
             if (*builtin == Builtin::all) return "<built-in function all>";
@@ -1723,6 +1724,35 @@ std::string_view trim_numeric(std::string_view text) {
   return text.substr(first, text.find_last_not_of(spaces) - first + 1);
 }
 
+Value parse_float(std::string_view input, Token const &token) {
+  auto normalized = numeric_text(input, token);
+  auto text = trim_numeric(normalized);
+  bool negative = text.starts_with('-');
+  if (negative || text.starts_with('+')) text.remove_prefix(1);
+  std::string clean;
+  auto digit = [](char c) { return c >= '0' && c <= '9'; };
+  for (std::size_t i = 0; i < text.size(); ++i) {
+    char c = text[i];
+    if (c == '_') {
+      if (!i || i + 1 == text.size() || !digit(text[i - 1]) || !digit(text[i + 1]))
+        fail(token, "could not convert string to float");
+    } else clean += c >= 'A' && c <= 'Z' ? static_cast<char>(c + ('a' - 'A')) : c;
+  }
+  double value{};
+  if (clean == "inf" || clean == "infinity") value = std::numeric_limits<double>::infinity();
+  else if (clean == "nan") value = std::numeric_limits<double>::quiet_NaN();
+  else {
+    // from_chars also accepts nan(payload) and a leading minus: neither is valid here.
+    if (clean.empty() || (!digit(clean.front()) && clean.front() != '.'))
+      fail(token, "could not convert string to float");
+    auto parsed = std::from_chars(clean.data(), clean.data() + clean.size(), value);
+    if (parsed.ptr != clean.data() + clean.size() || parsed.ec == std::errc::invalid_argument)
+      fail(token, "could not convert string to float");
+    if (parsed.ec == std::errc::result_out_of_range) value = decimal_range_limit(clean);
+  }
+  return Value(negative ? -value : value);
+}
+
 Value parse_integer(std::string_view input, int base, Token const &token) {
   auto normalized = numeric_text(input, token);
   auto text = trim_numeric(normalized);
@@ -2863,6 +2893,7 @@ Value Interpreter::lookup(Token const &token) {
     return Value(Builtin::repr);
   if (token.text == "str")
     return Value(Builtin::str);
+  if (token.text == "float") return Value(Builtin::float_type);
   if (token.text == "int") return Value(Builtin::integer_type);
   if (token.text == "bool")
     return Value(Builtin::boolean);
@@ -4044,6 +4075,16 @@ Value Interpreter::invoke_native(Value const &callee, std::vector<Value> &args, 
       if (mod && !std::holds_alternative<std::monostate>(mod->data))
         fail(token, "pow only supports mod=None");
       return binary("**", *base, *exp, token);
+    }
+    if (*builtin == Builtin::float_type) {
+      if (!keywords.empty()) fail(token, "float() takes no keyword arguments");
+      if (args.size() > 1) fail(token, "float() takes at most one argument");
+      if (args.empty()) return Value(0.0);
+      auto const &arg = args.front();
+      if (std::holds_alternative<double>(arg.data)) return arg;
+      if (integral(arg)) return Value(real(arg, token));
+      if (auto text = std::get_if<std::string>(&arg.data)) return parse_float(*text, token);
+      fail(token, "float() argument must be a string or a real number");
     }
     if (*builtin == Builtin::integer_type) {
       if (args.size() > 2) fail(token, "int() takes at most two arguments");

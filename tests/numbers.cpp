@@ -42,6 +42,14 @@ void overflow(std::string_view source) {
 } // namespace
 
 int main() {
+    output("float conversion", R"(x = 1.25
+print(float, float(), float(True), float(-5), float(x) is x)
+print(float('　+१_２.٣e-0_1　'), float('-.5'), float('1.E2'))
+print(float('Inf'), float('-iNfINitY'), float('+NaN'))
+print(float('-1e9999'), float('-1e-9999'), float('-0'))
+def f(x: float) -> float: return x
+print(f.__annotations__['x'] is float)
+)", "<class 'float'> 0.0 1.0 -5.0 True\n1.23 -0.5 100.0\ninf -inf nan\n-inf -0.0 -0.0\nTrue\n");
     output("prefixes and non-BMP decimal digits", R"(print(int('0x0', 0), int('0b0', 0), int('0o_0', 0))
 print(int(chr(0x1e5f1)), int(chr(0x1e5fa)), int(chr(0x1e950)))
 )", "0 0 0\n0 9 0\n");
@@ -58,7 +66,10 @@ print(f.__annotations__['n'] is int, f.__annotations__['return'] is int)
     for (auto source : {"int('')", "int('1.2')", "int('01', 0)", "int('1__2')", "int('_1')", "int('1_')",
                         "int('0x__1', 0)", "int('0x', 16)", "int('0b2', 0)", "int('1', 1)", "int('1', 37)",
                         "int('1', 2.0)", "int('1', 2, base=2)", "int(1, 2)", "int(x=1)", "int(base=0)",
-                        "int(None)", "int([])", "int('+-2')", "int('0x-1', 16)", "int('1 2')", "int('²')", "int(chr(0x1e5f0))"}) {
+                        "int(None)", "int([])", "int('+-2')", "int('0x-1', 16)", "int('1 2')", "int('²')", "int(chr(0x1e5f0))",
+                        "float(None)", "float(x=1)", "float(1, 2)", "float('')", "float('1e')", "float('1e_2')",
+                        "float('1_.0')", "float('1._2')", "float('_1')", "float('1_')", "float('1__2')",
+                        "float('+-1')", "float('nan(1)')", "float('0x10')", "float('1 2')", "int(float('nan'))"}) {
         std::ostringstream out;
         try {
             mytoy::run(source, out);

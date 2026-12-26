@@ -38,7 +38,7 @@ using View = std::shared_ptr<DictionaryView const>;
 using List = std::shared_ptr<std::vector<Value>>;
 using Tuple = std::shared_ptr<std::vector<Value> const>;
 enum class Builtin {
-    print, len, range, list, tuple, dict, set, all, any, boolean, integer_type, str, repr, absolute,
+    print, len, range, list, tuple, dict, set, all, any, boolean, integer_type, float_type, str, repr, absolute,
     bin, oct, hex, callable, divmod, pow, chr, ord, maketrans, ascii,
     getattr, hasattr, setattr, delattr, sorted, minimum, maximum, sum, iter, next, enumerate, zip, reversed, map, filter, count
 };
