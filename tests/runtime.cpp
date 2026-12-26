@@ -595,6 +595,8 @@ print(check, check(*[check]) is True, check(callable) is False)
            "-0x1.8000000000000p+0 0x1.999999999999ap-4 0x0.0p+0 -0x0.0p+0\n"
            "0x0.0000000000001p-1022 0x1.0000000000000p-1022 0x1.fffffffffffffp+1023\n"
            "inf -inf nan False\n");
+    output("print((2.225073858507201e-308).hex(), (-5e-324).hex(), hasattr(True, 'hex'))\n",
+           "0x0.fffffffffffffp-1022 -0x0.0000000000001p-1022 False\n");
     output(R"(h = (1.0).fromhex
 print(h('  -0X.8P+2 '), float.fromhex('1e2'), h('f.'), h('+Inf'), h('-INFINITY'), h('NaN'))
 print(h('-1p-999999999999999999999'), h('0p999999999999999999999'), h('1p-1075'))
