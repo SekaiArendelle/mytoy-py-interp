@@ -48,6 +48,42 @@ void expect_error(std::string_view label, std::string_view source,
 } // namespace
 
 int main() {
+    expect_output("iteration protocol bound methods", R"(a = [1, 2]
+make = a.__iter__
+i = make()
+pull = i.__next__
+print(callable(make), callable(pull), i.__iter__() is i, i is make())
+print(pull(), next(i), next(make()))
+a.append(3)
+i = None
+a = None
+print(pull(), list(make()), list(iter(pull, 0)))
+)", "True True True False\n1 2 1\n3 [1, 2, 3] []\n");
+    expect_output("protocol supported iterables", R"(d = {'a': 1}
+for a in ['猫', (1,), range(1), {1}, d, d.keys(), d.items(), d.values()]:
+    print(list(a.__iter__()) == list(a))
+for i in [enumerate('a'), zip('a'), map(len, ['a']), filter(None, 'a'), reversed('a'), iter([0, 1].pop, 0)]:
+    print(i.__iter__() is i, i.__next__(), next(i, None))
+)", "True\nTrue\nTrue\nTrue\nTrue\nTrue\nTrue\nTrue\nTrue (0, 'a') None\nTrue ('a',) None\nTrue 1 None\nTrue a None\nTrue a None\nTrue 1 None\n");
+    expect_output("bound next sentinel", "i = iter([1, 0, 2])\nprint(list(iter(i.__next__, 0)), i.__next__())\n", "[1] 2\n");
+    expect_output("protocol saved method exhaustion and keys", R"(a = []
+i = iter(a)
+pull = i.__next__
+print(list(iter(pull, None)))
+a.append(1)
+print(list(iter(pull, None)), next(i, 'done'))
+d = {pull: 1, i.__iter__: 2}
+print(d[i.__next__], d[i.__iter__], pull == iter(a).__next__)
+)", "[]\n[] done\n1 2 False\n");
+    expect_error("protocol exhaustion", "iter([]).__next__()\n", "StopIteration");
+    expect_error("protocol mutation", "d = {}\nf = iter(d).__next__\nd[0] = 1\nf()\n", "changed size");
+    expect_error("protocol next default forbidden", "iter([]).__next__(0)\n", "expects no arguments");
+    expect_error("protocol iter args", "[].__iter__(1)\n", "expects no arguments");
+    expect_error("protocol next keywords", "iter([]).__next__(default=0)\n", "keyword");
+    expect_error("protocol noniterator", "[].__next__\n", "no attribute");
+    expect_error("protocol noniterable", "None.__iter__\n", "no attribute");
+    expect_error("protocol iter cycle", "a = []\na.append(a.__iter__)\n", "cyclic lists");
+    expect_error("protocol next cycle", "a = []\na.append(iter(a).__next__)\n", "cyclic lists");
     expect_output("filter identity and truth", R"(a = [2]
 f = filter(None, [0, False, '', [], (), {}, None, a, 3, 'ok'])
 print(filter, callable(filter), f, iter(f) is f, next(f) is a)

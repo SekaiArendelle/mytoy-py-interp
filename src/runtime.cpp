@@ -1321,6 +1321,11 @@ Value attribute(Value receiver, Token const &token) {
     // This class method never retains the instance used to access it.
     return Value(std::make_shared<BoundMethod const>(Value(Builtin::dict), name));
   }
+  if ((name == "__iter__" && (iteration_items(receiver) || std::holds_alternative<View>(receiver.data) ||
+                              std::holds_alternative<Range>(receiver.data) ||
+                              std::holds_alternative<std::string>(receiver.data))) ||
+      ((name == "__iter__" || name == "__next__") && std::holds_alternative<Iterator>(receiver.data)))
+    return Value(std::make_shared<BoundMethod const>(std::move(receiver), name));
   bool string_method = is_string_search(name) ||
                        name == "removeprefix" || name == "removesuffix" ||
                        name == "partition" || name == "rpartition" || name == "isascii" || name == "isspace" ||
@@ -1902,8 +1907,26 @@ Value search_string(std::string const &text, std::string const &name,
   return Value(matches(args[0]));
 }
 
+Value iterator_for(Value source, Token const &token) {
+  if (std::holds_alternative<Iterator>(source.data)) return source;
+  return Value(std::make_shared<IteratorState>(std::move(source), token));
+}
+
+Value next_item(Value const &source, Token const &token, Value const *fallback = nullptr) {
+  auto it = std::get_if<Iterator>(&source.data);
+  if (!it) fail(token, "value is not an iterator");
+  Value item;
+  if ((*it)->next(item, token)) return item;
+  if (fallback) return *fallback;
+  throw StopIteration(diagnostic(token, "StopIteration"));
+}
+
 Value call_method(BoundMethod const &method, std::vector<Value> &args, Token const &token) {
   auto const &receiver = method.receiver;
+  if (method.name == "__iter__" || method.name == "__next__") {
+    if (!args.empty()) fail(token, method.name + " expects no arguments");
+    return method.name == "__iter__" ? iterator_for(receiver, token) : next_item(receiver, token);
+  }
   if (auto text = std::get_if<std::string>(&receiver.data)) {
     if (method.name == "translate") {
       if (args.size() != 1) fail(token, "translate expects one argument");
@@ -3558,12 +3581,7 @@ Value Interpreter::invoke_native(Value const &callee, std::vector<Value> &args, 
       fail(token, "keyword arguments are not supported for this built-in");
     if (*builtin == Builtin::next) {
       if (args.empty() || args.size() > 2) fail(token, "next expects one or two arguments");
-      auto it = std::get_if<Iterator>(&args[0].data);
-      if (!it) fail(token, "value is not an iterator");
-      Value item;
-      if ((*it)->next(item, token)) return item;
-      if (args.size() == 2) return args[1];
-      throw StopIteration(diagnostic(token, "StopIteration"));
+      return next_item(args[0], token, args.size() == 2 ? &args[1] : nullptr);
     }
     if (*builtin == Builtin::reversed) {
       if (args.size() != 1) fail(token, "reversed expects one argument");
@@ -3586,8 +3604,7 @@ Value Interpreter::invoke_native(Value const &callee, std::vector<Value> &args, 
         return Value(std::move(state));
       }
       if (args.size() != 1) fail(token, "iter expects one or two arguments");
-      if (std::holds_alternative<Iterator>(args[0].data)) return args[0];
-      return Value(std::make_shared<IteratorState>(std::move(args[0]), token));
+      return iterator_for(std::move(args[0]), token);
     }
     if (*builtin == Builtin::divmod) {
       if (args.size() != 2)

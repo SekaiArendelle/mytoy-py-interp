@@ -208,6 +208,9 @@ read-only as a syntax reference.
   or `0x` prefix. A negative sign precedes the prefix.
 - `abs(number)` accepts integers, booleans (returning 0 or 1), and floats.
   The absolute value of the minimum signed 64-bit integer raises an overflow error.
+- Supported containers, dictionary views and iterators expose `__iter__()`.
+  Iterators return themselves and also expose `__next__()`, which advances
+  the same cursor as `next(i)` and takes no default argument.
 - `iter(iterable, /)` returns a single-pass iterator. Aliases share progress, and
   an exhausted iterator stays exhausted. Lists remain live until exhaustion;
   dictionary and set mutation checks apply. Iterators display as `<iterator>`.
