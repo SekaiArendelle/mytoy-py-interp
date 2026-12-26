@@ -242,6 +242,7 @@ std::string display(Value const &value, bool repr) {
             if (*builtin == Builtin::maketrans) return "<built-in function maketrans>";
             if (*builtin == Builtin::absolute) return "<built-in function abs>";
             if (*builtin == Builtin::ascii) return "<built-in function ascii>";
+            if (*builtin == Builtin::maximum) return "<built-in function max>";
             if (*builtin == Builtin::minimum) return "<built-in function min>";
             if (*builtin == Builtin::sorted) return "<built-in function sorted>";
             if (*builtin == Builtin::repr) return "<built-in function repr>";
@@ -2192,6 +2193,7 @@ Value Interpreter::lookup(Token const &token) {
   if (token.text == "abs")
     return Value(Builtin::absolute);
   if (token.text == "ascii") return Value(Builtin::ascii);
+  if (token.text == "max") return Value(Builtin::maximum);
   if (token.text == "min") return Value(Builtin::minimum);
   if (token.text == "sorted") return Value(Builtin::sorted);
   if (token.text == "repr")
@@ -3039,29 +3041,34 @@ Value Interpreter::invoke(Value const &callee, std::vector<Value> args, Keywords
       apply_entries(result, args, keywords, token);
       return result;
     }
-    if (*builtin == Builtin::minimum) {
-      if (args.empty()) fail(token, "min expected at least 1 argument, got 0");
+    if (*builtin == Builtin::minimum || *builtin == Builtin::maximum) {
+      bool const maximum = *builtin == Builtin::maximum;
+      std::string const function = maximum ? "max" : "min";
+      if (args.empty()) fail(token, function + " expected at least 1 argument, got 0");
       Value const *key = nullptr, *fallback = nullptr;
       for (auto const &[origin, name, value] : keywords) {
         auto const &option = std::get<std::string>(name.data);
         if (option == "key") {
           if (!std::holds_alternative<std::monostate>(value.data)) key = &value;
         } else if (option == "default") fallback = &value;
-        else fail(*origin, "min got an unexpected keyword argument '" + option + "'");
+        else fail(*origin, function + " got an unexpected keyword argument '" + option + "'");
       }
-      if (args.size() > 1 && fallback) fail(token, "min cannot use default with multiple arguments");
+      if (args.size() > 1 && fallback) fail(token, function + " cannot use default with multiple arguments");
       std::optional<Value> best;
       Value best_key;
       auto consider = [&](Value const &item) {
         auto score = key ? invoke(*key, {item}, {}, token) : item;
-        if (!best || comparison("<", score, best_key, token)) {
+        if (!best || comparison(maximum ? ">" : "<", score, best_key, token)) {
           best = item;
           best_key = std::move(score);
         }
       };
       if (args.size() == 1) {
         auto range = std::get_if<Range>(&args.front().data);
-        if (!key && range && range->size()) return Value(*range->at(range->step > 0 ? 0 : -1));
+        if (!key && range && range->size()) {
+          bool const take_last = maximum == (range->step > 0);
+          return Value(*range->at(take_last ? -1 : 0));
+        }
         Cursor cursor(std::move(args.front()), token);
         Value item;
         while (cursor.next(item)) consider(item);
@@ -3070,7 +3077,7 @@ Value Interpreter::invoke(Value const &callee, std::vector<Value> args, Keywords
       }
       if (best) return *best;
       if (fallback) return *fallback;
-      fail(token, "min() iterable argument is empty");
+      fail(token, function + "() iterable argument is empty");
     }
     if (*builtin == Builtin::sorted) {
       if (args.size() != 1) fail(token, "sorted expects exactly one positional argument");

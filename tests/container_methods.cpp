@@ -48,6 +48,41 @@ void expect_error(std::string_view label, std::string_view source,
 } // namespace
 
 int main() {
+    expect_output("max forms, first tie and defaults", R"(f = max
+print(f, f is max, f is min, callable(f), f(3, 5.0, 4), f('abc'), f({3, 2}))
+a = [1, 2]
+b = [3, 4]
+print(f(a, b, key=len) is a, f([a, b], key=len) is a, f(True, 1))
+print(f([], default=a, key=0) is a, f((), default=None), f(*[3, 4], **{'key': None}))
+d = {'a': 3, 'b': 1}
+print(f(d), f(d.values()), f(d, key=d.get), f([None], default=1))
+)", "<built-in function max> True False True 5.0 c 3\nTrue True True\nTrue None 4\nb 3 a None\n");
+    expect_output("max range endpoints and key order", R"(lo = -9223372036854775808
+hi = 9223372036854775807
+print(max(range(lo, hi)), max(range(hi, lo, -1)), max(range(lo, hi, hi)), max(range(0), default=0))
+seen = []
+def score(x):
+    seen.append(x)
+    return -abs(x)
+print(max(range(3, -4, -2), key=score), seen)
+)", "9223372036854775806 9223372036854775807 9223372036854775806 0\n1 [3, 1, -1, -3]\n");
+    expect_output("max keeps first incomparable set and visits appended items", R"(first = {1}
+print(max(first, {2, 3}) is first)
+a = [2, 1]
+seen = []
+def score(x):
+    seen.append(x)
+    if x == 2: a.append(3)
+    return x
+print(max(a, key=score), seen)
+)", "True\n3 [2, 1, 3]\n");
+    expect_error("max missing", "max()\n", "max expected at least 1");
+    expect_error("max empty", "max([])\n", "max() iterable argument is empty");
+    expect_error("max noniterable", "max(1, default=0)\n", "not iterable");
+    expect_error("max multiple default", "max(1, 2, default=None)\n", "multiple arguments");
+    expect_error("max unknown keyword", "max([], bad=1)\n", "max got an unexpected keyword");
+    expect_error("max incomparable", "max(1, 'a')\n", "cannot be ordered");
+    expect_error("max callback failure", "max([1], key=len)\n", "no length");
     expect_output("min forms and first tie", R"(f = min
 print(f, callable(f), f is min, f(3, 1, 2.5), f('cba'), f({3, 1}), f((2, 1)))
 a = [2]

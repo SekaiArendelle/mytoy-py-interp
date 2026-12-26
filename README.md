@@ -210,6 +210,7 @@ read-only as a syntax reference.
   The absolute value of the minimum signed 64-bit integer raises an overflow error.
 - `min(iterable, /, *, key=None)` also accepts a keyword-only `default` for empty
   inputs. `min(a, b, *args, key=None)` compares positional arguments instead.
+  `max()` accepts the same arguments and selects the largest item instead.
   Ties return the first item. Unkeyed ranges use constant-time endpoint lookup.
 - `sorted(iterable, /, *, key=None, reverse=False)` returns a new, stably sorted
   list, sharing the input elements. It uses the same range limit as `list()`
@@ -232,7 +233,7 @@ Floating-point behavior and other runtime details are not a promise
 of CPython compatibility. Unicode identifier recognition is approximate, not
 full Unicode identifier validation or normalization.
 
-Keyword support varies by built-in; see the signatures above, including `min`, `sorted` and `print`
+Keyword support varies by built-in; see the signatures above, including `min`, `max`, `sorted` and `print`
 (`sep`, `end`, `flush` and `file=None` only).
 Import execution, classes, exceptions, generators, async syntax and pattern matching are not supported yet. `del` does
 not support attributes. The lexer
