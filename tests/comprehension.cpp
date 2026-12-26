@@ -102,6 +102,31 @@ print(list((*[x] if x else [] for x in range(3))))
     expect_error("generator cycle through expanded cursor", "a = [1]\ng = (*a for x in [0])\nnext(g)\na.append(g.__next__)\n", "cyclic lists");
     expect_error("generator cycle through captured target", "a = []\ng = [(x for i in [0]) for x in [a]][0]\na.append(g)\n", "cyclic lists");
     expect_output("generator nested ownership release", "g = None\nfor i in range(3000): g = (x for x in [g])\ng = None\nprint(g)\n", "None\n");
+    expect_output("generator state across send and exhaustion", R"(def show(g):
+    print(g.gi_state, g.gi_running, g.gi_suspended)
+    return 7
+g = (show(g) for i in range(2))
+show(g)
+print(g.send(None))
+show(g)
+print(next(g))
+show(g)
+print(next(g, None))
+show(g)
+)", "GEN_CREATED False False\nGEN_RUNNING True False\n7\nGEN_SUSPENDED False True\nGEN_RUNNING True False\n7\nGEN_SUSPENDED False True\nNone\nGEN_CLOSED False False\n");
+    expect_output("generator state after close", R"(g = (x for x in [])
+g.close()
+print(g.gi_state, g.gi_running, g.gi_suspended)
+g = (*row for row in [[1, 2]])
+print(next(g), g.gi_state, g.send(42), g.gi_suspended, g.close(), g.gi_state, g.gi_suspended)
+print(next(g, None), next(g, None), g.gi_state)
+)", "GEN_CLOSED False False\n1 GEN_SUSPENDED 2 True None GEN_CLOSED False\nNone None GEN_CLOSED\n");
+    expect_error("generator running read only", "g = (x for x in [])\ng.gi_running = False\n", "assignment target");
+    expect_error("generator suspended read only", "g = (x for x in [])\ng.gi_suspended = True\n", "assignment target");
+    expect_error("iterator has no running flag", "iter([]).gi_running\n", "no attribute");
+    expect_error("iterator has no suspended flag", "iter([]).gi_suspended\n", "no attribute");
+    expect_error("generator state read only", "g = (x for x in [])\ng.gi_state = 1\n", "assignment target");
+    expect_error("iterator has no generator state", "iter([]).gi_state\n", "no attribute");
     expect_output("generator send shares progress", R"(g = (x for x in range(8) if x % 2)
 push = g.send
 print(push(None), next(g), push(42), g.send(g), list(g))

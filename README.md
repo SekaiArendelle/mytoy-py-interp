@@ -177,6 +177,8 @@ read-only as a syntax reference.
 - Lazy generator expressions, including `(x*x for x in xs if x)`, `sum(x for x in xs)`,
   nested clauses and starred heads (`(*row for row in rows)`). The outer iterator
   is created immediately; filters, inner iterables and results run on demand.
+  Read-only `gi_state` reports `GEN_CREATED`, `GEN_RUNNING`, `GEN_SUSPENDED`
+  or `GEN_CLOSED`; `gi_running` and `gi_suspended` are boolean flags.
   `g.send(None)` advances like `next(g)`. After the first result, `send()`
   also accepts non-None values, which generator expressions discard.
   Calling `g.close()` permanently exhausts a generator expression without

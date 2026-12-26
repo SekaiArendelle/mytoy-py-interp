@@ -1345,8 +1345,23 @@ Value attribute(Value receiver, Token const &token) {
     return Value(std::make_shared<BoundMethod const>(Value(Builtin::dict), name));
   }
   auto iterator = std::get_if<Iterator>(&receiver.data);
-  if (((name == "close" || name == "send") && iterator && (*iterator)->is_generator) ||
-      (name == "__reversed__" && has_reverse_method(receiver)) ||
+  if (iterator && (*iterator)->is_generator) {
+    using Phase = Generator::Phase;
+    auto const &frame = (*iterator)->generator;
+    if (name == "gi_running") return Value(frame && frame->suspended->phase == Phase::running);
+    if (name == "gi_suspended") return Value(frame && frame->suspended->phase == Phase::suspended);
+    if (name == "gi_state") {
+      if (!frame) return Value(std::string("GEN_CLOSED"));
+      switch (frame->suspended->phase) {
+        case Phase::created: return Value(std::string("GEN_CREATED"));
+        case Phase::running: return Value(std::string("GEN_RUNNING"));
+        case Phase::suspended: return Value(std::string("GEN_SUSPENDED"));
+      }
+    }
+    if (name == "close" || name == "send")
+      return Value(std::make_shared<BoundMethod const>(std::move(receiver), name));
+  }
+  if ((name == "__reversed__" && has_reverse_method(receiver)) ||
       (name == "__iter__" && (iteration_items(receiver) || std::holds_alternative<View>(receiver.data) ||
                               std::holds_alternative<Range>(receiver.data) ||
                               std::holds_alternative<std::string>(receiver.data))) ||
