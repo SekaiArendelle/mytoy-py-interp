@@ -177,6 +177,8 @@ read-only as a syntax reference.
 - Lazy generator expressions, including `(x*x for x in xs if x)`, `sum(x for x in xs)`,
   nested clauses and starred heads (`(*row for row in rows)`). The outer iterator
   is created immediately; filters, inner iterables and results run on demand.
+  Calling `g.close()` permanently exhausts a generator expression without
+  advancing or closing shared input iterators. Repeated calls return `None`.
 - Assignment expressions (`:=`) in conditions, parenthesized expressions, displays,
   simple subscripts, and comprehensions (including generator expressions). Comprehension bindings write to
   the enclosing non-comprehension scope.

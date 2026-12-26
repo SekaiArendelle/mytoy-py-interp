@@ -102,6 +102,50 @@ print(list((*[x] if x else [] for x in range(3))))
     expect_error("generator cycle through expanded cursor", "a = [1]\ng = (*a for x in [0])\nnext(g)\na.append(g.__next__)\n", "cyclic lists");
     expect_error("generator cycle through captured target", "a = []\ng = [(x for i in [0]) for x in [a]][0]\na.append(g)\n", "cyclic lists");
     expect_output("generator nested ownership release", "g = None\nfor i in range(3000): g = (x for x in [g])\ng = None\nprint(g)\n", "None\n");
+    expect_output("generator close before start and after exhaustion", R"(r = iter([1, 2])
+g = (missing for x in r)
+print(g.close(), g.close(), next(g, 'done'), next(r))
+g = (x for x in r)
+print(list(g), g.close(), list(g), iter(g) is g)
+)", "None None done 1\n[2] None [] True\n");
+    expect_output("saved close releases cursor but not shared input", R"(r = (x for x in range(4))
+g = (*row for row in [r])
+stop = g.close
+pull = g.__next__
+g = None
+print(pull(), stop(), stop(), list(iter(pull, None)), list(r))
+a = [1, 2]
+g = (x for x in a)
+print(next(g), g.close())
+a.append(g)
+print(len(a), list(g))
+)", "0 None None [] [1, 2, 3]\n1 None\n3 []\n");
+    expect_output("generator close preserves escaped scopes", R"(g = ((i + j for j in range(2)) for i in [10, 20])
+child = next(g)
+print(g.close(), list(child), list(g))
+)", "None [10, 11] []\n");
+    expect_output("closed parent releases captured targets after last child", R"(a = []
+g = ((x for i in [0]) for x in [a])
+child = next(g)
+g.close()
+child.close()
+a.append(g)
+b = []
+h = ((x for i in [0]) for x in [b])
+child = next(h)
+print(next(h, None), list(child))
+b.append(h)
+print(len(a), len(b))
+)", "None [[]]\n1 1\n");
+    expect_output("child closes suspended parent and reads target", R"(g = (((g.close(), x) for j in range(2)) for x in [7, 8])
+child = next(g)
+print(list(child), list(g))
+)", "[(None, 7), (None, 7)] []\n");
+    expect_error("generator close reentry", "g = (g.close() for x in [1])\nnext(g)\n", "already executing");
+    expect_error("generator close args", "(x for x in []).close(1)\n", "no arguments");
+    expect_error("generator close keyword", "(x for x in []).close(x=1)\n", "keyword");
+    expect_error("plain iterator close", "iter([]).close()\n", "no attribute");
+    expect_error("generator close method cycle", "a = []\ng = (x for x in a)\na.append(g.close)\n", "cyclic lists");
     expect_error("generator eager iterable", "g = (x for x in 1)\n", "not iterable");
     expect_error("generator body stop", "next((next(iter([])) for x in [1]), 9)\n", "generator raised StopIteration");
     expect_error("generator reentry", "g = (next(g) for i in [1])\nnext(g)\n", "already executing");

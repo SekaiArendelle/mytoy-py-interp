@@ -299,7 +299,7 @@ std::string display(Value const &value, bool repr) {
         if (auto method = std::get_if<Method>(&value.data))
             return "<built-in method " + (*method)->name + ">";
         if (auto it = std::get_if<Iterator>(&value.data)) {
-            if ((*it)->generator) return "<generator object <genexpr>>";
+            if ((*it)->is_generator) return "<generator object <genexpr>>";
             if ((*it)->filtering) return "<filter object>";
             return (*it)->parallel == Builtin::map ? "<map object>" : (*it)->parallel ? "<zip object>" :
                    (*it)->counter ? "<enumerate object>" : "<iterator>";
@@ -1344,7 +1344,9 @@ Value attribute(Value receiver, Token const &token) {
     // This class method never retains the instance used to access it.
     return Value(std::make_shared<BoundMethod const>(Value(Builtin::dict), name));
   }
-  if ((name == "__reversed__" && has_reverse_method(receiver)) ||
+  auto iterator = std::get_if<Iterator>(&receiver.data);
+  if ((name == "close" && iterator && (*iterator)->is_generator) ||
+      (name == "__reversed__" && has_reverse_method(receiver)) ||
       (name == "__iter__" && (iteration_items(receiver) || std::holds_alternative<View>(receiver.data) ||
                               std::holds_alternative<Range>(receiver.data) ||
                               std::holds_alternative<std::string>(receiver.data))) ||
@@ -1955,8 +1957,21 @@ Value next_item(Value const &source, Token const &token, Value const *fallback =
   throw StopIteration(diagnostic(token, "StopIteration"));
 }
 
+void finish_generator(IteratorState &state) {
+  // Keep the lexical frame alive only through children that still capture it.
+  auto frame = std::move(state.generator);
+  if (frame) frame->suspended.reset();
+}
+
 Value call_method(BoundMethod const &method, std::vector<Value> &args, Token const &token) {
   auto const &receiver = method.receiver;
+  if (method.name == "close") {
+    if (!args.empty()) fail(token, "close expects no arguments");
+    auto &state = *std::get<Iterator>(receiver.data);
+    if (state.generator && state.generator->suspended->running) fail(token, "generator already executing");
+    finish_generator(state);
+    return Value{};
+  }
   if (method.name == "__iter__" || method.name == "__next__" || method.name == "__reversed__") {
     if (!args.empty()) fail(token, method.name + " expects no arguments");
     if (method.name == "__reversed__") return reverse_iterator_for(receiver, token);
@@ -2312,7 +2327,12 @@ bool IteratorState::advance_callable(Value &value, Token const &origin) {
 }
 
 bool IteratorState::advance(Value &value, Token const &origin) {
-    if (generator) return callback_owner->resume(*generator, value, origin);
+    if (is_generator) {
+      if (!generator) return false;
+      if (callback_owner->resume(*generator, value, origin)) return true;
+      finish_generator(*this);
+      return false;
+    }
     if (filtering) return advance_filter(value, origin);
     if (parallel) return advance_parallel(value, origin);
     if (callback_owner) return advance_callable(value, origin);
@@ -3039,15 +3059,7 @@ bool Interpreter::resume(Environment &frame, Value &value, Token const &origin) 
         if (gen.expanded->next(value, head.token)) break;
         gen.expanded.reset();
       }
-      if (!advance_clauses(gen.expression, gen.cursors)) {
-        frame.suspended.reset();
-        if (frame.weak_from_this().use_count() == 1) {
-          frame.values.clear();
-          frame.enclosing_comprehension.reset();
-          frame.parent = nullptr;
-        }
-        return false;
-      }
+      if (!advance_clauses(gen.expression, gen.cursors)) return false;
       if (head.kind != "unpack") {
         value = eval(head);
         break;

@@ -75,11 +75,12 @@ struct IteratorState {
     unsigned wrapper_depth = 0;
     bool reverse = false; // index counts consumed elements (bytes for strings) in either direction.
     bool filtering = false;
+    bool is_generator = false; // Remains true after releasing the suspended frame.
     std::optional<Builtin> parallel; // zip owns its inputs; map also owns a leading callback.
     bool strict = false;
 
     IteratorState(Interpreter &owner, std::shared_ptr<Environment> frame)
-        : generator(std::move(frame)), callback_owner(&owner) {}
+        : generator(std::move(frame)), callback_owner(&owner), is_generator(true) {}
     IteratorState(Value value, Token const &token);
     bool next(Value &value, Token const &origin);
 
