@@ -1254,6 +1254,7 @@ void reject_cycle(Value const &object, std::vector<Value> const &values, Token c
       if (!functions.insert(fn->get()).second) continue;
       edges.push_back(&(*fn)->defaults);
       edges.push_back(&(*fn)->keyword_defaults);
+      edges.push_back(&(*fn)->doc);
       edges.push_back(&(*fn)->module);
       edges.push_back(&(*fn)->attributes);
     }
@@ -1334,28 +1335,42 @@ Value function_attributes(Function &fn) {
   return fn.attributes;
 }
 
-bool set_function_defaults(Value const &receiver, Token const &token, Value const &value) {
+Function &attribute_owner(Value const &receiver, Token const &token) {
   auto fn = std::get_if<std::shared_ptr<Function>>(&receiver.data);
-  if (!fn || (token.text != "__defaults__" && token.text != "__kwdefaults__")) return false;
-  bool positional = token.text == "__defaults__";
-  if (!std::holds_alternative<std::monostate>(value.data)) {
-    if (positional && !std::holds_alternative<Tuple>(value.data))
-      fail(token, "__defaults__ must be set to a tuple object");
-    if (!positional && !std::holds_alternative<Dict>(value.data))
-      fail(token, "__kwdefaults__ must be set to a dict object");
-    reject_cycle(receiver, {value}, token);
-  }
-  (positional ? (*fn)->defaults : (*fn)->keyword_defaults) = value;
-  return true;
+  if (!fn) fail(token, "invalid attribute assignment target '" + token.text + "'");
+  return **fn;
 }
 
-Value writable_attributes(Value const &receiver, Token const &token) {
-  auto fn = std::get_if<std::shared_ptr<Function>>(&receiver.data);
+// Return false for ordinary attributes stored in the function dictionary.
+bool update_metadata(Value const &receiver, Function &fn, Token const &token, Value const *replacement) {
   auto const &name = token.text;
-  if (!fn || name == "__dict__" || name == "__name__" || name == "__qualname__" ||
-      name == "__doc__" || name == "__module__")
-    fail(token, "invalid attribute assignment target '" + name + "'");
-  return function_attributes(**fn);
+  Value const cleared;
+  auto const &value = replacement ? *replacement : cleared;
+  bool none = std::holds_alternative<std::monostate>(value.data);
+  Value *slot;
+  if (name == "__name__" || name == "__qualname__") {
+    if (!std::holds_alternative<std::string>(value.data))
+      fail(token, name + " must be set to a string object");
+    (name == "__name__" ? fn.name : fn.qualname) = value;
+    return true;
+  } else if (name == "__dict__") {
+    if (!replacement) fail(token, "cannot delete __dict__");
+    if (!std::holds_alternative<Dict>(value.data)) fail(token, "__dict__ must be set to a dictionary");
+    slot = &fn.attributes;
+  } else if (name == "__defaults__") {
+    if (!none && !std::holds_alternative<Tuple>(value.data))
+      fail(token, "__defaults__ must be set to a tuple object");
+    slot = &fn.defaults;
+  } else if (name == "__kwdefaults__") {
+    if (!none && !std::holds_alternative<Dict>(value.data))
+      fail(token, "__kwdefaults__ must be set to a dict object");
+    slot = &fn.keyword_defaults;
+  } else if (name == "__doc__") slot = &fn.doc;
+  else if (name == "__module__") slot = &fn.module;
+  else return false;
+  if (!none) reject_cycle(receiver, {value}, token);
+  *slot = value;
+  return true;
 }
 
 Value attribute(Value receiver, Token const &token) {
@@ -1374,8 +1389,8 @@ Value attribute(Value receiver, Token const &token) {
     if (name == "imag") return integral(receiver) ? Value(std::int64_t{0}) : Value(0.0);
   }
   if (auto fn = std::get_if<std::shared_ptr<Function>>(&receiver.data)) {
-    if (name == "__name__") return Value((*fn)->definition.children.at(0).token.text);
-    if (name == "__qualname__") return Value(*(*fn)->lexical_name);
+    if (name == "__name__") return (*fn)->name;
+    if (name == "__qualname__") return (*fn)->qualname;
     if (name == "__defaults__") return (*fn)->defaults;
     if (name == "__kwdefaults__") return (*fn)->keyword_defaults;
     if (name == "__doc__") return (*fn)->doc;
@@ -2318,8 +2333,9 @@ void write_item(Value const &object, Value const &key, Value const &value, Token
 }
 
 void write_attribute(Value const &receiver, Token const &token, Value const &value) {
-  if (!set_function_defaults(receiver, token, value))
-    write_item(writable_attributes(receiver, token), Value(token.text), value, token);
+  auto &fn = attribute_owner(receiver, token);
+  if (!update_metadata(receiver, fn, token, &value))
+    write_item(function_attributes(fn), Value(token.text), value, token);
 }
 
 } // namespace
@@ -4093,8 +4109,11 @@ Flow Interpreter::exec(Node const &node, bool in_loop) {
       }
       auto object = eval(target.children.at(0));
       bool const attr = target.kind == "attribute";
-      if (attr && set_function_defaults(object, target.token, Value{})) continue;
-      if (attr) object = writable_attributes(object, target.token);
+      if (attr) {
+        auto &fn = attribute_owner(object, target.token);
+        if (update_metadata(object, fn, target.token, nullptr)) continue;
+        object = function_attributes(fn);
+      }
       auto key = attr ? Value(target.token.text) : eval(target.children.at(1));
       if (auto dict = std::get_if<Dict>(&object.data)) {
         auto index = key_index(**dict, key, target.token);

@@ -196,9 +196,8 @@ read-only as a syntax reference.
 - `global` and `nonlocal` declarations, checked before execution. Closures can
   update or delete bindings in the nearest enclosing function.
 - `def`, recursion, nested functions, and `return` with or without a value.
-  User-defined functions expose their original `__name__` and lexical
-  `__qualname__` through aliases and after rebinding. These metadata attributes
-  are read-only. `__defaults__` returns the tuple of positional defaults
+  User-defined functions expose writable string attributes `__name__` and
+  `__qualname__`. Renaming does not alter lexical names of nested functions. `__defaults__` returns the tuple of positional defaults
   shared with calls, or `None` if absent. `__kwdefaults__` is the live dictionary
   of keyword-only defaults, or `None` if absent. Adding, changing or deleting
   entries affects subsequent calls, but explicit arguments take precedence.
@@ -208,7 +207,9 @@ read-only as a syntax reference.
   common indentation removed, or `None` if there is no docstring.
   A function's `__module__` captures the global `__name__` at definition time
   (initially `"__main__"`), or `None` if the global has been deleted.
-  Each function has a live `__dict__`. String keys provide custom attributes;
+  Both `__doc__` and `__module__` accept arbitrary values subject to cycle
+  checks, and deleting them resets them to `None`. A function's live `__dict__`
+  can be replaced but not deleted. String keys provide custom attributes;
   built-in function metadata takes precedence over same-named entries.
   Custom attributes support assignment, augmented assignment, unpacking,
   loop and comprehension targets, and deletion with `del`.

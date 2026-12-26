@@ -146,6 +146,9 @@ struct Function {
   Value module; // Global __name__ at definition time, not necessarily a string.
   std::shared_ptr<std::string const> lexical_name;
   Value attributes{}; // Lazily allocated, identity-preserving __dict__.
+  // Renaming a function must not change lexical names inside its body.
+  Value name{definition.children.at(0).token.text};
+  Value qualname{*lexical_name};
 };
 
 enum class Flow { normal, break_loop, continue_loop, return_function };

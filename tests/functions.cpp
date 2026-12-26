@@ -239,8 +239,46 @@ del f.y, f.a
 print(f.__dict__)
 )", "rhs\nreceiver\nreceiver\nrhs\n{'x': 6, 'z': 6, 'b': [2, 3]}\n");
     expect_error("missing augmented function attribute", "def f(): pass\nf.x += 1\n", "no attribute");
-    expect_error("unsupported function metadata write", "def f(): pass\nf.__name__ = 1\n", "assignment target");
-    expect_error("cannot delete function dictionary", "def f(): pass\ndel f.__dict__\n", "assignment target");
+    expect_output("mutable function metadata does not change lexical nesting", R"(def f():
+    def inner(): pass
+    return inner
+alias = f
+f.__name__ += '_new'
+f.__qualname__ = 'other'
+print(alias.__name__, alias.__qualname__, f().__qualname__)
+obj = []
+f.__doc__ = alias.__module__ = obj
+print(alias.__doc__ is obj, f.__module__ is obj)
+del f.__doc__, alias.__module__
+print(f.__doc__, f.__module__)
+)", "f_new other f.<locals>.inner\nTrue True\nNone None\n");
+    expect_output("replace and share function dictionaries", R"(def f(): pass
+def g(): pass
+f.item = 1
+old = f.__dict__
+d = {'item': 2, '__name__': 'hidden'}
+f.__dict__ = g.__dict__ = d
+print(f.__dict__ is d, old['item'], f.item, f.__name__)
+g.item += 3
+print(f.item, d['item'])
+)", "True 1 2 f\n5 5\n");
+    expect_error("function name type", "def f(): pass\nf.__name__ = 1\n", "string object");
+    expect_error("function qualname deletion", "def f(): pass\ndel f.__qualname__", "string object");
+    expect_error("cannot delete function dictionary", "def f(): pass\ndel f.__dict__\n", "cannot delete __dict__");
+    expect_error("function dictionary type", "def f(): pass\nf.__dict__ = None", "dictionary");
+    expect_error("function dictionary cycle", "def f(): pass\nf.__dict__ = {'f': f}", "cyclic function");
+    expect_error("doc cycle", "def f(): pass\na = []\nf.__doc__ = a\na.append(f)", "cyclic lists");
+    expect_error("cross-function metadata cycle",
+                 "def f(): pass\ndef g(): pass\nf.__doc__ = g\ng.__module__ = [f]", "cyclic function");
+    expect_output("cleared metadata no longer blocks container writes", R"(def f(): pass
+a = []
+f.__module__ = f.__doc__ = a
+del f.__doc__
+f.__module__ = 'new'
+a.append(f)
+print(a[0] is f)
+)", "True\n");
+    expect_error("module cycle", "def f(): pass\nf.__module__ = f", "cyclic function");
     expect_error("missing function attribute deletion", "def f(): pass\ndel f.x\n", "no attribute");
     expect_error("direct attribute cycle", "def f(): pass\nf.x = f\n", "cyclic dictionaries");
     expect_output("decorator evaluation, application and binding order", R"(f = 'old'
