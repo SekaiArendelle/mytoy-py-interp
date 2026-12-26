@@ -141,7 +141,7 @@ struct Function {
   Node definition;
   Environment *closure;
   Value defaults; // None or a persistent tuple, including its Python identity.
-  std::vector<Value> keyword_defaults;
+  Value keyword_defaults; // None or the live __kwdefaults__ dictionary.
   std::shared_ptr<std::string const> lexical_name;
 };
 

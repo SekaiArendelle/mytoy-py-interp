@@ -199,7 +199,9 @@ read-only as a syntax reference.
   User-defined functions expose their original `__name__` and lexical
   `__qualname__` through aliases and after rebinding. Attribute assignment
   is not supported. `__defaults__` returns the tuple of positional defaults
-  shared with calls, or `None` if absent. Keyword-only defaults are excluded.
+  shared with calls, or `None` if absent. `__kwdefaults__` is the live dictionary
+  of keyword-only defaults, or `None` if absent. Adding, changing or deleting
+  entries affects subsequent calls, but explicit arguments take precedence.
   Functions accept positional and explicit keyword arguments.
   Calls can unpack iterables into positional arguments, e.g. `print(*xs, *range(3))`.
   Calls also unpack dictionaries into keyword arguments, e.g. `scale(3, **options)`.

@@ -92,6 +92,28 @@ print(f.__defaults__, f() is f.__defaults__[0], g.__defaults__)
 )", "([1, 2],) True ([],)\n");
     expect_error("cycle via exposed defaults", "a = []\ndef f(x=a): pass\na.append(f.__defaults__)\n", "cyclic lists");
     expect_error("cycle via keyword default", "a = []\ndef f(x=1, *, y=a): pass\na.append(f)\n", "cyclic lists");
+    expect_output("live keyword defaults and explicit overrides", R"(def required(a=1, *, b): pass
+def f(a=1, *args, b=[], c, d=None, **kw): return a, b, c, d, kw
+opts = f.__kwdefaults__
+print(required.__kwdefaults__, opts, opts is f.__kwdefaults__)
+opts['b'].append(2)
+opts['c'] = 3
+opts['d'] = 4
+opts['a'] = 9
+opts['unknown'] = 10
+opts[42] = 11
+print(f(), f(**{'b': 5, 'c': 6}))
+del opts['b']
+print(f(b=7))
+opts.clear()
+print(f.__kwdefaults__, f(b=1, c=2, d=3))
+)", "None {'b': [], 'd': None} True\n(1, [2], 3, 4, {}) (1, 5, 6, 4, {})\n(1, 7, 3, 4, {})\n{} (1, 1, 2, 3, {})\n");
+    expect_error("deleted keyword default becomes required",
+                 "def f(*, x=1): pass\ndel f.__kwdefaults__['x']\nf()\n", "missing required keyword-only argument 'x'");
+    expect_error("keyword defaults dictionary inside its own default list",
+                 "def f(*, x=[]): pass\nf.__kwdefaults__['x'].append(f.__kwdefaults__)\n", "cyclic lists");
+    expect_error("function in own keyword defaults",
+                 "def f(*, x=1): pass\nf.__kwdefaults__['x'] = f\n", "cyclic dictionaries");
     expect_output("recursive positional function", R"(def factorial(n):
     if n <= 1:
         return 1
