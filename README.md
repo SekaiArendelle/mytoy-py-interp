@@ -210,6 +210,8 @@ read-only as a syntax reference.
   built-in function metadata takes precedence over same-named entries.
   Custom attributes support assignment, augmented assignment, unpacking,
   loop and comprehension targets, and deletion with `del`.
+  Function decorators (`@expr`) evaluate top to bottom before parameter defaults,
+  then apply bottom to top before the result is bound to the function name.
   Functions accept positional and explicit keyword arguments.
   Calls can unpack iterables into positional arguments, e.g. `print(*xs, *range(3))`.
   Calls also unpack dictionaries into keyword arguments, e.g. `scale(3, **options)`.

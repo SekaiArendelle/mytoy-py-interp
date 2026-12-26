@@ -724,6 +724,20 @@ std::size_t verify_depth(mytoy::Node const& node) {
     return depth;
 }
 
+void decorators() {
+    auto root = mytoy::parse("@a.b\n@make(1)\ndef f(): pass\n");
+    auto const& def = root.children.at(0);
+    auto const& group = def.children.at(3);
+    check(def.kind == "def" && group.kind == "decorators" && group.children.size() == 2 &&
+          group.children[0].kind == "attribute" && group.children[1].kind == "call",
+          "decorators preserve expression order");
+    (void)verify_depth(root);
+    for (auto text : {"@\ndef f(): pass", "@d def f(): pass", "@d\nx = 1", "@d\n",
+                      "@d; x\ndef f(): pass", "@d\ndef f(): pass\nfrom __future__ import annotations",
+                      "def outer():\n    @d\n    def f(): pass\n    global d"})
+        rejects(text);
+}
+
 void attributes() {
     auto node = expression("obj.name");
     check(node.kind == "attribute" && node.token.kind == "name" &&
@@ -1183,6 +1197,7 @@ void errors() {
 int main() {
     try {
         expressions();
+        decorators();
         attributes();
         tuples();
         dictionaries();

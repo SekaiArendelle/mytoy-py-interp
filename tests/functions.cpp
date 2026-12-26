@@ -218,6 +218,58 @@ print(f.__dict__)
     expect_error("cannot delete function dictionary", "def f(): pass\ndel f.__dict__\n", "assignment target");
     expect_error("missing function attribute deletion", "def f(): pass\ndel f.x\n", "no attribute");
     expect_error("direct attribute cycle", "def f(): pass\nf.x = f\n", "cyclic dictionaries");
+    expect_output("decorator evaluation, application and binding order", R"(f = 'old'
+def make(label):
+    print('evaluate', label)
+    def decorate(fn):
+        print('apply', label, f)
+        def wrapper(): return label + fn()
+        return wrapper
+    return decorate
+def default():
+    print('default')
+    return '!'
+@make('a')
+@make('b')
+def f(x=default()): return x
+print(f())
+)", "evaluate a\nevaluate b\ndefault\napply b old\napply a old\nab!\n");
+    expect_output("nested decorators and named expressions", R"(def outer():
+    def mark(fn):
+        fn.label = fn.__doc__
+        return fn
+    @saved := mark
+    def f(): 'ok'
+    print(saved is mark, f.label, f.__qualname__)
+outer()
+@callable
+def replaced(): pass
+print(replaced)
+)", "True ok outer.<locals>.f\nTrue\n");
+    expect_output("capture decorator before defaults rebind it", R"(def change():
+    global deco
+    deco = 0
+deco = callable
+@deco
+def f(x=change()): pass
+print(f, deco)
+)", "True 0\n");
+    expect_output("nonlocal decorator and recursion through global wrapper", R"(def outer():
+    def deco(fn):
+        def wrapped(n): return 1 + fn(n)
+        return wrapped
+    def install():
+        nonlocal deco
+        global count
+        @deco
+        def count(n): return count(n - 1) if n else 0
+    install()
+outer()
+print(count(3))
+)", "4\n");
+    expect_error("decorator expression fails before defaults",
+                 "@missing_decorator\ndef f(x=missing_default): pass\n", "missing_decorator");
+    expect_error("non-callable decorator", "@42\ndef f(): pass\n", "not callable");
     expect_output("recursive positional function", R"(def factorial(n):
     if n <= 1:
         return 1

@@ -639,6 +639,11 @@ class Parser {
         return checked(std::move(result));
     }
     [[nodiscard]] Node def_statement() {
+        Node decorators{"decorators", current(), {}};
+        while (accept("@")) {
+            decorators.children.push_back(named_expression());
+            expect_kind("newline");
+        }
         auto token = expect("def");
         auto name = identifier("function name");
         auto params_token = expect("(");
@@ -694,8 +699,11 @@ class Parser {
         body = suite();
         --function_depth_;
         loop_depth_ = saved_loop_depth;
-        return checked({"def", std::move(token),
-                        {std::move(name), checked(std::move(params)), std::move(body)}});
+        Node result{"def", std::move(token),
+                    {std::move(name), checked(std::move(params)), std::move(body)}};
+        if (!decorators.children.empty())
+            result.children.push_back(checked(std::move(decorators)));
+        return checked(std::move(result));
     }
     [[nodiscard]] Node for_statement() {
         auto token = expect("for");
@@ -714,7 +722,7 @@ class Parser {
     void statement(std::vector<Node>& statements) {
         check_depth();
         DepthGuard guard(recursion_depth_);
-        if (suite_depth_ == 0 && (at("if") || at("while") || at("for") || at("def"))) {
+        if (suite_depth_ == 0 && (at("if") || at("while") || at("for") || at("def") || at("@"))) {
             future_allowed_ = false;
             seen_module_statement_ = true;
         }
@@ -724,7 +732,7 @@ class Parser {
             statements.push_back(while_statement());
         } else if (at("for")) {
             statements.push_back(for_statement());
-        } else if (at("def")) {
+        } else if (at("def") || at("@")) {
             statements.push_back(def_statement());
         } else {
             simple_line(statements);

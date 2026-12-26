@@ -78,6 +78,7 @@ class ScopeAnalysis {
         if (kind == "global" || kind == "nonlocal") {
             for (auto const& item : parts) declare(item.token, kind);
         } else if (kind == "def") {
+            if (parts.size() > 3) scan(parts[3]); // Decorators run in the enclosing scope.
             target(parts[0]);
             for (auto& param : parts[1].children)
                 for (auto& value : param.children) scan(value);

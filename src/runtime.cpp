@@ -4151,7 +4151,12 @@ Flow Interpreter::exec(Node const &node, bool in_loop) {
     else
       scope_->binding(target.token.text)->values.insert_or_assign(target.token.text, std::move(left));
   } else if (node.kind == "def") {
-    // Evaluate defaults in the defining scope before rebinding the function name.
+    // Decorator expressions precede defaults; application is inside out.
+    std::vector<Value> decorators;
+    if (children.size() > 3) {
+      decorators.reserve(children[3].children.size());
+      for (auto const &expr : children[3].children) decorators.push_back(eval(expr));
+    }
     List defaults;
     Dict keyword_defaults;
     for (auto const &param : children.at(1).children) {
@@ -4180,7 +4185,10 @@ Flow Interpreter::exec(Node const &node, bool in_loop) {
       function->doc = function_docstring(body.front().children.front().token);
       body.erase(body.begin()); // Metadata, not an expression to evaluate on every call.
     }
-    binding->values.insert_or_assign(name, Value(function));
+    Value result(std::move(function));
+    for (auto i = decorators.size(); i > 0; --i)
+      result = invoke(decorators[i - 1], {result}, {}, children[3].children[i - 1].token);
+    binding->values.insert_or_assign(name, std::move(result));
   } else if (node.kind == "return") {
     if (call_depth_ == 0)
       fail(token, "return outside function");
