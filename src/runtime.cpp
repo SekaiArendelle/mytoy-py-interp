@@ -275,6 +275,7 @@ std::string display(Value const &value, bool repr) {
             if (*builtin == Builtin::repr) return "<built-in function repr>";
             if (*builtin == Builtin::print) return "<built-in function print>";
             if (*builtin == Builtin::str) return "<class 'str'>";
+            if (*builtin == Builtin::integer_type) return "<class 'int'>";
             if (*builtin == Builtin::boolean) return "<class 'bool'>";
             if (*builtin == Builtin::all) return "<built-in function all>";
             if (*builtin == Builtin::any) return "<built-in function any>";
@@ -1687,6 +1688,75 @@ std::int64_t character_code(std::string_view ch, Token const &token) {
   return code;
 }
 
+// Unicode decimal digits form consecutive runs of ten starting at these zeros.
+std::string numeric_text(std::string_view input, Token const &token) {
+  static constexpr int zeros[] = {
+    0x660,0x6f0,0x7c0,0x966,0x9e6,0xa66,0xae6,0xb66,0xbe6,0xc66,0xce6,0xd66,0xde6,
+    0xe50,0xed0,0xf20,0x1040,0x1090,0x17e0,0x1810,0x1946,0x19d0,0x1a80,0x1a90,
+    0x1b50,0x1bb0,0x1c40,0x1c50,0xa620,0xa8d0,0xa900,0xa9d0,0xa9f0,0xaa50,0xabf0,
+    0xff10,0x104a0,0x10d30,0x10d40,0x11066,0x110f0,0x11136,0x111d0,0x112f0,0x11450,
+    0x114d0,0x11650,0x116c0,0x116d0,0x116da,0x11730,0x118e0,0x11950,0x11bf0,0x11c50,
+    0x11d50,0x11da0,0x11de0,0x11f50,0x16130,0x16a60,0x16ac0,0x16b50,0x16d70,
+    0x1ccf0,0x1d7ce,0x1d7d8,0x1d7e2,0x1d7ec,0x1d7f6,0x1e140,0x1e2f0,0x1e4f0,
+    0x1e5f1,0x1e950,0x1fbf0};
+  std::string result;
+  result.reserve(input.size());
+  while (!input.empty()) {
+    auto ch = first_character(input);
+    input.remove_prefix(ch.size());
+    if (ch.size() == 1) result += ch.front();
+    else if (is_whitespace(ch)) result += ' ';
+    else {
+      auto code = character_code(ch, token);
+      auto end = std::ranges::upper_bound(zeros, code);
+      if (end == zeros || code - end[-1] >= 10) fail(token, "invalid literal for numeric conversion");
+      result += static_cast<char>('0' + code - end[-1]);
+    }
+  }
+  return result;
+}
+
+std::string_view trim_numeric(std::string_view text) {
+  constexpr std::string_view spaces = " \t\n\r\v\f";
+  auto first = text.find_first_not_of(spaces);
+  if (first == text.npos) return {};
+  return text.substr(first, text.find_last_not_of(spaces) - first + 1);
+}
+
+Value parse_integer(std::string_view input, int base, Token const &token) {
+  auto normalized = numeric_text(input, token);
+  auto text = trim_numeric(normalized);
+  bool negative = text.starts_with('-');
+  if (negative || text.starts_with('+')) text.remove_prefix(1);
+  bool zeros_only = !base && text.starts_with('0');
+  if (text.size() >= 2 && text.front() == '0') {
+    char c = text[1];
+    int prefix = c == 'x' || c == 'X' ? 16 : c == 'o' || c == 'O' ? 8 : c == 'b' || c == 'B' ? 2 : 0;
+    if (prefix && (!base || base == prefix)) {
+      base = prefix;
+      zeros_only = false;
+      text.remove_prefix(2);
+      if (text.starts_with('_')) text.remove_prefix(1);
+    }
+  }
+  if (!base) base = 10;
+  bool digit = false;
+  std::string digits;
+  for (char c : text) {
+    if (c == '_' && digit) { digit = false; continue; }
+    if ((zeros_only && c != '0') || c == '-' || c == '_') fail(token, "invalid literal for int()");
+    digits += c;
+    digit = true;
+  }
+  if (!digit) fail(token, "invalid literal for int()");
+  if (negative) digits.insert(digits.begin(), '-');
+  std::int64_t value{};
+  auto parsed = std::from_chars(digits.data(), digits.data() + digits.size(), value, base);
+  if (parsed.ptr != digits.data() + digits.size()) fail(token, "invalid literal for int()");
+  if (parsed.ec != std::errc{}) fail(token, "integer overflow");
+  return Value(value);
+}
+
 std::string ascii_repr(std::string_view text, Token const &token) {
   constexpr char hex[] = "0123456789abcdef";
   std::string result;
@@ -2793,6 +2863,7 @@ Value Interpreter::lookup(Token const &token) {
     return Value(Builtin::repr);
   if (token.text == "str")
     return Value(Builtin::str);
+  if (token.text == "int") return Value(Builtin::integer_type);
   if (token.text == "bool")
     return Value(Builtin::boolean);
   if (token.text == "all")
@@ -3973,6 +4044,32 @@ Value Interpreter::invoke_native(Value const &callee, std::vector<Value> &args, 
       if (mod && !std::holds_alternative<std::monostate>(mod->data))
         fail(token, "pow only supports mod=None");
       return binary("**", *base, *exp, token);
+    }
+    if (*builtin == Builtin::integer_type) {
+      if (args.size() > 2) fail(token, "int() takes at most two arguments");
+      Value const *base = args.size() == 2 ? &args[1] : nullptr;
+      for (auto const &[origin, key, value] : keywords) {
+        if (std::get<std::string>(key.data) != "base") fail(*origin, "int() got an unexpected keyword argument");
+        if (base) fail(*origin, "int() got multiple values for base");
+        base = &value;
+      }
+      if (args.empty()) {
+        if (base) fail(token, "int() missing string argument");
+        return Value(std::int64_t{0});
+      }
+      auto radix = base ? integer(*base, token) : 10;
+      if (radix && (radix < 2 || radix > 36)) fail(token, "int() base must be >= 2 and <= 36, or 0");
+      auto const &arg = args.front();
+      if (auto text = std::get_if<std::string>(&arg.data)) return parse_integer(*text, static_cast<int>(radix), token);
+      if (base) fail(token, "int() can't convert non-string with explicit base");
+      if (std::holds_alternative<std::int64_t>(arg.data)) return arg;
+      if (auto b = std::get_if<bool>(&arg.data)) return Value(std::int64_t{*b});
+      if (auto f = std::get_if<double>(&arg.data)) {
+        if (std::isnan(*f)) fail(token, "cannot convert float NaN to integer");
+        if (*f < -0x1p63 || *f >= 0x1p63) fail(token, "integer overflow");
+        return Value(static_cast<std::int64_t>(*f));
+      }
+      fail(token, "int() argument must be a string or a number");
     }
     if (*builtin == Builtin::str) {
       if (args.size() > 1)

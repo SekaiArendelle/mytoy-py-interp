@@ -42,6 +42,34 @@ void overflow(std::string_view source) {
 } // namespace
 
 int main() {
+    output("prefixes and non-BMP decimal digits", R"(print(int('0x0', 0), int('0b0', 0), int('0o_0', 0))
+print(int(chr(0x1e5f1)), int(chr(0x1e5fa)), int(chr(0x1e950)))
+)", "0 0 0\n0 9 0\n");
+    output("integer conversion", R"(print(int, int(), int(True), int(False), int(3.9), int(-3.9))
+n = 12345
+print(int(n) is n, list(map(int, ['01', ' -1_2 ', '+3'])))
+print(int('0x_Ff', 0), int('0B11', base=2), int('-0o10', 0), int('Z', 36), int('0_0', 0))
+print(int('0b', 16), int('0x10', 36), int('　१२٣４　'))
+print(int('-8000000000000000', 16), int('9223372036854775807'))
+def f(n: int) -> int: return n
+print(f.__annotations__['n'] is int, f.__annotations__['return'] is int)
+)", "<class 'int'> 0 1 0 3 -3\nTrue [1, -12, 3]\n255 3 -8 35 0\n11 42804 1234\n"
+    "-9223372036854775808 9223372036854775807\nTrue True\n");
+    for (auto source : {"int('')", "int('1.2')", "int('01', 0)", "int('1__2')", "int('_1')", "int('1_')",
+                        "int('0x__1', 0)", "int('0x', 16)", "int('0b2', 0)", "int('1', 1)", "int('1', 37)",
+                        "int('1', 2.0)", "int('1', 2, base=2)", "int(1, 2)", "int(x=1)", "int(base=0)",
+                        "int(None)", "int([])", "int('+-2')", "int('0x-1', 16)", "int('1 2')", "int('²')", "int(chr(0x1e5f0))"}) {
+        std::ostringstream out;
+        try {
+            mytoy::run(source, out);
+            ++failures;
+            std::cerr << "Expected conversion error: " << source << '\n';
+        } catch (std::runtime_error const&) {}
+    }
+    overflow("int('9223372036854775808')");
+    overflow("int('-9223372036854775809')");
+    overflow("int(1e309)");
+    overflow("int(9223372036854775808.0)");
     output("decimal exponents",
            "print(1e0, 1E+2, 125e-2, .5e1, 5.e-1)\n",
            "1.0 100.0 1.25 5.0 0.5\n");
