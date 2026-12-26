@@ -211,7 +211,10 @@ read-only as a syntax reference.
 - `iter(iterable, /)` returns a single-pass iterator. Aliases share progress, and
   an exhausted iterator stays exhausted. Lists remain live until exhaustion;
   dictionary and set mutation checks apply. Iterators display as `<iterator>`.
-  The callable/sentinel form is not supported yet.
+- `iter(callable, sentinel, /)` calls its first argument without arguments on
+  demand, stopping before the first equal result or when the callback signals
+  `StopIteration`. Other errors propagate. Nested iterator callbacks are limited
+  to 16 active calls to protect the native stack.
 - `enumerate(iterable, start=0)` lazily yields `(index, item)` tuples. Both arguments
   accept keywords. An existing input iterator shares progress with the wrapper.
   Indices are signed 64-bit; overflow is reported only when another item requires

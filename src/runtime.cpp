@@ -58,9 +58,22 @@ Value sequence_result(List items, bool tuple) {
     return Value(std::move(items));
 }
 
+struct StopIteration : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
+std::string diagnostic(Token const &token, std::string const &message) {
+    return std::to_string(token.line) + ":" + std::to_string(token.column) + ": " + message;
+}
+
 [[noreturn]] void fail(Token const &token, std::string const &message) {
-    throw std::runtime_error(std::to_string(token.line) + ":" + std::to_string(token.column) +
-                             ": " + message);
+    throw std::runtime_error(diagnostic(token, message));
+}
+
+bool is_callable(Value const &value) {
+    auto const &data = value.data;
+    return std::holds_alternative<Builtin>(data) || std::holds_alternative<Method>(data) ||
+           std::holds_alternative<std::shared_ptr<Function>>(data);
 }
 
 bool truth(Value const &value) {
@@ -1344,6 +1357,8 @@ std::uint64_t remaining_zip(IteratorState const &root) {
         auto &n = levels[child->wrapper_depth][child.get()];
         n += std::min(uses, std::numeric_limits<std::uint64_t>::max() - n);
       };
+      // Callback tuples hold the callable and sentinel, not a sequence of rows.
+      if (state->callback_owner) return 0;
       auto const &data = state->source.data;
       if (auto it = std::get_if<Iterator>(&data)) charge(*it);
       else if (state->zipped) {
@@ -2135,7 +2150,33 @@ bool IteratorState::advance_zip(Value &value, Token const &origin) {
     return true;
 }
 
+bool IteratorState::advance_callable(Value &value, Token const &origin) {
+    // A callback may recursively exhaust this very iterator. Keep both inputs
+    // alive until the call returns, then honor any nested exhaustion.
+    auto inputs = std::get<Tuple>(source.data);
+    auto &depth = callback_owner->callback_depth_;
+    if (depth >= 16) fail(origin, "maximum iterator callback recursion depth exceeded");
+    struct Guard {
+      std::size_t &depth;
+      ~Guard() { --depth; }
+    } guard{depth};
+    ++depth;
+    try {
+      auto result = callback_owner->invoke((*inputs)[0], {}, {}, origin);
+      if (callback_owner && !same_item((*inputs)[1], result, origin)) {
+        value = std::move(result);
+        return true;
+      }
+    } catch (StopIteration const &) {
+      // next() without a default inside the callback also terminates iteration.
+    }
+    callback_owner = nullptr;
+    source = Value{};
+    return false;
+}
+
 bool IteratorState::advance(Value &value, Token const &origin) {
+    if (callback_owner) return advance_callable(value, origin);
     if (zipped) return advance_zip(value, origin);
     if (auto it = std::get_if<Iterator>(&source.data)) return (*it)->next(value, origin);
     // Discard the owner on the first failed advance. Later mutations cannot revive it.
@@ -2666,15 +2707,16 @@ bool Interpreter::set_relation(BoundMethod const &method, std::vector<Value> &ar
   Cursor cursor(std::move(other), token);
   Value item;
   if (method.name == "issubset") {
-    auto remaining = set.items.size();
-    std::vector<bool> matched(remaining);
+    // Callbacks can resize or reorder the receiver between pulls. Track
+    // distinct intersection values, never positions in its dense storage.
+    SetStorage matches;
     while (cursor.next(item)) {
-      auto pos = find_item(set, item, item_hash(item, token), token);
-      if (pos == set.positions.end() || matched[pos->second]) continue;
-      matched[pos->second] = true;
-      if (--remaining == 0) return true;
+      if (!set_contains(set, item, item_hash(item, token), token)) continue;
+      insert_item(matches, std::move(item), token);
+      // Shrinking may leave more recorded matches than current members.
+      if (matches.items.size() >= set.items.size()) break;
     }
-    return remaining == 0;
+    return matches.items.size() == set.items.size();
   }
   while (cursor.next(item))
     if (set_contains(set, item, item_hash(item, token), token) == disjoint) return false;
@@ -2925,6 +2967,9 @@ void Interpreter::SliceOperands::write(Value const &source, Token const &token) 
   if (auto range = std::get_if<Range>(&source.data); range && range->size() > 1'000'000)
     fail(token, "range too large for slice assignment");
   auto values = iterable(source, token); // Snapshot even when source aliases object.
+  // Pulling a callable iterator may itself resize the destination.
+  if (std::holds_alternative<Iterator>(source.data))
+    plan = slice_plan(items.size(), start, stop, step, token);
   bool extended = plan.reverse || plan.stride != 1;
   if (extended && values.size() != plan.count)
     fail(token, "replacement length does not match extended slice");
@@ -3428,7 +3473,7 @@ Value Interpreter::invoke_native(Value const &callee, std::vector<Value> &args, 
       Value item;
       if ((*it)->next(item, token)) return item;
       if (args.size() == 2) return args[1];
-      fail(token, "StopIteration");
+      throw StopIteration(diagnostic(token, "StopIteration"));
     }
     if (*builtin == Builtin::reversed) {
       if (args.size() != 1) fail(token, "reversed expects one argument");
@@ -3442,7 +3487,15 @@ Value Interpreter::invoke_native(Value const &callee, std::vector<Value> &args, 
       return Value(std::move(state));
     }
     if (*builtin == Builtin::iter) {
-      if (args.size() != 1) fail(token, "iter expects one iterable argument");
+      if (args.size() == 2) {
+        if (!is_callable(args[0])) fail(token, "iter first argument must be callable with a sentinel");
+        // Keep both ownership edges visible to reject_cycle().
+        auto inputs = std::make_shared<std::vector<Value> const>(std::move(args));
+        auto state = std::make_shared<IteratorState>(Value(std::move(inputs)), token);
+        state->callback_owner = this;
+        return Value(std::move(state));
+      }
+      if (args.size() != 1) fail(token, "iter expects one or two arguments");
       if (std::holds_alternative<Iterator>(args[0].data)) return args[0];
       return Value(std::make_shared<IteratorState>(std::move(args[0]), token));
     }
@@ -3472,9 +3525,7 @@ Value Interpreter::invoke_native(Value const &callee, std::vector<Value> &args, 
     if (*builtin == Builtin::callable) {
       if (args.size() != 1)
         fail(token, "callable expects one argument");
-      auto const &data = args.front().data;
-      return Value(std::holds_alternative<Builtin>(data) || std::holds_alternative<Method>(data) ||
-                   std::holds_alternative<std::shared_ptr<Function>>(data));
+      return Value(is_callable(args.front()));
     }
     if (*builtin == Builtin::bin || *builtin == Builtin::oct || *builtin == Builtin::hex) {
       if (args.size() != 1) {

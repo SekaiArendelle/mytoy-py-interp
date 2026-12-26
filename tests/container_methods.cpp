@@ -281,7 +281,79 @@ print(max(*iter([5, 3])), dict.fromkeys(iter('aba'), 1))
 i = iter(range(1000002))
 print(999999 in i, list(i))
 )", "1 5\n5 {'a': 1, 'b': 1}\nTrue [1000000, 1000001]\n");
-    expect_error("iter sentinel unsupported", "iter(len, 0)\n", "expects one");
+    expect_output("callable iter lazy, equality and sticky exhaustion", R"(a = [9, False, 2, 1]
+i = iter(a.pop, 0)
+print(a, iter(i) is i)
+print(next(i), list(i), next(i, 'end'), a)
+print(list(iter(list, [])))
+print(iter(len, 0))
+)", "[9, False, 2, 1] True\n1 [2] end [9]\n[]\n<iterator>\n");
+    expect_output("callable iter closure survives return and nested next", R"(def make():
+    data = iter([3, 4, 5])
+    def pull():
+        return next(data)
+    return iter(pull, -1)
+i = make()
+print(list(enumerate(i)), next(i, None))
+a = [0, 3, 2, 1]
+print(list(zip(iter(a.pop, 0), range(1000001))))
+)", "[(0, 3), (1, 4), (2, 5)] None\n[(1, 0), (2, 1), (3, 2)]\n");
+    expect_output("callable iter reentrant exhaustion and owner release", R"(a = [0, 1]
+def pull():
+    if a.pop():
+        next(i, None)
+        return 42
+    return 0
+i = iter(pull, 0)
+print(next(i, 'end'), list(i))
+b = [0]
+j = iter(b.pop, 0)
+print(list(j))
+b.append(j)
+print(b[0] is j)
+)", "end []\n[]\nTrue\n");
+    expect_output("callable iter resizes slice destination", R"(a = [1, 2, 3]
+b = [0, 8]
+def pull():
+    a.clear()
+    return b.pop()
+a[1:3] = iter(pull, 0)
+print(a)
+)", "[8]\n");
+    expect_output("callable iter grows subset receiver", R"(s = {1}
+b = [0, 1, 2]
+def pull():
+    s.add(2)
+    return b.pop()
+print(s.issubset(iter(pull, 0)), b)
+)", "True [0]\n");
+    expect_output("callable iter shrinks subset receiver after a match", R"(s = {1, 2}
+b = [0, 1]
+def pull():
+    x = b.pop()
+    if not x:
+        s.remove(1)
+    return x
+print(s.issubset(iter(pull, 0)), s)
+)", "True {2}\n");
+    expect_output("callable iter shrinks below intersection size", R"(s = {1, 2, 3}
+b = [0, 3, 2, 1]
+def pull():
+    x = b.pop()
+    if x == 3:
+        s.remove(1)
+        s.remove(2)
+    return x
+print(s.issubset(iter(pull, 0)), b)
+)", "False [0]\n");
+    expect_error("iter callback type", "iter([], None)\n", "must be callable");
+    expect_error("iter callback arity delayed", "next(iter(len, 0), None)\n", "len expects");
+    expect_error("iter callback error", "next(iter([].pop, None), 0)\n", "pop from empty");
+    expect_error("iter sentinel keyword", "iter(len, sentinel=0)\n", "keyword");
+    expect_error("iter extra", "iter(len, 0, 1)\n", "one or two");
+    expect_error("iter callable cycle", "a = []\na.append(iter(a.pop, None))\n", "cyclic lists");
+    expect_error("iter sentinel cycle", "a = []\na.append(iter(list, a))\n", "cyclic lists");
+    expect_error("iter recursive callback", "def pull():\n    return next(i)\ni = iter(pull, 0)\nnext(i)\n", "recursion depth");
     expect_error("iter indirect cycle", "a = []\nb = [iter(a)]\na.append(b)\n", "cyclic lists");
     expect_error("iter starred bound", "a, *b = iter(range(9223372036854775807))\n", "too large");
     expect_error("iter comprehension bound", "[*iter(range(1000001)) for x in [0]]\n", "range too large");
