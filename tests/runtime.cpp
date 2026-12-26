@@ -606,7 +606,16 @@ print(all(float.fromhex(x.hex()).hex() == x.hex() for x in [-0.0, 0.1, -5e-324, 
     "0x1.0000000000000p+0 0x1.0000000000002p+0 0x0.0000000000002p-1022\nTrue\n");
     for (auto s : {"", ".", "0x", "0x-1", "1_p0", "1p", "1p+", "1 2", "nan(1)", "0xinf", "１"})
         error(std::string("float.fromhex('") + s + "')", "invalid hexadecimal");
+    // Check both sides of binary64 rounding boundaries, including a distant low bit.
+    output(R"(h = float.fromhex
+print(h('-1p-1075').hex(), h('1.00000000000000001p-1075').hex())
+print(h('0.fffffffffffff7p-1022').hex(), h('0.fffffffffffff8p-1022').hex())
+print(h('1.fffffffffffff7fffffffffffffp1023').hex())
+)", "-0x0.0p+0 0x0.0000000000001p-1022\n"
+    "0x0.fffffffffffffp-1022 0x1.0000000000000p-1022\n"
+    "0x1.fffffffffffffp+1023\n");
     error("float.fromhex('1.fffffffffffff8p1023')", "too large");
+    error("float.fromhex('-1.fffffffffffff9p1023')", "too large");
     error("float.fromhex('1p999999999999999999999')", "too large");
     error("float.fromhex(1)", "expects a string");
     error("float.fromhex()", "expects one argument");
