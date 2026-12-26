@@ -1251,6 +1251,7 @@ void reject_cycle(Value const &object, std::vector<Value> const &values, Token c
       edges.push_back(&(*fn)->defaults);
       edges.push_back(&(*fn)->keyword_defaults);
       edges.push_back(&(*fn)->module);
+      edges.push_back(&(*fn)->attributes);
     }
   }
   // Every operation that can populate an empty list validates its incoming
@@ -1345,6 +1346,16 @@ Value attribute(Value receiver, Token const &token) {
     if (name == "__kwdefaults__") return (*fn)->keyword_defaults;
     if (name == "__doc__") return (*fn)->doc;
     if (name == "__module__") return (*fn)->module;
+    auto &attributes = (*fn)->attributes;
+    if (name == "__dict__") {
+      if (std::holds_alternative<std::monostate>(attributes.data))
+        attributes = Value(std::make_shared<Dictionary>());
+      return attributes;
+    }
+    if (auto dict = std::get_if<Dict>(&attributes.data)) {
+      auto i = key_index(**dict, Value(name), token);
+      if (i != (*dict)->keys.size()) return (*dict)->values[i];
+    }
   }
   auto builtin = std::get_if<Builtin>(&receiver.data);
   if (name == "maketrans" && (std::holds_alternative<std::string>(receiver.data) ||

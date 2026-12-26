@@ -145,6 +145,7 @@ struct Function {
   Value doc;
   Value module; // Global __name__ at definition time, not necessarily a string.
   std::shared_ptr<std::string const> lexical_name;
+  Value attributes{}; // Lazily allocated, identity-preserving __dict__.
 };
 
 enum class Flow { normal, break_loop, continue_loop, return_function };

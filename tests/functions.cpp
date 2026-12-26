@@ -177,6 +177,28 @@ print(f.__module__ is alias, f.__module__)
 )", "True [42]\n");
     expect_error("function in its own module list",
                  "__name__ = []\ndef f(): pass\n__name__.append(f)\n", "cyclic lists");
+    expect_output("function attribute dictionaries are live and per definition", R"(def factory():
+    def inner(): pass
+    return inner
+f = factory()
+g = factory()
+d = f.__dict__
+print(d, d is f.__dict__, d is g.__dict__)
+d['payload'] = []
+f.payload.append(3)
+d['other'] = g
+print(f.payload is d['payload'], d['payload'], f.other(), g.__dict__)
+d['__name__'] = 'hidden'
+d['__dict__'] = 1
+d[42] = 'unrelated'
+print(f.__name__, f.__dict__ is d, d['__name__'], d[42])
+)", "{} True False\nTrue [3] None {}\ninner True hidden unrelated\n");
+    expect_error("deleted custom function attribute",
+                 "def f(): pass\nf.__dict__['x'] = 1\ndel f.__dict__['x']\nf.x\n", "no attribute");
+    expect_error("function in its own attributes",
+                 "def f(): pass\nf.__dict__['self'] = f\n", "cyclic dictionaries");
+    expect_error("indirect function attributes cycle",
+                 "def f(): pass\nf.__dict__['xs'] = []\nf.xs.append(f)\n", "cyclic lists");
     expect_output("recursive positional function", R"(def factorial(n):
     if n <= 1:
         return 1
