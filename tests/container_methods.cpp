@@ -236,6 +236,36 @@ r = reversed(a)
 a.pop()
 print(list(zip(r, range(1000001))))
 )", "🙂 [('b', 0), ('a', 1), ('猫', 2)]\n[(5, 4), (3, 2), (1, 0)]\n[(2, 0), (1, 1)]\n[]\n");
+    expect_output("reverse method saved receiver and independent cursors", R"(a = [1, 2]
+make = a.__reversed__
+a.append(3)
+r = make()
+a[2] = 9
+a.append(4)
+a = None
+print(callable(make), r.__iter__() is r, r.__next__(), list(r))
+print(list(make()), make() is make())
+print(list(range(8, 0, -3).__reversed__()), list(range(0).__reversed__()))
+)", "True True 9 [2, 1]\n[4, 9, 2, 1] False\n[2, 5, 8] []\n");
+    expect_output("reverse method dictionary and live views", R"(d = {'a': 1, 'b': 2}
+f = d.items().__reversed__
+d['c'] = 3
+r = f()
+d['c'] = 4
+print(list(d.__reversed__()), list(d.keys().__reversed__()))
+print(list(d.values().__reversed__()), list(r))
+print(list(reversed('猫🙂')), list(reversed((1, 2))))
+)", "['c', 'b', 'a'] ['c', 'b', 'a']\n[4, 2, 1] [('c', 4), ('b', 2), ('a', 1)]\n['🙂', '猫'] [2, 1]\n");
+    expect_error("reverse method mutation", "d = {1: 2}\nr = d.values().__reversed__()\nd[2] = 3\nnext(r, None)\n", "changed size");
+    expect_error("reverse method args", "[].__reversed__(1)\n", "expects no arguments");
+    expect_error("reverse method keyword", "range(1).__reversed__(x=1)\n", "keyword");
+    expect_error("reverse method string fallback", "'abc'.__reversed__\n", "no attribute");
+    expect_error("reverse method tuple fallback", "().__reversed__\n", "no attribute");
+    expect_error("reverse method set", "{1}.__reversed__\n", "no attribute");
+    expect_error("reverse method iterator", "iter([]).__reversed__\n", "no attribute");
+    expect_error("reverse method cycle", "a = []\na.append(a.__reversed__)\n", "cyclic lists");
+    expect_error("reverse method view cycle", "d = {}\nf = d.items().__reversed__\nd[0] = f\n", "cyclic dictionaries");
+    expect_error("reverse method limit", "list(range(1000001).__reversed__())\n", "range too large");
     expect_error("reversed no arg", "reversed()\n", "one argument");
     expect_error("reversed extra", "reversed([], [])\n", "one argument");
     expect_error("reversed keyword", "reversed(object=[])\n", "keyword");

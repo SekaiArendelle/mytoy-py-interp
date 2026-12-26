@@ -1297,6 +1297,11 @@ bool is_alignment(std::string_view name) {
   return name == "ljust" || name == "rjust" || name == "center";
 }
 
+bool has_reverse_method(Value const &value) {
+  return std::holds_alternative<List>(value.data) || std::holds_alternative<Range>(value.data) ||
+         std::holds_alternative<Dict>(value.data) || std::holds_alternative<View>(value.data);
+}
+
 Value attribute(Value receiver, Token const &token) {
   auto const &name = token.text;
   if (auto range = std::get_if<Range>(&receiver.data)) {
@@ -1321,7 +1326,8 @@ Value attribute(Value receiver, Token const &token) {
     // This class method never retains the instance used to access it.
     return Value(std::make_shared<BoundMethod const>(Value(Builtin::dict), name));
   }
-  if ((name == "__iter__" && (iteration_items(receiver) || std::holds_alternative<View>(receiver.data) ||
+  if ((name == "__reversed__" && has_reverse_method(receiver)) ||
+      (name == "__iter__" && (iteration_items(receiver) || std::holds_alternative<View>(receiver.data) ||
                               std::holds_alternative<Range>(receiver.data) ||
                               std::holds_alternative<std::string>(receiver.data))) ||
       ((name == "__iter__" || name == "__next__") && std::holds_alternative<Iterator>(receiver.data)))
@@ -1907,6 +1913,16 @@ Value search_string(std::string const &text, std::string const &name,
   return Value(matches(args[0]));
 }
 
+Value reverse_iterator_for(Value source, Token const &token) {
+  // Strings and tuples support reversed() via sequence fallback only.
+  if (!has_reverse_method(source) && !std::holds_alternative<Tuple>(source.data) &&
+      !std::holds_alternative<std::string>(source.data))
+    fail(token, "object is not reversible");
+  auto state = std::make_shared<IteratorState>(std::move(source), token);
+  state->reverse = true;
+  return Value(std::move(state));
+}
+
 Value iterator_for(Value source, Token const &token) {
   if (std::holds_alternative<Iterator>(source.data)) return source;
   return Value(std::make_shared<IteratorState>(std::move(source), token));
@@ -1923,8 +1939,9 @@ Value next_item(Value const &source, Token const &token, Value const *fallback =
 
 Value call_method(BoundMethod const &method, std::vector<Value> &args, Token const &token) {
   auto const &receiver = method.receiver;
-  if (method.name == "__iter__" || method.name == "__next__") {
+  if (method.name == "__iter__" || method.name == "__next__" || method.name == "__reversed__") {
     if (!args.empty()) fail(token, method.name + " expects no arguments");
+    if (method.name == "__reversed__") return reverse_iterator_for(receiver, token);
     return method.name == "__iter__" ? iterator_for(receiver, token) : next_item(receiver, token);
   }
   if (auto text = std::get_if<std::string>(&receiver.data)) {
@@ -3585,14 +3602,7 @@ Value Interpreter::invoke_native(Value const &callee, std::vector<Value> &args, 
     }
     if (*builtin == Builtin::reversed) {
       if (args.size() != 1) fail(token, "reversed expects one argument");
-      auto const &data = args[0].data;
-      if (!sequence_items(args[0]) && !std::holds_alternative<std::string>(data) &&
-          !std::holds_alternative<Range>(data) && !std::holds_alternative<Dict>(data) &&
-          !std::holds_alternative<View>(data))
-        fail(token, "object is not reversible");
-      auto state = std::make_shared<IteratorState>(std::move(args[0]), token);
-      state->reverse = true;
-      return Value(std::move(state));
+      return reverse_iterator_for(std::move(args[0]), token);
     }
     if (*builtin == Builtin::iter) {
       if (args.size() == 2) {

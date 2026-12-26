@@ -225,6 +225,8 @@ read-only as a syntax reference.
 - `reversed(object, /)` lazily traverses lists, tuples, Unicode strings, ranges,
   dictionaries and dictionary views backwards. Reverse list iteration starts at
   the original last index and reads live elements. Sets and iterators are rejected.
+  Lists, ranges, dictionaries and their views expose `__reversed__()` directly.
+  Strings and tuples support `reversed()` without exposing that method.
 - `filter(function, iterable, /)` lazily yields the original items for which
   the predicate is truthy. With `None` it tests each item directly. The output
   length is unknown, so materialization counts accepted items, not input rows.
