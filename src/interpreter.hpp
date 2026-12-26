@@ -155,6 +155,8 @@ struct Function {
   // Renaming a function must not change lexical names inside its body.
   Value name{definition.children.at(0).token.text};
   Value qualname{*lexical_name};
+  // Unlike ordinary call frames, comprehension scopes have shared lifetimes.
+  std::shared_ptr<Environment> captured_comprehension{};
 };
 
 enum class Flow { normal, break_loop, continue_loop, return_function };
@@ -167,8 +169,8 @@ class Interpreter {
   Environment *scope_ = &globals_;
   std::vector<std::unique_ptr<Environment>> frames_;
   // Weak tracking permits prompt release and lets teardown break cycles via locals.
-  std::vector<std::weak_ptr<Environment>> generators_;
-  std::size_t prune_generators_at_ = 64;
+  std::vector<std::weak_ptr<Environment>> comprehensions_;
+  std::size_t prune_comprehensions_at_ = 64;
   std::size_t call_depth_ = 0;
   Value returned_;
   std::ostream &out_;
@@ -210,6 +212,7 @@ class Interpreter {
     void write(Value const &source, Token const &token) const;
   };
   SliceOperands eval_slice_operands(Node const &node);
+  Value make_function(Node const &node);
   Value eval(Node const &node);
   Value invoke(Value const &callee, std::vector<Value> args, Keywords keywords, Token const &token);
   Value invoke_native(Value const &callee, std::vector<Value> &args, Keywords &keywords, Token const &token);

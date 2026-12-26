@@ -724,6 +724,20 @@ std::size_t verify_depth(mytoy::Node const& node) {
     return depth;
 }
 
+void lambdas() {
+    auto node = expression("lambda a, /, b=2, *args, c, **kw: a if c else b");
+    check(node.kind == "lambda" && node.children.at(1).children.size() == 5 &&
+          node.children.at(2).children.at(0).children.at(0).kind == "conditional", "lambda body precedence");
+    (void)verify_depth(node);
+    (void)expression("{**{} if True else lambda a,b: 0 for x in xs}");
+    (void)expression("(*[] if True else lambda a=lambda x,y: x,b=1: b for x in xs)");
+    for (auto text : {"lambda", "lambda:", "lambda x,x:x", "lambda x=1,y:x", "lambda *:0",
+                      "lambda *, **kw:0", "lambda (x):x", "lambda x: x = 1", "lambda x: x := 1",
+                      "lambda /:0", "lambda x,/,/:0", "lambda *a=1:0", "lambda **k,x:0",
+                      "[lambda y=(x:=1): y for x in xs]", "[x for x in (lambda: (y:=1))()]"})
+        rejects(text);
+}
+
 void decorators() {
     auto root = mytoy::parse("@a.b\n@make(1)\ndef f(): pass\n");
     auto const& def = root.children.at(0);
@@ -1178,7 +1192,7 @@ void errors() {
              "del True", "del False", "del None", "del __debug__",
              "del (True)", "del (None)", "del [a, *b]", "del (a, b + 1)",
              "del [f()]", "del [x for x in xs]",
-             "lambda: 1", "await f()", "yield 1", "async def f(): pass",
+             "lambda: pass", "await f()", "yield 1", "async def f(): pass",
              "a[1:2,3]", "a[]",
              "f(*,)", "x := 1",
              "[1,,2]", "f(,)", "1 +", "not", "a not b", "a is not", "a if b",
@@ -1197,6 +1211,7 @@ void errors() {
 int main() {
     try {
         expressions();
+        lambdas();
         decorators();
         attributes();
         tuples();

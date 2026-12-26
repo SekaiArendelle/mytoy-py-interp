@@ -113,6 +113,17 @@ class Parser {
     [[nodiscard]] Node expression() {
         check_depth();
         DepthGuard guard(recursion_depth_);
+        if (at("lambda")) {
+            auto token = take();
+            auto name = token;
+            name.text = "<lambda>";
+            auto params = parameters(token, ":");
+            // Lower the expression to a function body with an implicit return.
+            auto result = checked({"return", token, {expression()}});
+            auto body = checked({"block", token, {std::move(result)}});
+            return checked({"lambda", std::move(token),
+                            {{"name", std::move(name), {}}, std::move(params), std::move(body)}});
+        }
         auto result = disjunction();
         if (at("if")) {
             auto token = take();
@@ -319,7 +330,7 @@ class Parser {
     // Starred generator and ** dictionary comprehension heads accept a full
     // expression. Ignore nested clauses without speculatively parsing twice.
     [[nodiscard]] bool comprehension_ahead() const {
-        std::size_t nesting = 0;
+        std::size_t nesting = 0, lambda_headers = 0;
         for (auto i = position_; i < tokens_.size(); ++i) {
             auto const& text = tokens_[i].text;
             if (text == "(" || text == "[" || text == "{") {
@@ -327,7 +338,11 @@ class Parser {
             } else if (text == ")" || text == "]" || text == "}") {
                 if (!nesting) return false;
                 --nesting;
-            } else if (!nesting && (text == "," || text == "for")) {
+            } else if (!nesting && text == "lambda") {
+                ++lambda_headers;
+            } else if (!nesting && lambda_headers && text == ":") {
+                --lambda_headers;
+            } else if (!nesting && !lambda_headers && (text == "," || text == "for")) {
                 return text == "for";
             }
         }
@@ -638,20 +653,12 @@ class Parser {
         if (accept("else")) result.children.push_back(suite());
         return checked(std::move(result));
     }
-    [[nodiscard]] Node def_statement() {
-        Node decorators{"decorators", current(), {}};
-        while (accept("@")) {
-            decorators.children.push_back(named_expression());
-            expect_kind("newline");
-        }
-        auto token = expect("def");
-        auto name = identifier("function name");
-        auto params_token = expect("(");
+    [[nodiscard]] Node parameters(Token params_token, std::string_view closing) {
         Node params{"params", std::move(params_token), {}};
         bool seen_default = false;
         bool seen_slash = false;
         bool seen_star = false;
-        while (!at(")")) {
+        while (!at(closing)) {
             if (accept("/")) {
                 if (seen_slash || seen_star || params.children.empty())
                     fail("positional-only separator must follow positional parameters and appear once");
@@ -664,7 +671,7 @@ class Parser {
                     if (seen_star) fail("multiple '*' separators");
                     seen_star = true;
                     if (accept(",")) {
-                        if (at(")") || at("**")) fail("expected keyword-only parameter after '*'");
+                        if (at(closing) || at("**")) fail("expected keyword-only parameter after '*'");
                         continue;
                     }
                 }
@@ -691,7 +698,18 @@ class Parser {
             }
             if (!accept(",")) break;
         }
-        (void)expect(")");
+        (void)expect(closing);
+        return checked(std::move(params));
+    }
+    [[nodiscard]] Node def_statement() {
+        Node decorators{"decorators", current(), {}};
+        while (accept("@")) {
+            decorators.children.push_back(named_expression());
+            expect_kind("newline");
+        }
+        auto token = expect("def");
+        auto name = identifier("function name");
+        auto params = parameters(expect("("), ")");
         Node body;
         auto const saved_loop_depth = loop_depth_;
         loop_depth_ = 0;
@@ -700,7 +718,7 @@ class Parser {
         --function_depth_;
         loop_depth_ = saved_loop_depth;
         Node result{"def", std::move(token),
-                    {std::move(name), checked(std::move(params)), std::move(body)}};
+                    {std::move(name), std::move(params), std::move(body)}};
         if (!decorators.children.empty())
             result.children.push_back(checked(std::move(decorators)));
         return checked(std::move(result));
@@ -748,6 +766,12 @@ class Parser {
         std::function<void(Node const&, Names const&, Names&, bool, bool)> visit;
         visit = [&](Node const& node, Names const& active, Names& walrus_names,
                     bool iterable, bool target_expr) {
+            if (node.kind == "lambda") {
+                visit(node.children.at(1), active, walrus_names, iterable, target_expr);
+                Names local;
+                visit(node.children.at(2), {}, local, iterable, false);
+                return;
+            }
             if (node.kind == "namedexpr") {
                 if (iterable)
                     error(node.token, "assignment expression is not allowed in a comprehension iterable");

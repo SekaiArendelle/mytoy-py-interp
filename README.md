@@ -214,6 +214,9 @@ read-only as a syntax reference.
   built-in function metadata takes precedence over same-named entries.
   Custom attributes support assignment, augmented assignment, unpacking,
   loop and comprehension targets, and deletion with `del`.
+  Lambda expressions support closures, expression bodies, positional-only and
+  keyword-only arguments, defaults and variadics. Lambdas created in a
+  comprehension share its loop bindings unless captured through defaults.
   Function decorators (`@expr`) evaluate top to bottom before parameter defaults,
   then apply bottom to top before the result is bound to the function name.
   Functions accept positional and explicit keyword arguments.

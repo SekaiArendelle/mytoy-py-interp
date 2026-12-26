@@ -77,11 +77,11 @@ class ScopeAnalysis {
         auto const& kind = node.kind;
         if (kind == "global" || kind == "nonlocal") {
             for (auto const& item : parts) declare(item.token, kind);
-        } else if (kind == "def") {
+        } else if (kind == "def" || kind == "lambda") {
             if (parts.size() > 3) scan(parts[3]); // Decorators run in the enclosing scope.
-            target(parts[0]);
+            if (kind == "def") target(parts[0]);
             for (auto& param : parts[1].children)
-                for (auto& value : param.children) scan(value);
+                for (auto& value : param.children) scan(value, comprehension);
             functions_.push_back(&node);
         } else if (kind == "alias") {
             // Imports establish bindings but don't block later declarations.

@@ -51,6 +51,44 @@ void expect_error(std::string_view label, std::string_view source,
 } // namespace
 
 int main() {
+    expect_output("lambda signatures and nested defaults", R"(f = lambda a, /, b=2, *args, c=3, **kw: (a, b, args, c, kw)
+print(f(1), f(4, 5, 6, c=7, a=8))
+print((lambda x=lambda y=lambda z=1: z: y(): x())())
+print(f.__name__, f.__qualname__, f.__doc__, (lambda: 'text')())
+print(sorted([3, 1, 4], key=lambda x: -x))
+)", "(1, 2, (), 3, {}) (4, 5, (6,), 7, {'a': 8})\n1\n<lambda> <lambda> None text\n[4, 3, 1]\n");
+    expect_output("lambda captures and local named expressions", R"(def outer(x):
+    return lambda y: lambda z: x + y + z
+f = outer(1)(2)
+print(f(3), f.__qualname__)
+x = 10
+print((lambda: (x := 4))(), x)
+print([(lambda: (i := 9))() for i in range(2)])
+@lambda f: f()
+def answer(): return 42
+print(answer)
+)", "6 outer.<locals>.<lambda>.<locals>.<lambda>\n4 10\n[9, 9]\n42\n");
+    expect_output("lambdas retain shared comprehension cells", R"(late = [lambda: i for i in range(3)]
+early = [lambda i=i: i for i in range(3)]
+print([f() for f in late], [f() for f in early])
+g = (lambda: x for x in [7, 8])
+f = next(g)
+print(f(), f.__qualname__)
+next(g)
+g.close()
+print(f())
+)", "[2, 2, 2] [0, 1, 2]\n7 <genexpr>.<lambda>\n8\n");
+    expect_output("nested closure outlives temporary lambda and comprehension", R"(f = [lambda: lambda: i for i in [42]][0]()
+print(f())
+for n in range(100):
+    discarded = [lambda: x for x in [n]]
+    discarded[0]()
+    del discarded
+print(f())
+g = [lambda: (i for _ in range(2)) for i in [7]][0]()
+print(list(g))
+)", "42\n42\n[7, 7]\n");
+    expect_error("lambda required argument", "(lambda a: a)()", "missing required argument");
     expect_output("definition names survive aliasing and rebinding", R"(def outer():
     def inner():
         def leaf(): pass

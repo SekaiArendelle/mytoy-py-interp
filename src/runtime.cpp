@@ -3240,7 +3240,7 @@ bool Interpreter::advance_clauses(Node const &node, std::vector<Iterator> &curso
 
 Interpreter::~Interpreter() {
   // A suspended cursor or captured variable may refer to the generator itself.
-  for (auto const &weak : generators_) {
+  for (auto const &weak : comprehensions_) {
     if (auto frame = weak.lock()) {
       frame->suspended.reset();
       frame->values.clear();
@@ -3283,6 +3283,13 @@ bool Interpreter::resume(Environment &frame, Value &value, Token const &origin) 
   }
 }
 
+// Call frames are interpreter-owned. Keep the nearest shared ancestor alive
+// only via escaping objects, not via every intervening call frame.
+static std::shared_ptr<Environment> capture_comprehension(Environment *scope) {
+  while (scope && !scope->is_comprehension) scope = scope->parent;
+  return scope ? scope->shared_from_this() : nullptr;
+}
+
 Value Interpreter::comprehension(Node const &node) {
   auto const &children = node.children;
   auto const &token = node.token;
@@ -3306,9 +3313,14 @@ Value Interpreter::comprehension(Node const &node) {
     draining = false;
   });
   auto &local = *frame;
-  if (scope_->is_comprehension) local.enclosing_comprehension = scope_->shared_from_this();
+  local.enclosing_comprehension = capture_comprehension(scope_);
   local.parent = scope_;
   local.is_comprehension = true;
+  if (comprehensions_.size() >= prune_comprehensions_at_) {
+    std::erase_if(comprehensions_, [](auto const &weak) { return weak.expired(); });
+    prune_comprehensions_at_ = 64 + 2 * comprehensions_.size();
+  }
+  comprehensions_.push_back(frame);
   // Eager comprehensions are inlined for naming purposes.
   local.lexical_name = scope_->lexical_name;
   local.qualify_with_locals = scope_->qualify_with_locals;
@@ -3328,11 +3340,6 @@ Value Interpreter::comprehension(Node const &node) {
     auto depth = cursors.front()->wrapper_depth;
     if (depth >= 128) fail(token, "generator nesting too deep");
     local.suspended = std::make_unique<Generator>(Generator{node, std::move(cursors), {}});
-    if (generators_.size() >= prune_generators_at_) {
-      std::erase_if(generators_, [](auto const &weak) { return weak.expired(); });
-      prune_generators_at_ = 64 + 2 * generators_.size();
-    }
-    generators_.push_back(frame);
     local.qualify_with_locals = false;
     local.lexical_name = std::make_shared<std::string const>(scope_->qualify("<genexpr>"));
     auto state = std::make_shared<IteratorState>(*this, std::move(frame), local.lexical_name);
@@ -3459,7 +3466,42 @@ void Interpreter::SliceOperands::write(Value const &source, Token const &token) 
   }
 }
 
+Value Interpreter::make_function(Node const &node) {
+  auto const &children = node.children;
+  List defaults;
+  Dict keyword_defaults;
+  for (auto const &param : children.at(1).children) {
+    if (param.children.empty()) continue;
+    if (param.kind == "kwonly") {
+      if (!keyword_defaults) keyword_defaults = std::make_shared<Dictionary>();
+      keyword_defaults->keys.emplace_back(param.token.text);
+      keyword_defaults->values.push_back(eval(param.children.front()));
+    } else {
+      if (!defaults) defaults = std::make_shared<std::vector<Value>>();
+      defaults->push_back(eval(param.children.front()));
+    }
+  }
+  auto const &name = children.at(0).token.text;
+  auto *binding = scope_->binding(name);
+  auto qualified = binding == &globals_ ? name : scope_->qualify(name);
+  auto lexical = std::make_shared<std::string const>(std::move(qualified));
+  auto positional = defaults ? sequence_result(std::move(defaults), true) : Value{};
+  auto named = keyword_defaults ? Value(std::move(keyword_defaults)) : Value{};
+  auto module = globals_.values.find("__name__");
+  auto function = std::make_shared<Function>(Function{
+      node, scope_, std::move(positional), std::move(named), {},
+      module == globals_.values.end() ? Value{} : module->second, std::move(lexical)});
+  auto &body = function->definition.children.at(2).children;
+  if (!body.empty() && parser_detail::is_docstring(body.front())) {
+    function->doc = function_docstring(body.front().children.front().token);
+    body.erase(body.begin()); // Metadata, not an expression to evaluate on every call.
+  }
+  function->captured_comprehension = capture_comprehension(scope_);
+  return Value(std::move(function));
+}
+
 Value Interpreter::eval(Node const &node) {
+  if (node.kind == "lambda") return make_function(node);
   auto const &token = node.token;
   auto const &children = node.children;
   auto const &kind = node.kind;
@@ -4262,35 +4304,9 @@ Flow Interpreter::exec(Node const &node, bool in_loop) {
       decorators.reserve(children[3].children.size());
       for (auto const &expr : children[3].children) decorators.push_back(eval(expr));
     }
-    List defaults;
-    Dict keyword_defaults;
-    for (auto const &param : children.at(1).children) {
-      if (param.children.empty()) continue;
-      if (param.kind == "kwonly") {
-        if (!keyword_defaults) keyword_defaults = std::make_shared<Dictionary>();
-        keyword_defaults->keys.emplace_back(param.token.text);
-        keyword_defaults->values.push_back(eval(param.children.front()));
-      } else {
-        if (!defaults) defaults = std::make_shared<std::vector<Value>>();
-        defaults->push_back(eval(param.children.front()));
-      }
-    }
+    auto result = make_function(node);
     auto const &name = children.at(0).token.text;
     auto *binding = scope_->binding(name);
-    auto qualified = binding == &globals_ ? name : scope_->qualify(name);
-    auto lexical = std::make_shared<std::string const>(std::move(qualified));
-    auto positional = defaults ? sequence_result(std::move(defaults), true) : Value{};
-    auto named = keyword_defaults ? Value(std::move(keyword_defaults)) : Value{};
-    auto module = globals_.values.find("__name__");
-    auto function = std::make_shared<Function>(Function{
-        node, scope_, std::move(positional), std::move(named), {},
-        module == globals_.values.end() ? Value{} : module->second, std::move(lexical)});
-    auto &body = function->definition.children.at(2).children;
-    if (!body.empty() && parser_detail::is_docstring(body.front())) {
-      function->doc = function_docstring(body.front().children.front().token);
-      body.erase(body.begin()); // Metadata, not an expression to evaluate on every call.
-    }
-    Value result(std::move(function));
     for (auto i = decorators.size(); i > 0; --i)
       result = invoke(decorators[i - 1], {result}, {}, children[3].children[i - 1].token);
     binding->values.insert_or_assign(name, std::move(result));
