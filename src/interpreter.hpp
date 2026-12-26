@@ -164,6 +164,7 @@ struct Function {
 enum class Flow { normal, break_loop, continue_loop, return_function };
 class Interpreter {
   friend struct IteratorState;
+  friend struct ComprehensionLifetimeProbe;
   std::size_t callback_depth_ = 0;
   // Frames are interpreter-owned; function closures are non-owning, avoiding
   // cycles while keeping escaped closures alive until execution ends.

@@ -7,6 +7,14 @@
 #include <stdexcept>
 #include <string_view>
 
+namespace mytoy::runtime_detail {
+struct ComprehensionLifetimeProbe {
+    static std::weak_ptr<Environment> latest(Interpreter const& interpreter) {
+        return interpreter.comprehensions_.at(interpreter.comprehensions_.size() - 1);
+    }
+};
+} // namespace mytoy::runtime_detail
+
 namespace {
 
 int failures = 0;
@@ -52,6 +60,23 @@ void expect_error(std::string_view label, std::string_view source,
 } // namespace
 
 int main() {
+    {
+        using mytoy::runtime_detail::ComprehensionLifetimeProbe;
+        std::ostringstream output;
+        mytoy::runtime_detail::Interpreter interpreter(output);
+        interpreter.execute(mytoy::parse("f = [lambda: i for i in [42]][0]\nf()\n"));
+        auto called = ComprehensionLifetimeProbe::latest(interpreter);
+        if (called.expired()) throw std::runtime_error("live lambda lost its comprehension");
+        interpreter.execute(mytoy::parse("del f"));
+        if (!called.expired()) throw std::runtime_error("call frame retained discarded lambda's comprehension");
+
+        interpreter.execute(mytoy::parse("g = [lambda: lambda: i for i in [7]][0]()"));
+        auto escaped = ComprehensionLifetimeProbe::latest(interpreter);
+        if (escaped.expired()) throw std::runtime_error("escaped closure lost its comprehension");
+        interpreter.execute(mytoy::parse("print(g())\ndel g\n"));
+        if (output.str() != "7\n" || !escaped.expired())
+            throw std::runtime_error("incorrect escaped closure lifetime");
+    }
     expect_output("deferred annotations cache and evaluation order", R"(events = []
 def mark(x):
     events.append(x)
