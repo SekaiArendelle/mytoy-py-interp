@@ -653,7 +653,32 @@ class Parser {
         if (accept("else")) result.children.push_back(suite());
         return checked(std::move(result));
     }
-    [[nodiscard]] Node parameters(Token params_token, std::string_view closing) {
+    void add_annotation(Node& annotations, Token key) {
+        auto value = expression();
+        // Named expressions are forbidden here, except inside nested function bodies.
+        auto validate = [&](auto&& self, Node const& node) -> void {
+            if (node.kind == "namedexpr") fail("assignment expression in annotation");
+            if (node.kind == "lambda") self(self, node.children.at(1));
+            else for (auto const& child : node.children) self(self, child);
+        };
+        validate(validate, value);
+        auto label = key;
+        label.kind = "string";
+        label.text = "'" + key.text + "'";
+        annotations.children.push_back(checked({"pair", key,
+            {{"string", std::move(label), {}}, std::move(value)}}));
+    }
+    [[nodiscard]] Node annotation_function(Node annotations) {
+        auto token = annotations.token;
+        auto name = token, format = token;
+        name.text = "__annotate__";
+        format.text = ".format"; // Hidden positional-only argument cannot shadow user names.
+        auto args = checked({"params", token, {{"posonly", format, {}}}});
+        auto result = checked({"return", token, {checked(std::move(annotations))}});
+        auto body = checked({"block", token, {std::move(result)}});
+        return checked({"annotate", token, {{"name", name, {}}, std::move(args), std::move(body)}});
+    }
+    [[nodiscard]] Node parameters(Token params_token, std::string_view closing, Node* annotations = nullptr) {
         Node params{"params", std::move(params_token), {}};
         bool seen_default = false;
         bool seen_slash = false;
@@ -678,6 +703,7 @@ class Parser {
                 auto parameter = identifier("parameter name");
                 for (auto const& existing : params.children)
                     if (existing.token.text == parameter.token.text) fail("duplicate parameter name");
+                if (annotations && accept(":")) add_annotation(*annotations, parameter.token);
                 if (vararg || kwarg) {
                     parameter.kind = kwarg ? "kwarg" : "vararg";
                     if (at("=")) fail("variadic parameter cannot have a default");
@@ -709,7 +735,13 @@ class Parser {
         }
         auto token = expect("def");
         auto name = identifier("function name");
-        auto params = parameters(expect("("), ")");
+        Node annotations{"dict", token, {}};
+        auto params = parameters(expect("("), ")", &annotations);
+        if (accept("->")) {
+            auto key = token;
+            key.text = "return";
+            add_annotation(annotations, key);
+        }
         Node body;
         auto const saved_loop_depth = loop_depth_;
         loop_depth_ = 0;
@@ -719,8 +751,10 @@ class Parser {
         loop_depth_ = saved_loop_depth;
         Node result{"def", std::move(token),
                     {std::move(name), std::move(params), std::move(body)}};
-        if (!decorators.children.empty())
+        if (!decorators.children.empty() || !annotations.children.empty())
             result.children.push_back(checked(std::move(decorators)));
+        if (!annotations.children.empty())
+            result.children.push_back(annotation_function(std::move(annotations)));
         return checked(std::move(result));
     }
     [[nodiscard]] Node for_statement() {

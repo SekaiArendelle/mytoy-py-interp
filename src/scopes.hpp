@@ -82,6 +82,7 @@ class ScopeAnalysis {
             if (kind == "def") target(parts[0]);
             for (auto& param : parts[1].children)
                 for (auto& value : param.children) scan(value, comprehension);
+            if (parts.size() > 4) functions_.push_back(&parts[4]); // Deferred sibling, not a child scope.
             functions_.push_back(&node);
         } else if (kind == "alias") {
             // Imports establish bindings but don't block later declarations.

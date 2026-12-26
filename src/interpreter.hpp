@@ -151,6 +151,8 @@ struct Function {
   Value doc;
   Value module; // Global __name__ at definition time, not necessarily a string.
   std::shared_ptr<std::string const> lexical_name;
+  Value annotations{}; // None until the first successful read.
+  Value annotate{}; // Deferred annotation function or a user replacement.
   Value attributes{}; // Lazily allocated, identity-preserving __dict__.
   // Renaming a function must not change lexical names inside its body.
   Value name{definition.children.at(0).token.text};
@@ -212,6 +214,8 @@ class Interpreter {
     void write(Value const &source, Token const &token) const;
   };
   SliceOperands eval_slice_operands(Node const &node);
+  std::optional<Value> lookup_attribute(Value receiver, Token const &token);
+  Value attribute(Value receiver, Token const &token);
   Value make_function(Node const &node);
   Value eval(Node const &node);
   Value invoke(Value const &callee, std::vector<Value> args, Keywords keywords, Token const &token);

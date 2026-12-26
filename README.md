@@ -214,6 +214,10 @@ read-only as a syntax reference.
   built-in function metadata takes precedence over same-named entries.
   Custom attributes support assignment, augmented assignment, unpacking,
   loop and comprehension targets, and deletion with `del`.
+  Function parameter and return annotations are deferred until first access to
+  `__annotations__`. The cached dictionary and `__annotate__` hook can be replaced.
+  Star-unpacked annotations, stringized future annotations and annotationlib
+  formats above 2 are not supported. The runtime's cycle restrictions still apply.
   Lambda expressions support closures, expression bodies, positional-only and
   keyword-only arguments, defaults and variadics. Lambdas created in a
   comprehension share its loop bindings unless captured through defaults.

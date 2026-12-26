@@ -52,6 +52,54 @@ void expect_error(std::string_view label, std::string_view source,
 } // namespace
 
 int main() {
+    expect_output("deferred annotations cache and evaluation order", R"(events = []
+def mark(x):
+    events.append(x)
+    return x
+def f(a: mark('a'), /, b: mark('b')=mark(2), *args: mark('args'), c: mark('c')=3, **kw: mark('kw')) -> later:
+    return a + b + c
+print(f(1), events)
+later = 42
+annotations = getattr(f, '__annotations__')
+print(annotations, events)
+later = 99
+print(f.__annotations__ is annotations, annotations['return'], f.__annotate__(1)['return'])
+)", "6 [2]\n{'a': 'a', 'b': 'b', 'args': 'args', 'c': 'c', 'kw': 'kw', 'return': 42} [2, 'a', 'b', 'args', 'c', 'kw']\nTrue 42 99\n");
+    expect_output("annotation scope is outside function parameters", R"(def outer():
+    def f(x: x, *, y: 'forward') -> str: pass
+    x = 4
+    return f
+f = outer()
+print(f.__annotations__['x'], f.__annotations__['y'], f.__annotations__['return'] is str)
+@lambda fn: fn.__annotations__
+def g() -> 5: pass
+print(g)
+)", "4 forward True\n{'return': 5}\n");
+    expect_output("annotation hook and cache replacement", R"(f = lambda: None
+print(f.__annotations__, f.__annotate__)
+f.__annotate__ = lambda fmt: {'format': fmt}
+a = f.__annotations__
+f.__annotate__ = None
+print(a, a is f.__annotations__)
+def install(fmt):
+    f.__annotations__ = {'inner': 1}
+    return {}
+f.__annotate__ = install
+print(f.__annotations__, f.__annotate__)
+del f.__annotations__
+print(f.__annotations__, a is f.__annotations__)
+)", "{} None\n{'format': 1} True\n{'inner': 1} None\n{} False\n");
+    expect_output("named expressions in annotation lambda bodies", R"(def f(x: lambda: (z:=1)): pass
+print(f.__annotations__['x']())
+)", "1\n");
+    expect_error("annotation dictionary cycle", "def f(): pass\nf.__annotations__['x'] = f", "cyclic");
+    expect_error("annotation hook cycle", "def f(): pass\nf.__annotate__ = f", "cyclic");
+    expect_error("missing annotation", "def f(x: unknown): pass\nprint(f.__annotations__)", "unknown");
+    expect_error("invalid annotation", "def f(): pass\nf.__annotations__ = []", "dict object");
+    expect_error("invalid annotate hook", "def f(): pass\nf.__annotate__ = 2", "callable or None");
+    expect_error("delete annotate hook", "def f(): pass\ndel f.__annotate__", "cannot be deleted");
+    expect_error("bad hook result", "def f(): pass\nf.__annotate__ = lambda x: 1\nf.__annotations__", "must return a dict");
+    expect_error("unsupported format", "def f() -> 42: pass\nf.__annotate__(3)", "unsupported annotation format");
     expect_output("lambda signatures and nested defaults", R"(f = lambda a, /, b=2, *args, c=3, **kw: (a, b, args, c, kw)
 print(f(1), f(4, 5, 6, c=7, a=8))
 print((lambda x=lambda y=lambda z=1: z: y(): x())())

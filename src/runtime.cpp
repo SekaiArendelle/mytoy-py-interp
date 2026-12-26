@@ -1259,6 +1259,8 @@ void reject_cycle(Value const &object, std::vector<Value> const &values, Token c
       if (!functions.insert(fn->get()).second) continue;
       edges.push_back(&(*fn)->defaults);
       edges.push_back(&(*fn)->keyword_defaults);
+      edges.push_back(&(*fn)->annotations);
+      edges.push_back(&(*fn)->annotate);
       edges.push_back(&(*fn)->doc);
       edges.push_back(&(*fn)->module);
       edges.push_back(&(*fn)->attributes);
@@ -1381,15 +1383,26 @@ bool update_metadata(Value const &receiver, Function &fn, Token const &token, Va
     if (!none && !std::holds_alternative<Dict>(value.data))
       fail(token, "__kwdefaults__ must be set to a dict object");
     slot = &fn.keyword_defaults;
+  } else if (name == "__annotations__") {
+    if (!none && !std::holds_alternative<Dict>(value.data))
+      fail(token, "__annotations__ must be set to a dict object");
+    slot = &fn.annotations;
+  } else if (name == "__annotate__") {
+    if (!replacement) fail(token, "__annotate__ cannot be deleted");
+    if (!none && !is_callable(value)) fail(token, "__annotate__ must be callable or None");
+    slot = &fn.annotate;
   } else if (name == "__doc__") slot = &fn.doc;
   else if (name == "__module__") slot = &fn.module;
   else return false;
   if (!none) reject_cycle(receiver, {value}, token);
   *slot = value;
+  if (slot == &fn.annotations) fn.annotate = Value{};
+  if (slot == &fn.annotate && !none) fn.annotations = Value{};
   return true;
 }
+} // namespace
 
-std::optional<Value> lookup_attribute(Value receiver, Token const &token) {
+std::optional<Value> Interpreter::lookup_attribute(Value receiver, Token const &token) {
   auto const &name = token.text;
   if (auto range = std::get_if<Range>(&receiver.data)) {
     if (name == "start") return Value(range->start);
@@ -1407,6 +1420,21 @@ std::optional<Value> lookup_attribute(Value receiver, Token const &token) {
   if (auto fn = std::get_if<std::shared_ptr<Function>>(&receiver.data)) {
     if (name == "__name__") return (*fn)->name;
     if (name == "__qualname__") return (*fn)->qualname;
+    if (name == "__annotate__") return (*fn)->annotate;
+    if (name == "__annotations__") {
+      auto &cached = (*fn)->annotations;
+      if (!std::holds_alternative<Dict>(cached.data)) {
+        auto hook = (*fn)->annotate; // The callback can replace itself or install a cache.
+        auto result = is_callable(hook) ? invoke(hook, {Value(std::int64_t{1})}, {}, token)
+                                        : Value(std::make_shared<Dictionary>());
+        if (!std::holds_alternative<Dict>(result.data)) fail(token, "__annotate__() must return a dict");
+        if (!std::holds_alternative<Dict>(cached.data)) {
+          reject_cycle(receiver, {result}, token);
+          cached = std::move(result);
+        }
+      }
+      return cached;
+    }
     if (name == "__defaults__") return (*fn)->defaults;
     if (name == "__kwdefaults__") return (*fn)->keyword_defaults;
     if (name == "__doc__") return (*fn)->doc;
@@ -1481,11 +1509,12 @@ std::optional<Value> lookup_attribute(Value receiver, Token const &token) {
   return std::nullopt;
 }
 
-Value attribute(Value receiver, Token const &token) {
+Value Interpreter::attribute(Value receiver, Token const &token) {
   if (auto value = lookup_attribute(std::move(receiver), token)) return std::move(*value);
   fail(token, "value has no attribute '" + token.text + "'");
 }
 
+namespace {
 std::span<Value const> parallel_inputs(IteratorState const &state) {
   auto const &owned = *std::get<Tuple>(state.source.data);
   return std::span<Value const>(owned).subspan(state.parallel == Builtin::map ? 1 : 0);
@@ -2918,6 +2947,9 @@ Value Interpreter::call(Function const &function, std::vector<Value> &args,
       fail(token, "missing required argument '" + name + "'");
     }
   }
+  if (function.definition.kind == "annotate" &&
+      comparison(">", frame->values.at(".format"), Value(std::int64_t{2}), token))
+    fail(token, "unsupported annotation format");
   auto const &scope = *function.definition.scope;
   frame->locals = scope.locals;
   for (auto const &[name, depth] : scope.redirects) {
@@ -3496,6 +3528,7 @@ Value Interpreter::make_function(Node const &node) {
     function->doc = function_docstring(body.front().children.front().token);
     body.erase(body.begin()); // Metadata, not an expression to evaluate on every call.
   }
+  if (children.size() > 4) function->annotate = make_function(children[4]);
   function->captured_comprehension = capture_comprehension(scope_);
   return Value(std::move(function));
 }
