@@ -155,7 +155,10 @@ print(a, rest)
     expect_error("for duplicate nested stars", "for a, [*b, *c] in []:\n    pass\n");
     expect_error("for literal target", "for a, 1 in []:\n    pass\n");
     expect_error("for expression target", "for [a + b] in []:\n    pass\n");
-    expect_error("for attribute target", "for a.b in []:\n    pass\n");
+    expect_output("for attribute target", R"(def f(): pass
+for f.x in [1, 2]: print(f.x)
+for a.b in []: pass
+)", "1\n2\n");
     expect_output("for index target", "a = [0]\nfor [a[0]] in [[1],[2]]:\n    print(a)\n", "[1]\n[2]\n");
     expect_output("for starred index target", "a = [0]\nfor *a[0], in [(1,2)]:\n    print(a)\n", "[[1, 2]]\n");
 

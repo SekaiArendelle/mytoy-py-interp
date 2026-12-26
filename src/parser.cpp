@@ -448,11 +448,12 @@ class Parser {
 
     void validate_assignment_target(Node const& target) const {
         if (target.kind == "index" || target.kind == "slice") return;
+        if (target.kind == "attribute" && target.token.text != "__debug__") return;
         if (target.kind == "name" && !reserved(target.token.text) &&
             target.token.text != "__debug__")
             return;
         if (target.kind != "list" && target.kind != "tuple")
-            fail("assignment target must be a writable name, index, slice, list, or tuple");
+            fail("assignment target must be a writable name, attribute, index, slice, list, or tuple");
         bool starred = false;
         for (auto const& child : target.children) {
             if (child.kind == "unpack") {
@@ -472,7 +473,8 @@ class Parser {
             targets.push_back(std::move(target));
             return;
         }
-        if (target.kind == "index" || target.kind == "slice") {
+        if (target.kind == "index" || target.kind == "slice" ||
+            (target.kind == "attribute" && target.token.text != "__debug__")) {
             targets.push_back(std::move(target));
             return;
         }
@@ -481,7 +483,7 @@ class Parser {
                 append_delete_targets(std::move(child), targets);
             return;
         }
-        fail("del target must be a writable name, index, slice, list, or tuple");
+        fail("del target must be a writable name, attribute, index, slice, list, or tuple");
     }
 
     [[nodiscard]] Node simple_statement() {
@@ -557,11 +559,9 @@ class Parser {
                             current().text == "**=" || current().text == "//=" ||
                             current().text == "@=")) {
             auto token = take();
-            if (value.kind != "name" && value.kind != "index" && value.kind != "slice")
-                fail("assignment target must be a writable name, index or slice");
-            if (value.kind == "name" &&
-                (reserved(value.token.text) || value.token.text == "__debug__"))
-                fail("assignment target must be a writable name or index");
+            if (value.kind == "tuple" || value.kind == "list")
+                fail("invalid augmented assignment target");
+            validate_assignment_target(value);
             return checked({"augassign", std::move(token), {std::move(value), tuple_expression()}});
         }
         auto token = value.token;

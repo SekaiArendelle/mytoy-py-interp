@@ -311,14 +311,14 @@ void for_targets() {
     for (auto target_text : {"x", "(x)", "((x))", "x,", "*x,", "[*x]", "(x,)",
                              "[a, (b, *c), *d,]", "*(a, b),", "[]", "()",
                              "a, [b,],", "[a, *[b, *c]]", "x[0]", "[x[0]]",
-                             "x[:]", "[x[0:1]]", "a[0][1], [b[(x in y)], *c[2]]"}) {
+                             "x.y", "(x.y,)", "x[:]", "[x[0:1]]", "a[0][1], [b[(x in y)], *c[2]]"}) {
         auto const text = std::string(target_text);
         (void)mytoy::parse("for " + text + " in rows: pass");
         (void)expression("[0 for " + text + " in rows]");
     }
     for (auto target_text : {"*x", "(*x)", "a, *b, *c", "[a, *b, *c]",
                              "[a, (b, *c, *d)]", "True", "[None]", "(__debug__,)",
-                             "x.y", "(x.y,)", "f()", "(1,)",
+                             "x.__debug__", "(x.__debug__,)", "f()", "(1,)",
                              "a + b", "a if b else c", "[a for a in xs]", "**x,",
                              "a,,b", "(a b)", "[a,,]", ""}) {
         auto const text = std::string(target_text);
@@ -747,12 +747,13 @@ void attributes() {
                         "(\nobj.\nname\n)"})
         (void)verify_depth(expression(source));
     for (auto source : {"obj.x[i] = value", "obj.x[i] += 1",
-                        "for obj.x[i] in values: pass", "[obj.x[i], other] = values"})
+                        "for obj.x[i] in values: pass", "[obj.x[i], other] = values",
+                        "obj.x = value", "obj.x += 1", "a = obj.x = value", "del x.attr",
+                        "[obj.x] = values", "for obj.x in values: pass"})
         (void)verify_depth(mytoy::parse(source));
     for (auto source : {"obj.", "obj..x", "obj.1", "obj.()", "obj.[i]",
                         "obj.if", "obj.True", "obj.None", "obj.class", "obj.and",
-                        "obj.x = value", "obj.x += 1", "a = obj.x = value",
-                        "[obj.x] = values", "for obj.x in values: pass"})
+                        "obj.__debug__ = value", "obj.__debug__ += 1", "del obj.__debug__"})
         rejects(source);
 
     std::string chain = "obj";
@@ -1159,7 +1160,7 @@ void errors() {
              "for x in: pass", "for x in []:",
              "1 += 2", "True += 2", "__debug__ += 2", "f() += 2",
              "x +=", "x += 1 = 2", "def f(): nonlocal x",
-             "try: pass", "raise x", "del x.attr",
+             "try: pass", "raise x",
              "del True", "del False", "del None", "del __debug__",
              "del (True)", "del (None)", "del [a, *b]", "del (a, b + 1)",
              "del [f()]", "del [x for x in xs]",

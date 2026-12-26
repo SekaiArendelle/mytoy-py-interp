@@ -1324,6 +1324,21 @@ bool has_reverse_method(Value const &value) {
          std::holds_alternative<Dict>(value.data) || std::holds_alternative<View>(value.data);
 }
 
+Value function_attributes(Function &fn) {
+  if (std::holds_alternative<std::monostate>(fn.attributes.data))
+    fn.attributes = Value(std::make_shared<Dictionary>());
+  return fn.attributes;
+}
+
+Value writable_attributes(Value const &receiver, Token const &token) {
+  auto fn = std::get_if<std::shared_ptr<Function>>(&receiver.data);
+  auto const &name = token.text;
+  if (!fn || name == "__dict__" || name == "__name__" || name == "__qualname__" ||
+      name == "__defaults__" || name == "__kwdefaults__" || name == "__doc__" || name == "__module__")
+    fail(token, "invalid attribute assignment target '" + name + "'");
+  return function_attributes(**fn);
+}
+
 Value attribute(Value receiver, Token const &token) {
   auto const &name = token.text;
   if (auto range = std::get_if<Range>(&receiver.data)) {
@@ -1346,13 +1361,8 @@ Value attribute(Value receiver, Token const &token) {
     if (name == "__kwdefaults__") return (*fn)->keyword_defaults;
     if (name == "__doc__") return (*fn)->doc;
     if (name == "__module__") return (*fn)->module;
-    auto &attributes = (*fn)->attributes;
-    if (name == "__dict__") {
-      if (std::holds_alternative<std::monostate>(attributes.data))
-        attributes = Value(std::make_shared<Dictionary>());
-      return attributes;
-    }
-    if (auto dict = std::get_if<Dict>(&attributes.data)) {
+    if (name == "__dict__") return function_attributes(**fn);
+    if (auto dict = std::get_if<Dict>(&(*fn)->attributes.data)) {
       auto i = key_index(**dict, Value(name), token);
       if (i != (*dict)->keys.size()) return (*dict)->values[i];
     }
@@ -2508,6 +2518,7 @@ void Interpreter::collect_target_locals(Node const &target, Environment &frame) 
 }
 
 void Interpreter::validate_assignment_target(Node const &target) {
+  if (target.kind == "attribute" && target.children.size() == 1) return;
   if (target.kind == "slice" && target.children.size() == 4) return;
   if (target.kind == "index" && target.children.size() == 2)
     return;
@@ -2535,6 +2546,11 @@ void Interpreter::validate_assignment_target(Node const &target) {
 void Interpreter::assign_target(Node const &target, Value const &value) {
   if (target.kind == "name") {
     scope_->binding(target.token.text)->values.insert_or_assign(target.token.text, value);
+    return;
+  }
+  if (target.kind == "attribute") {
+    auto attrs = writable_attributes(eval(target.children.at(0)), target.token);
+    write_item(attrs, Value(target.token.text), value, target.token);
     return;
   }
   if (target.kind == "index") {
@@ -4048,9 +4064,13 @@ Flow Interpreter::exec(Node const &node, bool in_loop) {
         continue;
       }
       auto object = eval(target.children.at(0));
-      auto key = eval(target.children.at(1));
+      bool const attr = target.kind == "attribute";
+      if (attr) object = writable_attributes(object, target.token);
+      auto key = attr ? Value(target.token.text) : eval(target.children.at(1));
       if (auto dict = std::get_if<Dict>(&object.data)) {
         auto index = key_index(**dict, key, target.token);
+        if (attr && index == (*dict)->keys.size())
+          fail(target.token, "value has no attribute '" + target.token.text + "'");
         if (index == (*dict)->keys.size())
           fail(target.token, "dictionary key not found: " + display(key, true));
         (*dict)->keys.erase((*dict)->keys.begin() + index);
@@ -4083,6 +4103,9 @@ Flow Interpreter::exec(Node const &node, bool in_loop) {
       object = eval(target.children.at(0));
       key = eval(target.children.at(1));
       left = read_item(object, key, target.token);
+    } else if (target.kind == "attribute") {
+      object = eval(target.children.at(0));
+      left = attribute(object, target.token);
     } else if (target.kind == "name") {
       left = lookup(target.token);
     } else {
@@ -4123,6 +4146,8 @@ Flow Interpreter::exec(Node const &node, bool in_loop) {
       slice.write(left, target.token);
     else if (target.kind == "index")
       write_item(object, key, left, target.token);
+    else if (target.kind == "attribute")
+      write_item(writable_attributes(object, target.token), Value(target.token.text), left, target.token);
     else
       scope_->binding(target.token.text)->values.insert_or_assign(target.token.text, std::move(left));
   } else if (node.kind == "def") {

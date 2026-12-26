@@ -112,7 +112,7 @@ read-only as a syntax reference.
   If no item matches, it reports a runtime error without changing the list.
   Except for `dict.update`, methods accept positional arguments only. Saving a method, e.g.
   `push = items.append`, keeps it bound to the original container.
-  Assigning to attributes is not supported.
+  Container method attributes are read-only.
 - Dictionary displays such as `{}` and `{'x': 1, 'y': 2}`, lookup by key,
   membership, length, truth testing, and order-independent equality. Iteration
   yields keys in insertion order. Equal keys replace the value without moving
@@ -197,8 +197,8 @@ read-only as a syntax reference.
   update or delete bindings in the nearest enclosing function.
 - `def`, recursion, nested functions, and `return` with or without a value.
   User-defined functions expose their original `__name__` and lexical
-  `__qualname__` through aliases and after rebinding. Attribute assignment
-  is not supported. `__defaults__` returns the tuple of positional defaults
+  `__qualname__` through aliases and after rebinding. These metadata attributes
+  are read-only. `__defaults__` returns the tuple of positional defaults
   shared with calls, or `None` if absent. `__kwdefaults__` is the live dictionary
   of keyword-only defaults, or `None` if absent. Adding, changing or deleting
   entries affects subsequent calls, but explicit arguments take precedence.
@@ -208,6 +208,8 @@ read-only as a syntax reference.
   (initially `"__main__"`), or `None` if the global has been deleted.
   Each function has a live `__dict__`. String keys provide custom attributes;
   built-in function metadata takes precedence over same-named entries.
+  Custom attributes support assignment, augmented assignment, unpacking,
+  loop and comprehension targets, and deletion with `del`.
   Functions accept positional and explicit keyword arguments.
   Calls can unpack iterables into positional arguments, e.g. `print(*xs, *range(3))`.
   Calls also unpack dictionaries into keyword arguments, e.g. `scale(3, **options)`.
@@ -297,8 +299,7 @@ full Unicode identifier validation or normalization.
 
 Keyword support varies by built-in; see the signatures above, including `sum`, `min`, `max`, `sorted` and `print`
 (`sep`, `end`, `flush` and `file=None` only).
-Import execution, classes, exceptions, generator functions (`yield`), async syntax and pattern matching are not supported yet. `del` does
-not support attributes. The lexer
+Import execution, classes, exceptions, generator functions (`yield`), async syntax and pattern matching are not supported yet. The lexer
 keeps each f-string or t-string as one token, including same-quote strings and
 multiline replacement fields. `--check` does not validate the expressions
 inside those fields, and the interpreter cannot evaluate these literals yet.

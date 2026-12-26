@@ -389,7 +389,9 @@ print(collect())
     expect_error("duplicate nested stars", "print([a for a, [*b, *c] in []])\n");
     expect_error("literal comprehension target", "print([a for a, 1 in []])\n");
     expect_error("expression comprehension target", "print([a for [a + b] in []])\n");
-    expect_error("attribute comprehension target", "print([a for a.b in []])\n");
+    expect_output("attribute comprehension target", R"(def f(): pass
+print([f.x for f.x in [1, 2]], f.x, [a for a.b in []])
+)", "[1, 2] 2 []\n");
     expect_output("index comprehension target", "a = [0]\nprint([a[0] for [a[0]] in [[1],[2]]])\n", "[1, 2]\n");
     expect_output("starred index comprehension target", "a = [0]\nprint([a[0] for *a[0], in [(1,2)]])\n", "[[1, 2]]\n");
 

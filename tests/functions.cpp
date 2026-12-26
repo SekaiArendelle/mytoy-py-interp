@@ -199,6 +199,25 @@ print(f.__name__, f.__dict__ is d, d['__name__'], d[42])
                  "def f(): pass\nf.__dict__['self'] = f\n", "cyclic dictionaries");
     expect_error("indirect function attributes cycle",
                  "def f(): pass\nf.__dict__['xs'] = []\nf.xs.append(f)\n", "cyclic lists");
+    expect_output("function attribute assignment and deletion", R"(def f(): pass
+def receiver():
+    print('receiver')
+    return f
+def rhs():
+    print('rhs')
+    return 3
+receiver().x = rhs()
+receiver().x += rhs()
+f.y = f.z = f.x
+f.a, *f.b = [1, 2, 3]
+del f.y, f.a
+print(f.__dict__)
+)", "rhs\nreceiver\nreceiver\nrhs\n{'x': 6, 'z': 6, 'b': [2, 3]}\n");
+    expect_error("missing augmented function attribute", "def f(): pass\nf.x += 1\n", "no attribute");
+    expect_error("unsupported function metadata write", "def f(): pass\nf.__name__ = 1\n", "assignment target");
+    expect_error("cannot delete function dictionary", "def f(): pass\ndel f.__dict__\n", "assignment target");
+    expect_error("missing function attribute deletion", "def f(): pass\ndel f.x\n", "no attribute");
+    expect_error("direct attribute cycle", "def f(): pass\nf.x = f\n", "cyclic dictionaries");
     expect_output("recursive positional function", R"(def factorial(n):
     if n <= 1:
         return 1
