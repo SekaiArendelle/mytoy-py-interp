@@ -39,7 +39,7 @@ using List = std::shared_ptr<std::vector<Value>>;
 using Tuple = std::shared_ptr<std::vector<Value> const>;
 enum class Builtin {
     print, len, range, list, tuple, dict, set, all, any, boolean, str, repr, absolute,
-    bin, oct, hex, callable, divmod, pow, chr, ord, maketrans, ascii, sorted, minimum, maximum, sum, iter, next, enumerate, zip, count
+    bin, oct, hex, callable, divmod, pow, chr, ord, maketrans, ascii, sorted, minimum, maximum, sum, iter, next, enumerate, zip, reversed, count
 };
 struct Value {
     using Data =
@@ -69,6 +69,7 @@ struct IteratorState {
     std::optional<std::int64_t> counter;
     bool counter_overflow = false;
     unsigned wrapper_depth = 0;
+    bool reverse = false; // index counts consumed elements (bytes for strings) in either direction.
     bool zipped = false;
     bool strict = false;
 

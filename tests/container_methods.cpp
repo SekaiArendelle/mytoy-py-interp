@@ -48,6 +48,59 @@ void expect_error(std::string_view label, std::string_view source,
 } // namespace
 
 int main() {
+    expect_output("reversed sequences and shared progress", R"(f = reversed
+r = f('a猫🙂')
+print(f, callable(f), iter(r) is r, next(r), list(r), next(r, None))
+print(tuple(f((1, 2, 3))), list(f('')), list(f([])), list(f(range(2, 2))))
+print(list(zip(reversed('a猫'), reversed(range(2)))))
+print(list(enumerate(reversed(range(8, -2, -3)))))
+)", "<class 'reversed'> True True 🙂 ['猫', 'a'] None\n(3, 2, 1) [] [] []\n[('猫', 1), ('a', 0)]\n[(0, -1), (1, 2), (2, 5), (3, 8)]\n");
+    expect_output("reversed live list slots and permanent exhaustion", R"(a = [1, 2]
+r = reversed(a)
+a.append(3)
+a[1] = 4
+print(next(r), list(r))
+r = reversed(a)
+a.pop()
+print(next(r, None))
+a.append(5)
+print(list(r))
+b = []
+print(next(reversed([b])) is b)
+)", "4 [1]\nNone\n[]\nTrue\n");
+    expect_output("reversed dictionary insertion order and live values", R"(d = {'x': 1, 'y': 2, 'z': 3}
+del d['y']
+r = reversed(d.items())
+d['x'] = 4
+print(list(reversed(d)), list(reversed(d.keys())), list(reversed(d.values())), list(r))
+)", "['z', 'x'] ['z', 'x'] [3, 4] [('z', 3), ('x', 4)]\n");
+    expect_output("reversed range extremes", R"(lo = -9223372036854775808
+hi = 9223372036854775807
+r = reversed(range(lo, hi))
+print(next(r), next(r))
+print(list(reversed(range(hi, lo, lo))))
+)", "9223372036854775806 9223372036854775805\n[-1, 9223372036854775807]\n");
+    expect_output("reversed zip remaining lengths and shared cursor", R"(r = reversed('猫ab🙂')
+print(next(r), list(zip(r, range(1000001))))
+r = reversed(range(6))
+print(list(zip(r, r, strict=True)))
+a = [1, 2]
+r = reversed(a)
+a.append(3)
+print(list(zip(r, range(1000001))))
+r = reversed(a)
+a.pop()
+print(list(zip(r, range(1000001))))
+)", "🙂 [('b', 0), ('a', 1), ('猫', 2)]\n[(5, 4), (3, 2), (1, 0)]\n[(2, 0), (1, 1)]\n[]\n");
+    expect_error("reversed no arg", "reversed()\n", "one argument");
+    expect_error("reversed extra", "reversed([], [])\n", "one argument");
+    expect_error("reversed keyword", "reversed(object=[])\n", "keyword");
+    expect_error("reversed set", "reversed({1})\n", "not reversible");
+    expect_error("reversed iterator", "reversed(iter([1]))\n", "not reversible");
+    expect_error("reversed cycle", "a = []\na.append(reversed(a))\n", "cyclic lists");
+    expect_error("reversed dict mutation", "d = {}\nr = reversed(d)\nd[1] = 2\nnext(r, 0)\n", "changed size");
+    expect_error("reversed view mutation", "d = {1: 0}\nr = reversed(d.keys())\ndel d[1]\nd[2] = 0\nnext(r)\n", "keys changed");
+    expect_error("reversed range limit", "list(reversed(range(1000001)))\n", "range too large");
     expect_output("zip signatures and tuple rows", R"(f = zip
 z = f('a猫', [1, 2], strict=True)
 print(f, callable(f), f is zip, z, iter(z) is z)

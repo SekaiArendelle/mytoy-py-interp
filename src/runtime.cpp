@@ -245,6 +245,7 @@ std::string display(Value const &value, bool repr) {
             if (*builtin == Builtin::ascii) return "<built-in function ascii>";
             if (*builtin == Builtin::maximum) return "<built-in function max>";
             if (*builtin == Builtin::minimum) return "<built-in function min>";
+            if (*builtin == Builtin::reversed) return "<class 'reversed'>";
             if (*builtin == Builtin::zip) return "<class 'zip'>";
             if (*builtin == Builtin::enumerate) return "<class 'enumerate'>";
             if (*builtin == Builtin::next) return "<built-in function next>";
@@ -1356,9 +1357,15 @@ std::uint64_t remaining_zip(IteratorState const &root) {
           left = range->size() - state->index;
         } else if (auto text = std::get_if<std::string>(&data)) {
           // String iterator indices are byte offsets, not code point counts.
-          left = string_length(std::string_view(*text).substr(state->index));
+          auto bytes = std::string_view(*text);
+          if (state->reverse) bytes.remove_suffix(state->index);
+          else bytes.remove_prefix(state->index);
+          left = string_length(bytes);
         } else if (auto items = iteration_items(state->source)) {
-          if (items->size() > state->index) left = items->size() - state->index;
+          if (state->reverse) {
+            auto remaining = state->initial_size - state->index;
+            if (remaining <= items->size()) left = remaining;
+          } else if (items->size() > state->index) left = items->size() - state->index;
         } else if (std::holds_alternative<View>(data)) {
           left = state->initial_size - state->index;
         }
@@ -2144,7 +2151,9 @@ bool IteratorState::advance(Value &value, Token const &origin) {
     if (auto view = std::get_if<View>(&source.data)) {
       check_dictionary(*(*view)->owner);
       if (index >= initial_size) return exhaust();
-      value = view_item(**view, static_cast<std::size_t>(index++));
+      auto pos = reverse ? initial_size - 1 - index : index;
+      value = view_item(**view, static_cast<std::size_t>(pos));
+      ++index;
       return true;
     }
     if (auto items = iteration_items(source)) {
@@ -2152,22 +2161,36 @@ bool IteratorState::advance(Value &value, Token const &origin) {
         check_dictionary(**dict);
       if (items->size() != initial_size && std::holds_alternative<Set>(source.data))
         fail(origin, "set changed size during iteration");
-      if (index >= items->size())
-        return exhaust();
-      value = (*items)[static_cast<std::size_t>(index++)];
+      // A reverse list cursor starts at the original last slot. Appending
+      // doesn't move it, and shrinking past the next slot ends iteration.
+      if (reverse && index >= initial_size) return exhaust();
+      auto pos = reverse ? initial_size - 1 - index : index;
+      if (pos >= items->size()) return exhaust();
+      value = (*items)[static_cast<std::size_t>(pos)];
+      ++index;
       return true;
     }
     if (auto range = std::get_if<Range>(&source.data)) {
       if (index >= range->size())
         return exhaust();
+      auto pos = reverse ? range->size() - 1 - index : index;
       auto bits = static_cast<std::uint64_t>(range->start) +
-                  index++ * static_cast<std::uint64_t>(range->step);
+                  pos * static_cast<std::uint64_t>(range->step);
+      ++index;
       value = Value(std::bit_cast<std::int64_t>(bits));
       return true;
     }
     auto const &text = std::get<std::string>(source.data);
     if (index >= text.size())
       return exhaust();
+    if (reverse) {
+      auto end = text.size() - static_cast<std::size_t>(index);
+      auto begin = end - 1;
+      while (begin && !starts_code_point(text[begin])) --begin;
+      value = Value(text.substr(begin, end - begin));
+      index += end - begin;
+      return true;
+    }
     auto begin = static_cast<std::size_t>(index++);
     while (index < text.size() &&
            (static_cast<unsigned char>(text[static_cast<std::size_t>(index)]) & 0xc0) == 0x80)
@@ -2338,6 +2361,7 @@ Value Interpreter::lookup(Token const &token) {
   if (token.text == "ascii") return Value(Builtin::ascii);
   if (token.text == "max") return Value(Builtin::maximum);
   if (token.text == "min") return Value(Builtin::minimum);
+  if (token.text == "reversed") return Value(Builtin::reversed);
   if (token.text == "zip") return Value(Builtin::zip);
   if (token.text == "enumerate") return Value(Builtin::enumerate);
   if (token.text == "next") return Value(Builtin::next);
@@ -3405,6 +3429,17 @@ Value Interpreter::invoke_native(Value const &callee, std::vector<Value> &args, 
       if ((*it)->next(item, token)) return item;
       if (args.size() == 2) return args[1];
       fail(token, "StopIteration");
+    }
+    if (*builtin == Builtin::reversed) {
+      if (args.size() != 1) fail(token, "reversed expects one argument");
+      auto const &data = args[0].data;
+      if (!sequence_items(args[0]) && !std::holds_alternative<std::string>(data) &&
+          !std::holds_alternative<Range>(data) && !std::holds_alternative<Dict>(data) &&
+          !std::holds_alternative<View>(data))
+        fail(token, "object is not reversible");
+      auto state = std::make_shared<IteratorState>(std::move(args[0]), token);
+      state->reverse = true;
+      return Value(std::move(state));
     }
     if (*builtin == Builtin::iter) {
       if (args.size() != 1) fail(token, "iter expects one iterable argument");

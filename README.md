@@ -216,6 +216,9 @@ read-only as a syntax reference.
   accept keywords. An existing input iterator shares progress with the wrapper.
   Indices are signed 64-bit; overflow is reported only when another item requires
   an unrepresentable index. Nesting is limited to 128 combined enumerate/zip wrappers.
+- `reversed(object, /)` lazily traverses lists, tuples, Unicode strings, ranges,
+  dictionaries and dictionary views backwards. Reverse list iteration starts at
+  the original last index and reads live elements. Sets and iterators are rejected.
 - `zip(*iterables, strict=False)` produces tuples lazily, advancing inputs from left
   to right until the shortest ends. A truthy keyword-only `strict` reports unequal
   lengths during iteration. Repeated iterator arguments share their position.
