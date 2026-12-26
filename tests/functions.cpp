@@ -76,6 +76,22 @@ print(exported.__name__, exported.__qualname__)
 print(f.__name__, f.__qualname__)
 )", "exported exported\nlocal outer.<locals>.install.<locals>.local\n");
     expect_error("functions reject generator attributes", "def f(): pass\nf.gi_state\n", "no attribute");
+    expect_output("positional default tuple excludes keyword-only defaults", R"(def required(a, *, flag=True): pass
+def mixed(a=1, /, b=None, c=3, *args, d=4, e=5): return a, b, c, d, e
+print(required.__defaults__, mixed.__defaults__, mixed.__defaults__ is mixed.__defaults__)
+print(mixed(7, c=8, d=9), mixed())
+)", "None (1, None, 3) True\n(7, None, 8, 9, 5) (1, None, 3, 4, 5)\n");
+    expect_output("defaults share definition-time objects with calls", R"(def make():
+    def f(items=[]): return items
+    return f
+f = make()
+g = make()
+f.__defaults__[0].append(1)
+f().append(2)
+print(f.__defaults__, f() is f.__defaults__[0], g.__defaults__)
+)", "([1, 2],) True ([],)\n");
+    expect_error("cycle via exposed defaults", "a = []\ndef f(x=a): pass\na.append(f.__defaults__)\n", "cyclic lists");
+    expect_error("cycle via keyword default", "a = []\ndef f(x=1, *, y=a): pass\na.append(f)\n", "cyclic lists");
     expect_output("recursive positional function", R"(def factorial(n):
     if n <= 1:
         return 1

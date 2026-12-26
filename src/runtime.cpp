@@ -1247,8 +1247,10 @@ void reject_cycle(Value const &object, std::vector<Value> const &values, Token c
     } else if (auto view = std::get_if<View>(&value.data)) {
       pending.push_back(&(*view)->owner->keys);
       pending.push_back(&(*view)->owner->values);
-    } else if (auto fn = std::get_if<std::shared_ptr<Function>>(&value.data))
-      pending.push_back(std::addressof((*fn)->defaults));
+    } else if (auto fn = std::get_if<std::shared_ptr<Function>>(&value.data)) {
+      edges.push_back(&(*fn)->defaults);
+      pending.push_back(std::addressof((*fn)->keyword_defaults));
+    }
   }
   // Every operation that can populate an empty list validates its incoming
   // values here. Remember writes even if a later deletion releases storage.
@@ -1338,6 +1340,7 @@ Value attribute(Value receiver, Token const &token) {
   if (auto fn = std::get_if<std::shared_ptr<Function>>(&receiver.data)) {
     if (name == "__name__") return Value((*fn)->definition.children.at(0).token.text);
     if (name == "__qualname__") return Value(*(*fn)->lexical_name);
+    if (name == "__defaults__") return (*fn)->defaults;
   }
   auto builtin = std::get_if<Builtin>(&receiver.data);
   if (name == "maketrans" && (std::holds_alternative<std::string>(receiver.data) ||
@@ -2731,11 +2734,14 @@ Value Interpreter::call(Function const &function, std::vector<Value> &args,
     frame->values.emplace(star->token.text, sequence_result(std::move(extra), true));
   // Keyword-only defaults need not form a suffix. Consume one stored value
   // per default expression even if an explicit argument overrides it.
-  std::size_t next_default = 0;
+  std::size_t next_default = 0, next_keyword_default = 0;
   for (auto const &param : params) {
     auto const &name = param.token.text;
     if (!param.children.empty()) {
-      frame->values.try_emplace(name, function.defaults.at(next_default++));
+      auto const &value = param.kind == "kwonly"
+          ? function.keyword_defaults.at(next_keyword_default++)
+          : std::get<Tuple>(function.defaults.data)->at(next_default++);
+      frame->values.try_emplace(name, value);
     } else if (!frame->values.contains(name)) {
       if (param.kind == "kwonly")
         fail(token, "missing required keyword-only argument '" + name + "'");
@@ -4056,15 +4062,24 @@ Flow Interpreter::exec(Node const &node, bool in_loop) {
       scope_->binding(target.token.text)->values.insert_or_assign(target.token.text, std::move(left));
   } else if (node.kind == "def") {
     // Evaluate defaults in the defining scope before rebinding the function name.
-    std::vector<Value> defaults;
-    for (auto const &param : children.at(1).children)
-      if (!param.children.empty())
-        defaults.push_back(eval(param.children.front()));
+    List defaults;
+    std::vector<Value> keyword_defaults;
+    for (auto const &param : children.at(1).children) {
+      if (param.children.empty()) continue;
+      if (param.kind == "kwonly") {
+        keyword_defaults.push_back(eval(param.children.front()));
+      } else {
+        if (!defaults) defaults = std::make_shared<std::vector<Value>>();
+        defaults->push_back(eval(param.children.front()));
+      }
+    }
     auto const &name = children.at(0).token.text;
     auto *binding = scope_->binding(name);
     auto qualified = binding == &globals_ ? name : scope_->qualify(name);
     auto lexical = std::make_shared<std::string const>(std::move(qualified));
-    auto function = std::make_shared<Function>(Function{node, scope_, std::move(defaults), std::move(lexical)});
+    auto positional = defaults ? sequence_result(std::move(defaults), true) : Value{};
+    auto function = std::make_shared<Function>(Function{node, scope_, std::move(positional),
+                                                        std::move(keyword_defaults), std::move(lexical)});
     binding->values.insert_or_assign(name, Value(function));
   } else if (node.kind == "return") {
     if (call_depth_ == 0)

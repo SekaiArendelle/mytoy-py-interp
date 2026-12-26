@@ -140,7 +140,8 @@ struct Environment : std::enable_shared_from_this<Environment> {
 struct Function {
   Node definition;
   Environment *closure;
-  std::vector<Value> defaults;
+  Value defaults; // None or a persistent tuple, including its Python identity.
+  std::vector<Value> keyword_defaults;
   std::shared_ptr<std::string const> lexical_name;
 };
 

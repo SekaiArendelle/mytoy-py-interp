@@ -198,7 +198,9 @@ read-only as a syntax reference.
 - `def`, recursion, nested functions, and `return` with or without a value.
   User-defined functions expose their original `__name__` and lexical
   `__qualname__` through aliases and after rebinding. Attribute assignment
-  is not supported. Functions accept positional and explicit keyword arguments.
+  is not supported. `__defaults__` returns the tuple of positional defaults
+  shared with calls, or `None` if absent. Keyword-only defaults are excluded.
+  Functions accept positional and explicit keyword arguments.
   Calls can unpack iterables into positional arguments, e.g. `print(*xs, *range(3))`.
   Calls also unpack dictionaries into keyword arguments, e.g. `scale(3, **options)`.
   Keys must be strings. Duplicate keywords are errors, not replacements.
