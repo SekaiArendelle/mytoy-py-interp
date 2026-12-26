@@ -48,6 +48,17 @@ void expect_error(std::string_view label, std::string_view source,
 } // namespace
 
 int main() {
+    expect_output("range count uses numeric membership", R"(r = range(5, -4, -2)
+f = r.count
+print(f(5), f(-3), f(-4), f(2), f(True), f(False), f(1.0), f(1.5), f('1'), f([]))
+print(range(0).count(0), range(3).count(False), range(3).count(3))
+lo = -9223372036854775808
+hi = 9223372036854775807
+print(range(lo, hi).count(hi - 1), range(hi, lo, lo).count(-1), range(lo, hi).count(9223372036854775808.0))
+)", "1 1 0 0 1 0 1 0 0 0\n0 1 0\n1 1 0\n");
+    expect_error("range count missing", "range(3).count()\n", "exactly one");
+    expect_error("range count extra", "range(3).count(1, 2)\n", "exactly one");
+    expect_error("range count keyword", "range(3).count(value=1)\n", "keyword");
     expect_output("sorted creates an independent shallow list", R"(child = [2]
 a = [child, [1]]
 b = sorted(a)

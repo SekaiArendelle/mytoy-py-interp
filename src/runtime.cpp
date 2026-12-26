@@ -1289,6 +1289,7 @@ Value attribute(Value receiver, Token const &token) {
   if (((name == "is_integer" || name == "conjugate" || name == "as_integer_ratio") && numeric(receiver)) ||
       ((name == "bit_length" || name == "bit_count") && integral(receiver)) ||
       (string_method && std::holds_alternative<std::string>(receiver.data)) ||
+      (name == "count" && std::holds_alternative<Range>(receiver.data)) ||
       ((name == "count" || name == "index") && sequence_items(receiver)) ||
       (list_method && std::holds_alternative<List>(receiver.data)) ||
       (dict_method && std::holds_alternative<Dict>(receiver.data)) ||
@@ -1899,6 +1900,8 @@ Value call_method(BoundMethod const &method, std::vector<Value> &args, Token con
   }
   if (method.name == "count") {
     if (args.size() != 1) fail(token, "count expects exactly one argument");
+    if (std::holds_alternative<Range>(receiver.data))
+      return Value(std::int64_t{comparison("in", args[0], receiver, token)});
     auto matches = std::ranges::count_if(*sequence_items(receiver), [&](Value const &item) {
       return same_item(item, args[0], token);
     });

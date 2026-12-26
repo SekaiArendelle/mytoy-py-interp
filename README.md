@@ -20,6 +20,8 @@ read-only as a syntax reference.
   Slicing a `range` returns another `range` without materializing its elements.
   For example, `range(10)[1:8:3]` returns `range(1, 8, 3)`. The resulting start,
   stop and step must fit in signed 64-bit integers. Slice assignment is not supported.
+- `range.count(value, /)` returns 0 or 1 using constant-time numeric membership
+  without materializing the range.
 - Sets: `set()`, `set(iterable)`, displays (`{1, *items}`), membership, equality,
   length and iteration. Use `set()` for the empty set; `{}` is a dictionary.
   A range passed to `set` or unpacked directly into a set is limited to 1,000,000
