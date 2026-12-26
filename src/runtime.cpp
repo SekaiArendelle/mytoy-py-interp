@@ -1296,6 +1296,17 @@ Value real_part(Value const &receiver) {
   return receiver;
 }
 
+Value numeric_negative(Value const &value, Token const &token) {
+  if (integral(value)) return Value(subtract(0, integer(value, token), token));
+  return Value(-real(value, token));
+}
+
+Value numeric_absolute(Value const &value, Token const &token) {
+  if (auto x = std::get_if<double>(&value.data)) return Value(std::fabs(*x));
+  if (!integral(value)) fail(token, "abs expects a number");
+  return integer(value, token) < 0 ? numeric_negative(value, token) : real_part(value);
+}
+
 Value checked_float_integer(double x, Token const &token) {
   if (std::isnan(x)) fail(token, "cannot convert float NaN to integer");
   if (std::isinf(x)) fail(token, "cannot convert float infinity to integer");
@@ -1576,10 +1587,11 @@ std::optional<Value> Interpreter::lookup_attribute(Value receiver, Token const &
   bool set_method = name == "add" || name == "remove" || name == "discard" ||
                     name == "pop" || name == "clear" || name == "copy" ||
                     is_set_relation(name) || !set_operator(name).empty();
-  if (((name == "__int__" || name == "__float__" || name == "__round__" || name == "__trunc__" || name == "__floor__" || name == "__ceil__" ||
+  if (((name == "__pos__" || name == "__neg__" || name == "__abs__" ||
+        name == "__int__" || name == "__float__" || name == "__round__" || name == "__trunc__" || name == "__floor__" || name == "__ceil__" ||
         name == "is_integer" || name == "conjugate" || name == "as_integer_ratio") && numeric(receiver)) ||
       (name == "hex" && std::holds_alternative<double>(receiver.data)) ||
-      ((name == "__index__" || name == "bit_length" || name == "bit_count") && integral(receiver)) ||
+      ((name == "__invert__" || name == "__index__" || name == "bit_length" || name == "bit_count") && integral(receiver)) ||
       (string_method && std::holds_alternative<std::string>(receiver.data)) ||
       ((name == "count" || name == "index") &&
        (sequence_items(receiver) || std::holds_alternative<Range>(receiver.data))) ||
@@ -2438,7 +2450,10 @@ Value call_method(BoundMethod const &method, std::vector<Value> &args, Token con
     }
     if (!args.empty()) fail(token, method.name + " expects no arguments");
     if (method.name == "__float__") return integral(receiver) ? Value(real(receiver, token)) : receiver;
-    if (method.name == "__index__") return real_part(receiver);
+    if (method.name == "__index__" || method.name == "__pos__") return real_part(receiver);
+    if (method.name == "__neg__") return numeric_negative(receiver, token);
+    if (method.name == "__abs__") return numeric_absolute(receiver, token);
+    if (method.name == "__invert__") return Value(~integer(receiver, token));
     if (method.name == "__int__" || method.name == "__trunc__" ||
         method.name == "__floor__" || method.name == "__ceil__") {
       if (integral(receiver)) return real_part(receiver);
@@ -3829,13 +3844,8 @@ Value Interpreter::eval(Node const &node) {
       return Value(~integer(value, token));
     if (!numeric(value))
       fail(token, "invalid unary operand");
-    if (token.text == "+")
-      return std::holds_alternative<bool>(value.data) ? Value(integer(value, token)) : value;
-    if (token.text == "-") {
-      if (integral(value))
-        return Value(subtract(0, integer(value, token), token));
-      return Value(-real(value, token));
-    }
+    if (token.text == "+") return real_part(value);
+    if (token.text == "-") return numeric_negative(value, token);
     fail(token, "unsupported unary operator");
   }
   if (kind == "binary") {
@@ -4400,13 +4410,7 @@ Value Interpreter::invoke_native(Value const &callee, std::vector<Value> &args, 
     if (*builtin == Builtin::absolute) {
       if (args.size() != 1)
         fail(token, "abs expects one argument");
-      auto const &value = args.front();
-      if (auto number = std::get_if<double>(&value.data))
-        return Value(std::fabs(*number));
-      if (!integral(value))
-        fail(token, "abs expects a number");
-      auto number = integer(value, token);
-      return Value(number < 0 ? subtract(0, number, token) : number);
+      return numeric_absolute(args.front(), token);
     }
     if (*builtin == Builtin::repr || *builtin == Builtin::ascii) {
       bool escape = *builtin == Builtin::ascii;

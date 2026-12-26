@@ -691,6 +691,19 @@ print(y.__float__() is y)
     output("print(abs(-0.0), abs(-2.5), abs(2.0), abs(-9223372036854775807))\n",
            "0.0 2.5 2.0 9223372036854775807\n");
     output("f = abs\nabs = -3\nprint(f, f(*[abs]))\n", "<built-in function abs> 3\n");
+    output(R"(n = 9007199254740993
+print(n.__pos__() is n, n.__abs__() is n, abs(n) is n, n.__neg__())
+print(True.__pos__(), True.__neg__(), False.__abs__(), True.__invert__(), (-3).__invert__())
+x = -0.0
+print(x.__pos__() is x, x.__pos__(), x.__neg__(), x.__abs__())
+f = (-2.75).__abs__
+print(f(), float('inf').__neg__(), float('-inf').__abs__())
+)", "True True True -9007199254740993\n1 -1 0 -2 2\nTrue -0.0 0.0 0.0\n2.75 -inf inf\n");
+    error("(-9223372036854775808).__neg__()", "integer overflow");
+    error("(-9223372036854775808).__abs__()", "integer overflow");
+    error("(1.0).__invert__()", "no attribute");
+    error("(1).__pos__(1)", "no arguments");
+    error("True.__abs__(x=1)", "keyword");
     error("abs(-9223372036854775808)", "integer overflow");
     error("abs('1')", "expects a number");
     error("abs()", "one argument");

@@ -257,6 +257,8 @@ read-only as a syntax reference.
 - `float()` returns 0.0. `float(x)` accepts integers, booleans, floats and decimal
   strings, including exponents, Unicode decimal digits, underscores, signed
   infinities and NaNs.
+- Numeric `__pos__()`, `__neg__()` and `__abs__()` mirror `+x`, `-x` and `abs(x)`.
+  Integers and booleans also support `__invert__()` (`~x`).
 - Integers, booleans and floats expose `__int__()` and `__float__()`. Only integers
   and booleans expose `__index__()`, which returns an integer.
 - Numeric `__trunc__()`, `__floor__()` and `__ceil__()` return integers, rounding
