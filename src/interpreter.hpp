@@ -76,13 +76,18 @@ struct IteratorState {
     bool reverse = false; // index counts consumed elements (bytes for strings) in either direction.
     bool filtering = false;
     // Also identifies a generator after releasing its suspended frame.
-    std::shared_ptr<std::string const> generator_qualname;
+    struct GeneratorNames {
+        Value name;
+        Value qualname;
+    };
+    std::unique_ptr<GeneratorNames> generator_names;
     std::optional<Builtin> parallel; // zip owns its inputs; map also owns a leading callback.
     bool strict = false;
 
     IteratorState(Interpreter &owner, std::shared_ptr<Environment> frame,
                   std::shared_ptr<std::string const> name)
-        : generator(std::move(frame)), callback_owner(&owner), generator_qualname(std::move(name)) {}
+        : generator(std::move(frame)), callback_owner(&owner), generator_names(
+              std::make_unique<GeneratorNames>(Value(std::string("<genexpr>")), Value(*name))) {}
     IteratorState(Value value, Token const &token);
     bool next(Value &value, Token const &origin);
 

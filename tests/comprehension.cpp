@@ -135,6 +135,25 @@ print(make())
 print(next(outer()()))
 )", "('outer.<locals>.install.<locals>.make.<locals>.<genexpr>', 'outer.<locals>.install.<locals>.make.<locals>.<genexpr>.<genexpr>')\n");
     expect_error("plain iterator has no generator name", "iter([]).__name__\n", "no attribute");
+    expect_output("generator names stay writable independently of lexical scope", R"(g = ((j for j in [i]) for i in [1])
+a = g
+label = 'changed'
+g.__name__ = label
+a.__qualname__ = 'public'
+print(a.__name__ is label, repr(g))
+child = next(a)
+print(child.__qualname__, list(child))
+g.close()
+g.__qualname__ += '.done'
+print(a.__name__, a.__qualname__, list(g))
+empty = (i for i in [])
+list(empty)
+empty.__name__ = 'empty'
+print(empty.__name__, empty.__qualname__)
+)", "True <generator object public>\n<genexpr>.<genexpr> [1]\nchanged public.done []\nempty <genexpr>\n");
+    expect_error("invalid generator name", "g = (x for x in [])\ng.__name__ = 1", "string object");
+    expect_error("cannot delete generator qualname", "g = (x for x in [])\ndel g.__qualname__", "string object");
+    expect_error("ordinary iterator name write", "iter([]).__name__ = 'x'", "assignment target");
     expect_error("plain iterator has no generator qualname", "iter([]).__qualname__\n", "no attribute");
     expect_output("generator expression never delegates", R"(g = (g.gi_yieldfrom for i in [1])
 print(g.gi_yieldfrom, next(g) is None, g.gi_yieldfrom)

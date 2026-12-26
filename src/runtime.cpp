@@ -299,7 +299,8 @@ std::string display(Value const &value, bool repr) {
         if (auto method = std::get_if<Method>(&value.data))
             return "<built-in method " + (*method)->name + ">";
         if (auto it = std::get_if<Iterator>(&value.data)) {
-            if ((*it)->generator_qualname) return "<generator object <genexpr>>";
+            if (auto const &names = (*it)->generator_names)
+                return "<generator object " + std::get<std::string>(names->qualname.data) + ">";
             if ((*it)->filtering) return "<filter object>";
             return (*it)->parallel == Builtin::map ? "<map object>" : (*it)->parallel ? "<zip object>" :
                    (*it)->counter ? "<enumerate object>" : "<iterator>";
@@ -1335,6 +1336,22 @@ Value function_attributes(Function &fn) {
   return fn.attributes;
 }
 
+bool update_name(Value const &receiver, Token const &token, Value const &value) {
+  bool simple = token.text == "__name__";
+  if (!simple && token.text != "__qualname__") return false;
+  Value *slot;
+  if (auto fn = std::get_if<std::shared_ptr<Function>>(&receiver.data)) {
+    slot = simple ? &(*fn)->name : &(*fn)->qualname;
+  } else if (auto it = std::get_if<Iterator>(&receiver.data); it && (*it)->generator_names) {
+    auto &names = *(*it)->generator_names;
+    slot = simple ? &names.name : &names.qualname;
+  } else return false;
+  if (!std::holds_alternative<std::string>(value.data))
+    fail(token, token.text + " must be set to a string object");
+  *slot = value;
+  return true;
+}
+
 Function &attribute_owner(Value const &receiver, Token const &token) {
   auto fn = std::get_if<std::shared_ptr<Function>>(&receiver.data);
   if (!fn) fail(token, "invalid attribute assignment target '" + token.text + "'");
@@ -1348,12 +1365,7 @@ bool update_metadata(Value const &receiver, Function &fn, Token const &token, Va
   auto const &value = replacement ? *replacement : cleared;
   bool none = std::holds_alternative<std::monostate>(value.data);
   Value *slot;
-  if (name == "__name__" || name == "__qualname__") {
-    if (!std::holds_alternative<std::string>(value.data))
-      fail(token, name + " must be set to a string object");
-    (name == "__name__" ? fn.name : fn.qualname) = value;
-    return true;
-  } else if (name == "__dict__") {
+  if (name == "__dict__") {
     if (!replacement) fail(token, "cannot delete __dict__");
     if (!std::holds_alternative<Dict>(value.data)) fail(token, "__dict__ must be set to a dictionary");
     slot = &fn.attributes;
@@ -1411,9 +1423,9 @@ Value attribute(Value receiver, Token const &token) {
     return Value(std::make_shared<BoundMethod const>(Value(Builtin::dict), name));
   }
   auto iterator = std::get_if<Iterator>(&receiver.data);
-  if (iterator && (*iterator)->generator_qualname) {
-    if (name == "__name__") return Value(std::string("<genexpr>"));
-    if (name == "__qualname__") return Value(*(*iterator)->generator_qualname);
+  if (iterator && (*iterator)->generator_names) {
+    if (name == "__name__") return (*iterator)->generator_names->name;
+    if (name == "__qualname__") return (*iterator)->generator_names->qualname;
     using Phase = Generator::Phase;
     auto const &frame = (*iterator)->generator;
     if (name == "gi_running") return Value(frame && frame->suspended->phase == Phase::running);
@@ -2333,6 +2345,7 @@ void write_item(Value const &object, Value const &key, Value const &value, Token
 }
 
 void write_attribute(Value const &receiver, Token const &token, Value const &value) {
+  if (update_name(receiver, token, value)) return;
   auto &fn = attribute_owner(receiver, token);
   if (!update_metadata(receiver, fn, token, &value))
     write_item(function_attributes(fn), Value(token.text), value, token);
@@ -2468,7 +2481,7 @@ bool IteratorState::advance_callable(Value &value, Token const &origin) {
 }
 
 bool IteratorState::advance(Value &value, Token const &origin) {
-    if (generator_qualname) {
+    if (generator_names) {
       if (!generator) return false;
       if (callback_owner->resume(*generator, value, origin)) return true;
       finish_generator(*this);
@@ -4110,6 +4123,7 @@ Flow Interpreter::exec(Node const &node, bool in_loop) {
       auto object = eval(target.children.at(0));
       bool const attr = target.kind == "attribute";
       if (attr) {
+        if (update_name(object, target.token, Value{})) continue;
         auto &fn = attribute_owner(object, target.token);
         if (update_metadata(object, fn, target.token, nullptr)) continue;
         object = function_attributes(fn);
