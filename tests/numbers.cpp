@@ -63,6 +63,10 @@ print(int(chr(0x1e5f1)), int(chr(0x1e5fa)), int(chr(0x1e950)))
         output("non-BMP decimal run at " + start,
                "print([int(chr(" + start + " + d)) for d in range(10)])\n",
                "[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]\n");
+        output("non-BMP float run at " + start,
+               "d = [chr(" + start + " + i) for i in range(10)]\n"
+               "print(float(d[1] + '_' + d[2] + '.' + ''.join(d[3:]) + 'e+' + d[0] + '_' + d[1]))\n",
+               "123.456789\n");
     }
     output("integer conversion", R"(print(int, int(), int(True), int(False), int(3.9), int(-3.9))
 n = 12345
@@ -79,6 +83,7 @@ print(f.__annotations__['n'] is int, f.__annotations__['return'] is int)
                         "int('1', 2.0)", "int('1', 2, base=2)", "int(1, 2)", "int(x=1)", "int(base=0)",
                         "int(None)", "int([])", "int('+-2')", "int('0x-1', 16)", "int('1 2')", "int('²')", "int(chr(0x1e5f0))",
                         "int(chr(0x1e5fb))", "int(chr(0x1d7cd))", "int(chr(0x1d800))",
+                        "float('1.' + chr(0x1e5f0))", "float('1e' + chr(0x1e5fb))",
                         "float(None)", "float(x=1)", "float(1, 2)", "float('')", "float('1e')", "float('1e_2')",
                         "float('1_.0')", "float('1._2')", "float('_1')", "float('1_')", "float('1__2')",
                         "float('+-1')", "float('nan(1)')", "float('0x10')", "float('1 2')", "int(float('nan'))"}) {
