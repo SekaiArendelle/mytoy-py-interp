@@ -12,6 +12,7 @@
 #include <limits>
 #include <map>
 #include <ostream>
+#include <span>
 #include <stdexcept>
 #include <string_view>
 #include <unordered_set>
@@ -259,6 +260,7 @@ std::string display(Value const &value, bool repr) {
             if (*builtin == Builtin::maximum) return "<built-in function max>";
             if (*builtin == Builtin::minimum) return "<built-in function min>";
             if (*builtin == Builtin::reversed) return "<class 'reversed'>";
+            if (*builtin == Builtin::map) return "<class 'map'>";
             if (*builtin == Builtin::zip) return "<class 'zip'>";
             if (*builtin == Builtin::enumerate) return "<class 'enumerate'>";
             if (*builtin == Builtin::next) return "<built-in function next>";
@@ -296,7 +298,8 @@ std::string display(Value const &value, bool repr) {
         if (auto method = std::get_if<Method>(&value.data))
             return "<built-in method " + (*method)->name + ">";
         if (auto it = std::get_if<Iterator>(&value.data))
-            return (*it)->zipped ? "<zip object>" : (*it)->counter ? "<enumerate object>" : "<iterator>";
+            return (*it)->parallel == Builtin::map ? "<map object>" : (*it)->parallel ? "<zip object>" :
+                   (*it)->counter ? "<enumerate object>" : "<iterator>";
         return "<function>";
     }
 }
@@ -1343,9 +1346,14 @@ Value attribute(Value receiver, Token const &token) {
   fail(token, "value has no attribute '" + name + "'");
 }
 
-// Count complete rows for mixed zip trees. Process parents first so a
+std::span<Value const> parallel_inputs(IteratorState const &state) {
+  auto const &owned = *std::get<Tuple>(state.source.data);
+  return std::span<Value const>(owned).subspan(state.parallel == Builtin::map ? 1 : 0);
+}
+
+// Count complete input rows for mixed zip/map trees. Process parents first so a
 // shared iterator (including zip(i, i)) is charged for every use in one row.
-std::uint64_t remaining_zip(IteratorState const &root) {
+std::uint64_t remaining_rows(IteratorState const &root) {
   using Counts = std::unordered_map<IteratorState const *, std::uint64_t>;
   std::map<unsigned, Counts, std::greater<>> levels;
   levels[root.wrapper_depth][&root] = 1;
@@ -1358,11 +1366,11 @@ std::uint64_t remaining_zip(IteratorState const &root) {
         n += std::min(uses, std::numeric_limits<std::uint64_t>::max() - n);
       };
       // Callback tuples hold the callable and sentinel, not a sequence of rows.
-      if (state->callback_owner) return 0;
+      if (state->callback_owner && !state->parallel) return 0;
       auto const &data = state->source.data;
       if (auto it = std::get_if<Iterator>(&data)) charge(*it);
-      else if (state->zipped) {
-        auto const &inputs = *std::get<Tuple>(data);
+      else if (state->parallel) {
+        auto inputs = parallel_inputs(*state);
         if (inputs.empty()) return 0;
         for (auto const &input : inputs) charge(std::get<Iterator>(input.data));
       } else {
@@ -1397,7 +1405,7 @@ std::uint64_t remaining_range(Value const &value) {
   auto source = &value;
   std::uint64_t consumed = 0;
   while (auto it = std::get_if<Iterator>(&source->data)) {
-    if ((*it)->zipped) return remaining_zip(**it);
+    if ((*it)->parallel) return remaining_rows(**it);
     consumed = (*it)->index;
     source = &(*it)->source;
   }
@@ -1405,12 +1413,37 @@ std::uint64_t remaining_range(Value const &value) {
   return 0;
 }
 
+// Preflight can underestimate live inputs: a callback may keep appending to
+// the shortest list. Count actual rows too, but only for eager consumers.
+class RowBudget {
+  std::size_t left = std::numeric_limits<std::size_t>::max();
+public:
+  explicit RowBudget(Value const &value) {
+    auto source = &value;
+    while (auto it = std::get_if<Iterator>(&source->data)) {
+      if ((*it)->parallel || (*it)->callback_owner) {
+        left = 1'000'000;
+        break;
+      }
+      source = &(*it)->source;
+    }
+  }
+  void consume(Token const &token) {
+    if (!left) fail(token, "too many iterator rows for materialization");
+    --left;
+  }
+};
+
 std::vector<Value> iterable(Value const &value, Token const &token) {
   if (auto it = std::get_if<Iterator>(&value.data)) {
     std::vector<Value> result;
     if (remaining_range(value) > 1'000'000) fail(token, "range too large for materialization");
     Value item;
-    while ((*it)->next(item, token)) result.push_back(std::move(item));
+    RowBudget budget(value);
+    while ((*it)->next(item, token)) {
+      budget.consume(token);
+      result.push_back(std::move(item));
+    }
     return result;
   }
   if (auto items = iteration_items(value))
@@ -2120,16 +2153,17 @@ bool IteratorState::next(Value &value, Token const &origin) {
     return true;
 }
 
-bool IteratorState::advance_zip(Value &value, Token const &origin) {
-    auto const &inputs = *std::get<Tuple>(source.data);
-    auto row = std::make_shared<std::vector<Value>>();
-    row->reserve(inputs.size());
+bool IteratorState::advance_parallel(Value &value, Token const &origin) {
+    auto inputs = parallel_inputs(*this);
+    std::vector<Value> row;
+    row.reserve(inputs.size());
     auto pull = [&](std::size_t pos, Value &item) {
       return std::get<Iterator>(inputs[pos].data)->next(item, origin);
     };
     auto mismatch = [&](std::size_t pos, std::string const &relation) {
       auto earlier = pos == 1 ? "argument 1" : "arguments 1-" + std::to_string(pos);
-      fail(origin, "zip() argument " + std::to_string(pos + 1) + " is " + relation + " than " + earlier);
+      auto prefix = parallel == Builtin::map ? "map() argument " : "zip() argument ";
+      fail(origin, prefix + std::to_string(pos + 1) + " is " + relation + " than " + earlier);
     };
     for (std::size_t i = 0; i < inputs.size(); ++i) {
       Value item;
@@ -2143,17 +2177,22 @@ bool IteratorState::advance_zip(Value &value, Token const &origin) {
         // A subsequent pull still visits earlier inputs before this exhausted one.
         return false;
       }
-      row->push_back(std::move(item));
+      row.push_back(std::move(item));
     }
-    if (row->empty()) return false;
-    value = sequence_result(std::move(row), true);
+    if (row.empty()) return false;
+    if (parallel == Builtin::map) {
+      auto const &function = std::get<Tuple>(source.data)->front();
+      try {
+        value = invoke_callback(function, std::move(row), origin);
+      } catch (StopIteration const &) {
+        // Only this pull ends: a subsequent request can use the next row.
+        return false;
+      }
+    } else value = Value(std::make_shared<std::vector<Value> const>(std::move(row)));
     return true;
 }
 
-bool IteratorState::advance_callable(Value &value, Token const &origin) {
-    // A callback may recursively exhaust this very iterator. Keep both inputs
-    // alive until the call returns, then honor any nested exhaustion.
-    auto inputs = std::get<Tuple>(source.data);
+Value IteratorState::invoke_callback(Value const &function, std::vector<Value> args, Token const &origin) {
     auto &depth = callback_owner->callback_depth_;
     if (depth >= 16) fail(origin, "maximum iterator callback recursion depth exceeded");
     struct Guard {
@@ -2161,8 +2200,15 @@ bool IteratorState::advance_callable(Value &value, Token const &origin) {
       ~Guard() { --depth; }
     } guard{depth};
     ++depth;
+    return callback_owner->invoke(function, std::move(args), {}, origin);
+}
+
+bool IteratorState::advance_callable(Value &value, Token const &origin) {
+    // A callback may recursively exhaust this very iterator. Keep both inputs
+    // alive until the call returns, then honor any nested exhaustion.
+    auto inputs = std::get<Tuple>(source.data);
     try {
-      auto result = callback_owner->invoke((*inputs)[0], {}, {}, origin);
+      auto result = invoke_callback((*inputs)[0], {}, origin);
       if (callback_owner && !same_item((*inputs)[1], result, origin)) {
         value = std::move(result);
         return true;
@@ -2176,8 +2222,8 @@ bool IteratorState::advance_callable(Value &value, Token const &origin) {
 }
 
 bool IteratorState::advance(Value &value, Token const &origin) {
+    if (parallel) return advance_parallel(value, origin);
     if (callback_owner) return advance_callable(value, origin);
-    if (zipped) return advance_zip(value, origin);
     if (auto it = std::get_if<Iterator>(&source.data)) return (*it)->next(value, origin);
     // Discard the owner on the first failed advance. Later mutations cannot revive it.
     auto exhaust = [&] { source = Value{}; return false; };
@@ -2403,6 +2449,7 @@ Value Interpreter::lookup(Token const &token) {
   if (token.text == "max") return Value(Builtin::maximum);
   if (token.text == "min") return Value(Builtin::minimum);
   if (token.text == "reversed") return Value(Builtin::reversed);
+  if (token.text == "map") return Value(Builtin::map);
   if (token.text == "zip") return Value(Builtin::zip);
   if (token.text == "enumerate") return Value(Builtin::enumerate);
   if (token.text == "next") return Value(Builtin::next);
@@ -2656,10 +2703,13 @@ void Interpreter::subtract_items(SetStorage &set, Value source, Token const &tok
 void Interpreter::extend_set(SetStorage &set, Value source, Token const &token) {
   if (remaining_range(source) > max_unpacked)
     fail(token, "range too large for set or dictionary keys");
+  RowBudget budget(source);
   Cursor cursor(std::move(source), token);
   Value item;
-  while (cursor.next(item))
+  while (cursor.next(item)) {
+    budget.consume(token);
     insert_item(set, std::move(item), token);
+  }
 }
 
 bool Interpreter::set_relation(BoundMethod const &method, std::vector<Value> &args,
@@ -2797,11 +2847,13 @@ void Interpreter::update_dict(Value const &receiver, Value const &source, Token 
     return;
   }
   if (auto it = std::get_if<Iterator>(&source.data);
-      it && ((*it)->counter || (*it)->zipped) && remaining_range(source) > max_unpacked)
+      it && ((*it)->counter || (*it)->parallel) && remaining_range(source) > max_unpacked)
     fail(token, "range too large for dictionary entries");
+  RowBudget budget(source);
   Cursor rows(source, token);
   Value row;
   while (rows.next(row)) {
+    budget.consume(token);
     // Probe only a third element: the row could be a huge lazy range.
     Cursor pair(std::move(row), token);
     Value key, value, extra;
@@ -2900,9 +2952,12 @@ Value Interpreter::comprehension(Node const &node) {
       auto source = eval(head.children[0]);
       if (remaining_range(source) > max_unpacked)
         fail(head.token, "range too large for starred comprehension");
+      RowBudget budget(source);
       Cursor unpacked(std::move(source), head.token);
-      while (unpacked.next(value))
+      while (unpacked.next(value)) {
+        budget.consume(head.token);
         result->push_back(std::move(value));
+      }
     } else {
       result->push_back(eval(head));
     }
@@ -3270,24 +3325,30 @@ Value Interpreter::invoke_native(Value const &callee, std::vector<Value> &args, 
       apply_entries(result, args, keywords, token);
       return result;
     }
-    if (*builtin == Builtin::zip) {
+    if (*builtin == Builtin::zip || *builtin == Builtin::map) {
+      bool mapping = *builtin == Builtin::map;
+      std::string function = mapping ? "map" : "zip";
       bool strict = false;
       for (auto const &[origin, name, value] : keywords) {
         auto const &option = std::get<std::string>(name.data);
-        if (option != "strict") fail(*origin, "zip got an unexpected keyword argument '" + option + "'");
+        if (option != "strict") fail(*origin, function + " got an unexpected keyword argument '" + option + "'");
         strict = truth(value);
       }
+      if (mapping && args.size() < 2) fail(token, "map expects at least two arguments");
       unsigned depth = 0;
-      for (auto &input : args) {
+      // Only validate input iterability here. A non-callable map function
+      // fails on the first complete row, not on construction or empty input.
+      for (auto &input : std::span<Value>(args).subspan(mapping ? 1 : 0)) {
         if (auto it = std::get_if<Iterator>(&input.data))
           depth = std::max(depth, (*it)->wrapper_depth);
         else input = Value(std::make_shared<IteratorState>(std::move(input), token));
       }
-      if (depth >= 128) fail(token, "zip nesting too deep");
+      if (depth >= 128) fail(token, function + " nesting too deep");
       // Tuple storage lets cycle detection follow all owned inputs.
       auto inputs = std::make_shared<std::vector<Value> const>(std::move(args));
       auto state = std::make_shared<IteratorState>(Value(std::move(inputs)), token);
-      state->zipped = true;
+      state->parallel = *builtin;
+      if (mapping) state->callback_owner = this;
       state->strict = strict;
       state->wrapper_depth = depth + 1;
       return Value(std::move(state));

@@ -48,6 +48,64 @@ void expect_error(std::string_view label, std::string_view source,
 } // namespace
 
 int main() {
+    expect_output("map lazy callbacks and alias progress", R"(calls = []
+def square(x):
+    calls.append(x)
+    return x * x
+f = map
+m = f(square, range(1, 4))
+print(f, callable(f), m, iter(m) is m, calls)
+print(next(m), calls)
+print(list(m), calls, next(m, 'done'))
+print(list(map(len, ['猫', 'abc'])), list(map(None, [])))
+a = []
+print(list(map(a.append, 'ab')), a)
+)", "<class 'map'> True <map object> True []\n1 [1]\n[4, 9] [1, 2, 3] done\n[1, 3] []\n[None, None] ['a', 'b']\n");
+    expect_output("map multi inputs, aliases, strict and nesting", R"(def pair(x, y):
+    return (x, y)
+i = iter(range(6))
+print(list(map(pair, i, i, **{'strict': 1})))
+print(dict(map(pair, 'ab', range(9223372036854775807))))
+print(list(enumerate(map(len, zip('ab', 'cd')))))
+print(list(map(pow, [2, 3], [3, 2], strict=True)))
+a = iter(range(4))
+print(list(map(pair, a, 'x', strict=[])), next(a))
+)", "[(0, 1), (2, 3), (4, 5)]\n{'a': 0, 'b': 1}\n[(0, 2), (1, 2)]\n[8, 9]\n[(0, 'x')] 2\n");
+    expect_output("map closure and callback StopIteration", R"(def make(n):
+    def add(x):
+        return x + n
+    return map(add, range(3))
+print(list(make(4)))
+m = map(next, [iter([]), iter([7])])
+print(next(m, None), next(m), next(m, None))
+)", "[4, 5, 6]\nNone 7 None\n");
+    expect_output("map callback reentry and live growth", R"(def pull(x):
+    if x == 1:
+        return next(m) + 10
+    return x
+m = map(pull, [1, 2, 3])
+print(list(m))
+a = [0]
+def grow(x, y):
+    if x < 3:
+        a.append(x + 1)
+    return y
+print(list(map(grow, range(1000001), a)))
+)", "[12, 3]\n[0, 1, 2, 3]\n");
+    expect_error("map positional only", "map(function=len, iterable=[])\n", "unexpected keyword");
+    expect_error("map missing input", "map(len)\n", "at least two");
+    expect_error("map keyword", "map(len, [], other=1)\n", "unexpected keyword");
+    expect_error("map invalid iterable", "map(len, [], 1)\n", "not iterable");
+    expect_error("map invalid callback", "next(map(None, [1]), 0)\n", "not callable");
+    expect_error("map callback error", "next(map(len, [1]), 0)\n", "len");
+    expect_error("map shorter", "list(map(pow, [2, 3], [2], strict=True))\n", "map() argument 2 is shorter than argument 1");
+    expect_error("map longer", "next(map(pow, [], [], [1], strict=True), 0)\n", "map() argument 3 is longer than arguments 1-2");
+    expect_error("map strict mutation", "d = {}\nm = map(pow, [], d, strict=True)\nd[1] = 1\nnext(m, 0)\n", "changed size");
+    expect_error("map callback cycle", "a = []\na.append(map(a.append, []))\n", "cyclic lists");
+    expect_error("map source cycle", "a = []\na.append(map(len, a))\n", "cyclic lists");
+    expect_error("map materialization", "list(map(str, range(1000001)))\n", "range too large");
+    expect_error("map nested bound", "list(zip(map(len, zip(range(1000001)))))\n", "range too large");
+    expect_error("map recursion", "def f(x):\n    return next(m)\nm = map(f, range(100))\nnext(m)\n", "recursion depth");
     expect_output("reversed sequences and shared progress", R"(f = reversed
 r = f('a猫🙂')
 print(f, callable(f), iter(r) is r, next(r), list(r), next(r, None))
