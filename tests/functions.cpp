@@ -117,6 +117,25 @@ print(f.__annotations__, a is f.__annotations__)
     expect_output("named expressions in annotation lambda bodies", R"(def f(x: lambda: (z:=1)): pass
 print(f.__annotations__['x']())
 )", "1\n");
+    expect_output("nested default inside annotation lambda body", R"(z = 0
+def f(x: lambda: (lambda y=(z:=3): y)): pass
+print(f.__annotations__['x']()(), z)
+)", "3 0\n");
+    expect_error("walrus in keyword-only annotation lambda default",
+                 "def f(x: lambda *, y=(z:=1): y): pass", "assignment expression in annotation");
+    expect_error("walrus in nested return annotation lambda default",
+                 "def f() -> (lambda g=(lambda y=(z:=1): y): g): pass", "assignment expression in annotation");
+    expect_output("annotation lambda defaults respect scope and deferred evaluation", R"(events = []
+z = 0
+def mark():
+    events.append('default')
+    return 7
+def f() -> (lambda *, y=mark(), g=(lambda v: (z:=v)): g(y)): pass
+print(events)
+h = f.__annotations__['return']
+print(events, h(), h(y=9), z)
+print(f.__annotations__['return'] is h, events)
+)", "[]\n['default'] 7 9 0\nTrue ['default']\n");
     expect_error("annotation dictionary cycle", "def f(): pass\nf.__annotations__['x'] = f", "cyclic");
     expect_error("annotation hook cycle", "def f(): pass\nf.__annotate__ = f", "cyclic");
     expect_error("missing annotation", "def f(x: unknown): pass\nprint(f.__annotations__)", "unknown");
