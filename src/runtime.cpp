@@ -1258,6 +1258,11 @@ bool is_alignment(std::string_view name) {
 
 Value attribute(Value receiver, Token const &token) {
   auto const &name = token.text;
+  if (auto range = std::get_if<Range>(&receiver.data)) {
+    if (name == "start") return Value(range->start);
+    if (name == "stop") return Value(range->stop);
+    if (name == "step") return Value(range->step);
+  }
   if (numeric(receiver)) {
     if (integral(receiver)) {
       if (name == "numerator") return real_part(receiver);

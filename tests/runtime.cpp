@@ -43,6 +43,20 @@ void error(std::string_view source, std::string_view message = {}) {
 } // namespace
 
 int main() {
+    output(R"(for r in [range(5), range(9, 2), range(8, -4, -3), range(False, True, True), range(10)[1:8:3], range(5)[::-1]]:
+    print(r.start, r.stop, r.step)
+r = range(9223372036854775807, -9223372036854775808, -9223372036854775808)
+print(r.start, r.stop, r.step)
+print(range(0, 3, 2) == range(0, 4, 2), range(0, 3, 2).stop, range(0, 4, 2).stop)
+)", "0 5 1\n9 2 1\n8 -4 -3\n0 1 1\n1 8 3\n4 -1 -1\n"
+    "9223372036854775807 -9223372036854775808 -9223372036854775808\nTrue 3 4\n");
+    for (std::string name : {"start", "stop", "step"}) {
+        error("r = range(5)\nr." + name + " = 2\n");
+        error("r = range(5)\ndel r." + name + "\n");
+        error("range(5)." + name + "()", "not callable");
+        error("[]." + name, "no attribute");
+    }
+    error("range(5).end", "no attribute");
     output(R"(items = []
 clone = items.copy
 print(clone(), clone() is items, clone() is clone())

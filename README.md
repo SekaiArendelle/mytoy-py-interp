@@ -20,6 +20,8 @@ read-only as a syntax reference.
   Slicing a `range` returns another `range` without materializing its elements.
   For example, `range(10)[1:8:3]` returns `range(1, 8, 3)`. The resulting start,
   stop and step must fit in signed 64-bit integers. Slice assignment is not supported.
+- A `range` exposes its read-only integer parameters `start`, `stop` and `step`,
+  including for empty and sliced ranges. The defaults are `start=0` and `step=1`.
 - `range.count(value, /)` returns 0 or 1 using constant-time numeric membership
   without materializing the range. `range.index(value, /)` uses the same lookup
   and reports an error for missing values or positions above `INT64_MAX`.
