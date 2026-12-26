@@ -699,6 +699,16 @@ print(x.__pos__() is x, x.__pos__(), x.__neg__(), x.__abs__())
 f = (-2.75).__abs__
 print(f(), float('inf').__neg__(), float('-inf').__abs__())
 )", "True True True -9007199254740993\n1 -1 0 -2 2\nTrue -0.0 0.0 0.0\n2.75 -inf inf\n");
+    output(R"(print(None.__bool__(), True.__bool__(), False.__bool__(), (0).__bool__(), (-1).__bool__())
+print((-0.0).__bool__(), (5e-324).__bool__(), float('inf').__bool__(), float('nan').__bool__())
+f = range(3, 0, -1).__bool__
+print(f() is True, range(0).__bool__() is False, range(-9223372036854775808, 1).__bool__())
+print([hasattr(x, '__bool__') for x in ['', [], (), {}, set()]])
+)", "False True False False True\nFalse True True True\nTrue True True\n[False, False, False, False, False]\n");
+    output("f = None.__bool__\nprint(f() is False)\n", "True\n");
+    error("None.__bool__(1)", "no arguments");
+    error("(1).__bool__(x=1)", "keyword");
+    error("[].__bool__()", "no attribute");
     error("(-9223372036854775808).__neg__()", "integer overflow");
     error("(-9223372036854775808).__abs__()", "integer overflow");
     error("(1.0).__invert__()", "no attribute");

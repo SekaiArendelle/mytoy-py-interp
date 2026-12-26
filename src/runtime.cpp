@@ -1587,7 +1587,9 @@ std::optional<Value> Interpreter::lookup_attribute(Value receiver, Token const &
   bool set_method = name == "add" || name == "remove" || name == "discard" ||
                     name == "pop" || name == "clear" || name == "copy" ||
                     is_set_relation(name) || !set_operator(name).empty();
-  if (((name == "__pos__" || name == "__neg__" || name == "__abs__" ||
+  if ((name == "__bool__" && (numeric(receiver) || std::holds_alternative<Range>(receiver.data) ||
+                              std::holds_alternative<std::monostate>(receiver.data))) ||
+      ((name == "__pos__" || name == "__neg__" || name == "__abs__" ||
         name == "__int__" || name == "__float__" || name == "__round__" || name == "__trunc__" || name == "__floor__" || name == "__ceil__" ||
         name == "is_integer" || name == "conjugate" || name == "as_integer_ratio") && numeric(receiver)) ||
       (name == "hex" && std::holds_alternative<double>(receiver.data)) ||
@@ -2373,6 +2375,10 @@ void finish_generator(IteratorState &state) {
 
 Value call_method(BoundMethod const &method, std::vector<Value> &args, Token const &token) {
   auto const &receiver = method.receiver;
+  if (method.name == "__bool__") {
+    if (!args.empty()) fail(token, "__bool__ expects no arguments");
+    return Value(truth(receiver));
+  }
   if (method.name == "send") {
     if (args.size() != 1) fail(token, "send expects one argument");
     auto const &frame = std::get<Iterator>(receiver.data)->generator;
