@@ -139,6 +139,8 @@ class Interpreter {
   };
   SliceOperands eval_slice_operands(Node const &node);
   Value eval(Node const &node);
+  Value invoke(Value const &callee, std::vector<Value> args, Keywords keywords, Token const &token);
+  Value sort_list(Value const &receiver, Keywords const &keywords, Token const &token);
   Flow exec(Node const &node, bool in_loop = false);
 
 public:

@@ -90,6 +90,11 @@ read-only as a syntax reference.
   with `extend` or `+=` accepts ranges of up to 1,000,000 items. Without an
   index, `list.pop()` removes and returns the last item. `list.clear()` removes all items
   and `list.reverse()` reverses their order. Both modify the list in place and return `None`.
+  `list.sort(*, key=None, reverse=False)` stably sorts in place and returns `None`.
+  A key callable runs once per item in original order, with the list temporarily
+  empty. Avoid mutating the list from a key: detected changes raise an error.
+  Sorting uses a stable merge, not CPython's exact comparison order; partially
+  ordered values such as NaNs may therefore produce a different permutation.
   `list.copy()` returns a shallow copy, equivalent to `items[:]`.
   `list.insert(index, value, /)` inserts before the given position and returns `None`.
   Negative indices count from the end; out-of-range positions clip to either end.

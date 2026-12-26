@@ -1133,6 +1133,27 @@ Value read_item(Value const &object, Value const &key, Token const &token) {
   fail(token, "value cannot be indexed");
 }
 
+// Key callbacks can nest sorts. Hidden elements still count as ownership edges
+// for cycle checks, even while ordinary list operations see an empty receiver.
+struct ActiveSort {
+  static inline thread_local ActiveSort *current = nullptr;
+  ActiveSort *previous = current;
+  std::vector<Value> &receiver;
+  std::vector<Value> saved;
+  bool modified = false;
+
+  explicit ActiveSort(std::vector<Value> &items) : receiver(items) {
+    saved.swap(receiver);
+    current = this;
+  }
+  ~ActiveSort() {
+    current = previous;
+    saved.swap(receiver);
+  }
+  ActiveSort(ActiveSort const &) = delete;
+  ActiveSort &operator=(ActiveSort const &) = delete;
+};
+
 void reject_cycle(Value const &object, std::vector<Value> const &values, Token const &token) {
   auto list = std::get_if<List>(&object.data);
   auto set = std::get_if<Set>(&object.data);
@@ -1147,6 +1168,9 @@ void reject_cycle(Value const &object, std::vector<Value> const &values, Token c
                                                              : "cyclic dictionaries are not supported");
     if (!visited.insert(current).second)
       continue;
+    for (auto sort = ActiveSort::current; sort; sort = sort->previous) {
+      if (current == &sort->receiver) pending.push_back(&sort->saved);
+    }
     for (auto const &item : *current) {
       // A saved method owns its receiver even after the original name is rebound.
       auto method = std::get_if<Method>(&item.data);
@@ -1160,6 +1184,13 @@ void reject_cycle(Value const &object, std::vector<Value> const &values, Token c
         pending.push_back(&(*view)->owner->values);
       } else if (auto fn = std::get_if<std::shared_ptr<Function>>(&value.data))
         pending.push_back(std::addressof((*fn)->defaults));
+    }
+  }
+  // Every operation that can populate an empty list validates its incoming
+  // values here. Remember writes even if a later deletion releases storage.
+  if (list && !values.empty()) {
+    for (auto sort = ActiveSort::current; sort; sort = sort->previous) {
+      if (target == &sort->receiver) sort->modified = true;
     }
   }
 }
@@ -1246,7 +1277,8 @@ Value attribute(Value receiver, Token const &token) {
                        name == "expandtabs" || name == "zfill" ||
                        name == "join" || name == "replace" || is_alignment(name) || is_strip_method(name);
   bool list_method = name == "append" || name == "extend" || name == "insert" || name == "pop" ||
-                     name == "remove" || name == "reverse" || name == "clear" || name == "copy";
+                     name == "remove" || name == "reverse" || name == "clear" || name == "copy" ||
+                     name == "sort";
   bool dict_method = name == "get" || name == "keys" || name == "values" || name == "items" ||
                      name == "pop" || name == "setdefault" || name == "update" ||
                      name == "clear" || name == "copy" || name == "popitem";
@@ -2850,6 +2882,62 @@ Value Interpreter::eval(Node const &node) {
     }
     if (keyword_count)
       keywords = eval_keywords(children, unpacked);
+    return invoke(callee, std::move(args), std::move(keywords), token);
+  }
+  fail(token, "unsupported expression '" + kind + "'");
+}
+
+Value Interpreter::sort_list(Value const &receiver, Keywords const &keywords, Token const &token) {
+  Value const *key = nullptr;
+  bool reverse = false;
+  for (auto const &[origin, name, value] : keywords) {
+    auto const &option = std::get<std::string>(name.data);
+    if (option == "reverse") reverse = integer(value, *origin) != 0;
+    else if (option == "key") {
+      if (!std::holds_alternative<std::monostate>(value.data)) key = &value;
+    } else fail(*origin, "sort got an unexpected keyword argument '" + option + "'");
+  }
+
+  auto &items = *std::get<List>(receiver.data);
+  if (items.empty()) return Value{};
+  ActiveSort sort(items);
+  std::vector<Value> keys;
+  if (key) {
+    keys.reserve(sort.saved.size());
+    for (auto const &item : sort.saved) keys.push_back(invoke(*key, {item}, {}, token));
+    if (sort.modified) fail(token, "list modified during sort");
+  }
+  if (sort.saved.size() < 2) return Value{};
+  auto const &values = key ? keys : sort.saved;
+  // Python comparisons (e.g. NaNs and sets) need not form the strict weak
+  // ordering required by std::stable_sort. Merge indices, taking ties from the left.
+  std::vector<std::size_t> order(values.size()), buffer(values.size());
+  for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;
+  auto before = [&](std::size_t a, std::size_t b) {
+    if (reverse) std::swap(a, b);
+    return comparison("<", values[a], values[b], token);
+  };
+  for (std::size_t width = 1; width < order.size(); width *= 2) {
+    for (std::size_t first = 0; first < order.size(); first += 2 * width) {
+      auto mid = std::min(first + width, order.size());
+      auto end = std::min(mid + width, order.size());
+      auto left = first, right = mid;
+      for (auto out = first; out < end; ++out) {
+        bool take_right = left == mid || (right < end && before(order[right], order[left]));
+        buffer[out] = take_right ? order[right++] : order[left++];
+      }
+    }
+    order.swap(buffer);
+  }
+  std::vector<Value> sorted;
+  sorted.reserve(order.size());
+  for (auto i : order) sorted.push_back(std::move(sort.saved[i]));
+  sort.saved.swap(sorted);
+  return Value{};
+}
+
+Value Interpreter::invoke(Value const &callee, std::vector<Value> args, Keywords keywords,
+                          Token const &token) {
     if (auto function = std::get_if<std::shared_ptr<Function>>(&callee.data))
       return call(**function, args, keywords, token);
     if (auto method = std::get_if<Method>(&callee.data)) {
@@ -2858,6 +2946,10 @@ Value Interpreter::eval(Node const &node) {
         return Value{};
       }
       auto const &method_name = (*method)->name;
+      if (method_name == "sort") {
+        if (!args.empty()) fail(token, "sort accepts no positional arguments");
+        return sort_list((*method)->receiver, keywords, token);
+      }
       if (method_name == "split" || method_name == "rsplit") {
         if (args.size() > 2) fail(token, method_name + " expects at most two arguments");
         Value const *sep = args.empty() ? nullptr : &args[0];
@@ -3125,8 +3217,6 @@ Value Interpreter::eval(Node const &node) {
         static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()))
       fail(token, "length overflows integer");
     return Value(static_cast<std::int64_t>(size));
-  }
-  fail(token, "unsupported expression '" + kind + "'");
 }
 
 Flow Interpreter::exec(Node const &node, bool in_loop) {

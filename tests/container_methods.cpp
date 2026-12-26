@@ -1,4 +1,5 @@
 #include "mytoy/runtime.hpp"
+#include "../src/interpreter.hpp"
 
 #include <exception>
 #include <iostream>
@@ -47,6 +48,94 @@ void expect_error(std::string_view label, std::string_view source,
 } // namespace
 
 int main() {
+    expect_output("keys see empty receiver through comparisons", R"(a = [2, 1]
+keys = {2: a, 1: []}
+a.sort(key=keys.get)
+print(a)
+)", "[2, 1]\n");
+    expect_output("nested sorts preserve outer state", R"(a = [[2, 1], [0]]
+def prepare(x):
+    x.sort()
+    return x
+a.sort(key=prepare)
+print(a)
+)", "[[0], [1, 2]]\n");
+    // The language subset cannot catch exceptions yet. Inspect the same
+    // interpreter after a failed callback to verify restoration through aliases.
+    {
+        std::ostringstream out;
+        mytoy::runtime_detail::Interpreter interpreter(out);
+        auto program = mytoy::parse("a = [2, 1]\nalias = a\ndef bad(x):\n    a.append(x)\n    return len(x)\na.sort(key=bad)\n");
+        try {
+            interpreter.execute(program);
+            ++failures;
+        } catch (std::runtime_error const &error) {
+            if (std::string_view(error.what()).find("no length") == std::string_view::npos) ++failures;
+        }
+        interpreter.execute(mytoy::parse("print(alias, alias is a)\na.sort()\nprint(alias)\n"));
+        if (out.str() != "[2, 1] True\n[1, 2]\n") {
+            std::cerr << "sort failed to restore receiver: " << out.str();
+            ++failures;
+        }
+    }
+    expect_error("sort detects slice assignment", "a = [1]\ndef change(x): a[:] = [x]\na.sort(key=change)\n", "modified during sort");
+    expect_error("sort detects augmented extension", "a = [1]\ndef change(x): global a; a += [x]\na.sort(key=change)\n", "modified during sort");
+    expect_error("nested sorts retain hidden ownership", R"(a = [[[]]]
+def inner(x): x.append(a)
+def outer(x): x.sort(key=inner)
+a.sort(key=outer)
+)", "cyclic");
+    expect_error("sort detects storage release", "a = [1]\ndef change(x): global a; a.append(x); a *= 0\na.sort(key=change)\n", "modified during sort");
+    expect_output("sort in place and preserve identities", R"(child = [2]
+a = [child, [3], [1]]
+alias = a
+sort = a.sort
+a = []
+print(sort(), alias, alias[1] is child, a)
+print(sort(key=None, reverse=1), alias)
+print([].sort(key=42))
+)", "None [[1], [2], [3]] True []\nNone [[3], [2], [1]]\nNone\n");
+    expect_output("stable reverse and key evaluation order", R"(a = ['bb', 'a', 'cc', 'ddd', 'e']
+seen = []
+def measure(x):
+    seen.append((x, len(a)))
+    return len(x)
+a.sort(**{'key': measure, 'reverse': True})
+print(a, seen)
+a.sort(key=len)
+print(a)
+)", "['ddd', 'bb', 'cc', 'a', 'e'] [('bb', 0), ('a', 0), ('cc', 0), ('ddd', 0), ('e', 0)]\n"
+    "['a', 'e', 'bb', 'cc', 'ddd']\n");
+    expect_output("bound key and singleton", R"(a = [1, 3, 2]
+a.sort(key=[2, 1, 3].index)
+print(a)
+seen = []
+[7].sort(key=seen.append)
+print(seen)
+)", "[2, 1, 3]\n[7]\n");
+    expect_output("numeric ties and partial order", R"(a = [1, -1, True, 1.0, 0]
+a.sort()
+print(a)
+b = [{1, 2}, {1}]
+b.sort()
+print(b[0] == {1})
+)", "[-1, 0, 1, True, 1.0]\nTrue\n");
+    expect_error("sort positional", "[].sort(None)\n", "positional");
+    expect_error("sort unknown option", "[].sort(foo=1)\n", "unexpected keyword");
+    expect_error("sort invalid reverse", "[].sort(reverse=None)\n", "expected an integer");
+    expect_error("sort invalid key", "[1].sort(key=1)\n", "not callable");
+    expect_error("sort key failure", "[1].sort(key=len)\n", "no length");
+    expect_error("sort incomparable", "[1, 'a'].sort()\n", "cannot be ordered");
+    expect_error("sort detects mutation", "a = [1]\na.sort(key=a.append)\n", "modified during sort");
+    expect_error("sort detects transient mutation", R"(a = [1]
+def change(x):
+    a.append(x)
+    return a.pop()
+a.sort(key=change)
+)", "modified during sort");
+    expect_error("sort rejects cycle on restore", "a = [[]]\ndef link(x): x.append(a)\na.sort(key=link)\n", "cyclic");
+    expect_error("tuple has no sort", "().sort()\n", "no attribute");
+
     expect_output("sequence index uses original positions and clipped bounds", R"(for a in [[True, 0, 1.0, 1], (True, 0, 1.0, 1)]:
     print(a.index(1), a.index(1, True), a.index(1, -1), a.index(1, -3, -1))
     print(a.index(0, -9223372036854775808, 9223372036854775807))
