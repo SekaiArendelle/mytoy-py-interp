@@ -53,6 +53,17 @@ print(f.__annotations__['x'] is float)
     output("prefixes and non-BMP decimal digits", R"(print(int('0x0', 0), int('0b0', 0), int('0o_0', 0))
 print(int(chr(0x1e5f1)), int(chr(0x1e5fa)), int(chr(0x1e950)))
 )", "0 0 0\n0 9 0\n");
+    // Non-BMP decimal runs from CPython v3.15.3 Objects/unicodetype_db.h.
+    for (int zero : {0x104a0, 0x10d30, 0x10d40, 0x11066, 0x110f0, 0x11136, 0x111d0, 0x112f0,
+                     0x11450, 0x114d0, 0x11650, 0x116c0, 0x116d0, 0x116da, 0x11730, 0x118e0,
+                     0x11950, 0x11bf0, 0x11c50, 0x11d50, 0x11da0, 0x11de0, 0x11f50, 0x16130,
+                     0x16a60, 0x16ac0, 0x16b50, 0x16d70, 0x1ccf0, 0x1d7ce, 0x1d7d8, 0x1d7e2,
+                     0x1d7ec, 0x1d7f6, 0x1e140, 0x1e2f0, 0x1e4f0, 0x1e5f1, 0x1e950, 0x1fbf0}) {
+        auto start = std::to_string(zero);
+        output("non-BMP decimal run at " + start,
+               "print([int(chr(" + start + " + d)) for d in range(10)])\n",
+               "[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]\n");
+    }
     output("integer conversion", R"(print(int, int(), int(True), int(False), int(3.9), int(-3.9))
 n = 12345
 print(int(n) is n, list(map(int, ['01', ' -1_2 ', '+3'])))
@@ -67,6 +78,7 @@ print(f.__annotations__['n'] is int, f.__annotations__['return'] is int)
                         "int('0x__1', 0)", "int('0x', 16)", "int('0b2', 0)", "int('1', 1)", "int('1', 37)",
                         "int('1', 2.0)", "int('1', 2, base=2)", "int(1, 2)", "int(x=1)", "int(base=0)",
                         "int(None)", "int([])", "int('+-2')", "int('0x-1', 16)", "int('1 2')", "int('²')", "int(chr(0x1e5f0))",
+                        "int(chr(0x1e5fb))", "int(chr(0x1d7cd))", "int(chr(0x1d800))",
                         "float(None)", "float(x=1)", "float(1, 2)", "float('')", "float('1e')", "float('1e_2')",
                         "float('1_.0')", "float('1._2')", "float('_1')", "float('1_')", "float('1__2')",
                         "float('+-1')", "float('nan(1)')", "float('0x10')", "float('1 2')", "int(float('nan'))"}) {
