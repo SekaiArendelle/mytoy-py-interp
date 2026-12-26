@@ -123,8 +123,10 @@ struct Environment : std::enable_shared_from_this<Environment> {
   std::shared_ptr<Environment> enclosing_comprehension;
   Environment *parent = nullptr;
   std::shared_ptr<std::string const> lexical_name;
+  bool qualify_with_locals = false; // Eager comprehensions inherit the enclosing naming rules.
   std::string qualify(std::string const &name) const {
-    return lexical_name ? *lexical_name + "." + name : name;
+    if (!lexical_name) return name;
+    return *lexical_name + (qualify_with_locals ? ".<locals>." : ".") + name;
   }
   std::unordered_map<std::string, Value> values;
   std::unordered_set<std::string> locals;

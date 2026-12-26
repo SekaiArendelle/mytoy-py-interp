@@ -1335,6 +1335,10 @@ Value attribute(Value receiver, Token const &token) {
     if (name == "real") return real_part(receiver);
     if (name == "imag") return integral(receiver) ? Value(std::int64_t{0}) : Value(0.0);
   }
+  if (auto fn = std::get_if<std::shared_ptr<Function>>(&receiver.data)) {
+    if (name == "__name__") return Value((*fn)->definition.children.at(0).token.text);
+    if (name == "__qualname__") return Value(*(*fn)->lexical_name);
+  }
   auto builtin = std::get_if<Builtin>(&receiver.data);
   if (name == "maketrans" && (std::holds_alternative<std::string>(receiver.data) ||
                               (builtin && *builtin == Builtin::str)))
@@ -2690,6 +2694,7 @@ Value Interpreter::call(Function const &function, std::vector<Value> &args,
   auto frame = std::make_unique<Environment>();
   frame->parent = function.closure;
   frame->lexical_name = function.lexical_name;
+  frame->qualify_with_locals = true;
   for (std::size_t i = 0; i < args.size(); ++i) {
     if (i < positional)
       frame->values.emplace(params[i].token.text, std::move(args[i]));
@@ -3130,6 +3135,7 @@ Value Interpreter::comprehension(Node const &node) {
   local.is_comprehension = true;
   // Eager comprehensions are inlined for naming purposes.
   local.lexical_name = scope_->lexical_name;
+  local.qualify_with_locals = scope_->qualify_with_locals;
   for (std::size_t i = 1; i < children.size(); ++i) {
     auto const &generator = children[i];
     if (generator.kind != "compfor" || generator.children.size() < 2)
@@ -3151,6 +3157,7 @@ Value Interpreter::comprehension(Node const &node) {
       prune_generators_at_ = 64 + 2 * generators_.size();
     }
     generators_.push_back(frame);
+    local.qualify_with_locals = false;
     local.lexical_name = std::make_shared<std::string const>(scope_->qualify("<genexpr>"));
     auto state = std::make_shared<IteratorState>(*this, std::move(frame), local.lexical_name);
     state->wrapper_depth = depth + 1;
@@ -4056,7 +4063,7 @@ Flow Interpreter::exec(Node const &node, bool in_loop) {
     auto const &name = children.at(0).token.text;
     auto *binding = scope_->binding(name);
     auto qualified = binding == &globals_ ? name : scope_->qualify(name);
-    auto lexical = std::make_shared<std::string const>(qualified + ".<locals>");
+    auto lexical = std::make_shared<std::string const>(std::move(qualified));
     auto function = std::make_shared<Function>(Function{node, scope_, std::move(defaults), std::move(lexical)});
     binding->values.insert_or_assign(name, Value(function));
   } else if (node.kind == "return") {

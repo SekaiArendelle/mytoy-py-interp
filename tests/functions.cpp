@@ -51,6 +51,31 @@ void expect_error(std::string_view label, std::string_view source,
 } // namespace
 
 int main() {
+    expect_output("definition names survive aliasing and rebinding", R"(def outer():
+    def inner():
+        def leaf(): pass
+        return leaf
+    return inner
+alias = outer
+outer = None
+f = alias()
+print(alias.__name__, alias.__qualname__)
+print(f.__name__, f.__qualname__, f().__qualname__)
+)", "outer outer\ninner outer.<locals>.inner outer.<locals>.inner.<locals>.leaf\n");
+    expect_output("explicit global and nonlocal definition names", R"(def outer():
+    local = None
+    def install():
+        global exported
+        nonlocal local
+        def exported(): pass
+        def local(): pass
+    install()
+    return local
+f = outer()
+print(exported.__name__, exported.__qualname__)
+print(f.__name__, f.__qualname__)
+)", "exported exported\nlocal outer.<locals>.install.<locals>.local\n");
+    expect_error("functions reject generator attributes", "def f(): pass\nf.gi_state\n", "no attribute");
     expect_output("recursive positional function", R"(def factorial(n):
     if n <= 1:
         return 1

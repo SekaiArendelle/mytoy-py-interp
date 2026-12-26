@@ -196,7 +196,9 @@ read-only as a syntax reference.
 - `global` and `nonlocal` declarations, checked before execution. Closures can
   update or delete bindings in the nearest enclosing function.
 - `def`, recursion, nested functions, and `return` with or without a value.
-  User-defined functions accept positional and explicit keyword arguments.
+  User-defined functions expose their original `__name__` and lexical
+  `__qualname__` through aliases and after rebinding. Attribute assignment
+  is not supported. Functions accept positional and explicit keyword arguments.
   Calls can unpack iterables into positional arguments, e.g. `print(*xs, *range(3))`.
   Calls also unpack dictionaries into keyword arguments, e.g. `scale(3, **options)`.
   Keys must be strings. Duplicate keywords are errors, not replacements.
