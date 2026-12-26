@@ -609,6 +609,28 @@ print(all(float.fromhex(x.hex()).hex() == x.hex() for x in [-0.0, 0.1, -5e-324, 
     error("float.fromhex(1)", "expects a string");
     error("float.fromhex()", "expects one argument");
     error("float.fromhex(string='1')", "keyword arguments");
+    output(R"(print(round, list(map(round, [-3.5, -2.5, -0.5, 0.5, 1.5, 2.5, True])))
+print(round(2.675, 2), round(number=1.25, ndigits=1), round(-0.5, 0), round(2.5, None))
+print(round(15, -1), round(-25, -1), round(995, -1), round(9007199254740995, -1))
+print(round(25.01, -1), round(24.99, -1), round(-250.0, -2), round(950.0, -2))
+print(round(-9223372036854775808, -18), round(1, -9223372036854775808), round(-1.0, -309))
+print(round(1.4e-315, 315) == 1e-315, round(5e-324, 324) == 5e-324, round(1e300, 323) == 1e300)
+print(round(float('inf'), 1), round(float('nan'), 0), (3.5).__round__(), (250).__round__(-2))
+)", "<built-in function round> [-4, -2, 0, 0, 2, 2, 1]\n2.67 1.2 -0.0 2\n20 -20 1000 9007199254741000\n"
+    "30.0 20.0 -200.0 1000.0\n-9000000000000000000 0 -0.0\nTrue True True\ninf nan 4 200\n");
+    error("round(9223372036854775807, -19)", "integer overflow");
+    error("round(1.79e308, -308)", "too large");
+    error("round(float('inf'))", "infinity");
+    error("round(float('nan'))", "NaN");
+    error("round('1')", "__round__");
+    error("round(1, 1.0)", "integer");
+    output("print(round(1.25, True), round(1.5, False), (-2.5).__round__(None))\n", "1.2 2.0 -2\n");
+    error("round(1, 2, ndigits=3)", "multiple values");
+    error("round(1, number=2)", "multiple values");
+    error("round(ndigits=1)", "requires a number");
+    error("round(1, digits=2)", "unexpected keyword");
+    error("round(1, 2, 3)", "at most two");
+    error("(1.0).__round__(1, 2)", "at most one");
     error("(1.0).hex(1)", "expects no arguments");
     error("(2.0 ** -63).as_integer_ratio()", "integer overflow");
     error("(2.0 ** 63).as_integer_ratio()", "integer overflow");

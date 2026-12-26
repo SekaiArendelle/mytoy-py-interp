@@ -246,6 +246,7 @@ std::string display(Value const &value, bool repr) {
     }
     default:
         if (auto builtin = std::get_if<Builtin>(&value.data)) {
+            if (*builtin == Builtin::round) return "<built-in function round>";
             if (*builtin == Builtin::pow) return "<built-in function pow>";
             if (*builtin == Builtin::divmod) return "<built-in function divmod>";
             if (*builtin == Builtin::callable) return "<built-in function callable>";
@@ -1295,6 +1296,66 @@ Value real_part(Value const &receiver) {
   return receiver;
 }
 
+// Round a decimal magnitude to a multiple of 10**places without scaling a
+// binary float. A discarded fractional part breaks an otherwise exact tie.
+void round_left(std::string &digits, std::size_t places, bool fraction) {
+  if (places > digits.size()) {
+    digits = "0";
+    return;
+  }
+  digits.insert(digits.begin(), '0'); // carry space
+  auto cut = digits.size() - places;
+  bool up = digits[cut] > '5' ||
+            (digits[cut] == '5' && (fraction || digits.find_first_not_of('0', cut + 1) != digits.npos ||
+                                    (digits[cut - 1] - '0') % 2));
+  digits.resize(cut);
+  if (up) {
+    while (digits[--cut] == '9') digits[cut] = '0';
+    ++digits[cut];
+  }
+  digits.append(places, '0');
+}
+
+Value round_number(Value const &number, Value const *precision, Token const &token) {
+  if (!numeric(number)) fail(token, "type doesn't define __round__ method");
+  bool whole = !precision || std::holds_alternative<std::monostate>(precision->data);
+  auto n = whole ? 0 : integer(*precision, token);
+  if (integral(number)) {
+    auto x = integer(number, token);
+    if (n >= 0) return std::holds_alternative<bool>(number.data) ? Value(x) : number;
+    if (n < -19) return Value(std::int64_t{0});
+    auto digits = std::to_string(unsigned_magnitude(x));
+    round_left(digits, static_cast<std::size_t>(-n), false);
+    if (x < 0) digits.insert(digits.begin(), '-');
+    std::int64_t result{};
+    if (std::from_chars(digits.data(), digits.data() + digits.size(), result).ec != std::errc{})
+      fail(token, "integer overflow");
+    return Value(result);
+  }
+  auto x = std::get<double>(number.data);
+  if (!std::isfinite(x)) {
+    if (!whole) return Value(x);
+    fail(token, std::isnan(x) ? "cannot convert float NaN to integer" : "cannot convert float infinity to integer");
+  }
+  if (n > 323) return Value(x);
+  if (n < -308) return Value(std::copysign(0.0, x));
+  // Fixed formatting rounds the actual binary64 value, not its shortest repr.
+  char buffer[640]; // 309 integral digits, decimal point and up to 323 decimals
+  auto magnitude = std::abs(x);
+  auto formatted = std::to_chars(buffer, buffer + sizeof(buffer), n < 0 ? std::trunc(magnitude) : magnitude,
+                                 std::chars_format::fixed, n < 0 ? 0 : static_cast<int>(n));
+  if (formatted.ec != std::errc{}) fail(token, "cannot format rounded float");
+  std::string digits(buffer, formatted.ptr);
+  if (n < 0) round_left(digits, static_cast<std::size_t>(-n), magnitude != std::trunc(magnitude));
+  double result{};
+  if (std::from_chars(digits.data(), digits.data() + digits.size(), result).ec != std::errc{})
+    fail(token, "rounded value too large to represent");
+  result = std::copysign(result, x);
+  if (!whole) return Value(result);
+  if (result < -0x1p63 || result >= 0x1p63) fail(token, "integer overflow");
+  return Value(static_cast<std::int64_t>(result));
+}
+
 Value float_hex(double x, Token const &token) {
   if (!std::isfinite(x)) return Value(display(Value(x)));
   std::string result = std::signbit(x) ? "-0x" : "0x";
@@ -1513,7 +1574,7 @@ std::optional<Value> Interpreter::lookup_attribute(Value receiver, Token const &
   bool set_method = name == "add" || name == "remove" || name == "discard" ||
                     name == "pop" || name == "clear" || name == "copy" ||
                     is_set_relation(name) || !set_operator(name).empty();
-  if (((name == "is_integer" || name == "conjugate" || name == "as_integer_ratio") && numeric(receiver)) ||
+  if (((name == "__round__" || name == "is_integer" || name == "conjugate" || name == "as_integer_ratio") && numeric(receiver)) ||
       (name == "hex" && std::holds_alternative<double>(receiver.data)) ||
       ((name == "bit_length" || name == "bit_count") && integral(receiver)) ||
       (string_method && std::holds_alternative<std::string>(receiver.data)) ||
@@ -2368,6 +2429,10 @@ Value call_method(BoundMethod const &method, std::vector<Value> &args, Token con
     return receiver;
   }
   if (numeric(receiver)) {
+    if (method.name == "__round__") {
+      if (args.size() > 1) fail(token, "__round__ expects at most one argument");
+      return round_number(receiver, args.empty() ? nullptr : &args.front(), token);
+    }
     if (!args.empty()) fail(token, method.name + " expects no arguments");
     if (method.name == "hex") return float_hex(std::get<double>(receiver.data), token);
     if (method.name == "as_integer_ratio") return integer_ratio(receiver, token);
@@ -2920,6 +2985,7 @@ Value Interpreter::lookup(Token const &token) {
   }
   if (token.text == "print")
     return Value(Builtin::print);
+  if (token.text == "round") return Value(Builtin::round);
   if (token.text == "pow") return Value(Builtin::pow);
   if (token.text == "divmod") return Value(Builtin::divmod);
   if (token.text == "callable") return Value(Builtin::callable);
@@ -4120,6 +4186,20 @@ Value Interpreter::invoke_native(Value const &callee, std::vector<Value> &args, 
       auto result = invoke(Value(Builtin::list), std::move(args), {}, token);
       sort_list(result, keywords, token);
       return result;
+    }
+    if (*builtin == Builtin::round) {
+      if (args.size() > 2) fail(token, "round expects at most two arguments");
+      Value const *number = args.empty() ? nullptr : &args[0];
+      Value const *precision = args.size() < 2 ? nullptr : &args[1];
+      for (auto const &[origin, key, value] : keywords) {
+        auto const &name = std::get<std::string>(key.data);
+        if (name != "number" && name != "ndigits") fail(*origin, "round got an unexpected keyword argument");
+        auto &slot = name == "number" ? number : precision;
+        if (slot) fail(*origin, "round got multiple values for argument '" + name + "'");
+        slot = &value;
+      }
+      if (!number) fail(token, "round requires a number");
+      return round_number(*number, precision, token);
     }
     if (*builtin == Builtin::pow) {
       if (args.size() > 3) fail(token, "pow expects at most three arguments");

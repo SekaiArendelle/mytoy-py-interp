@@ -257,6 +257,9 @@ read-only as a syntax reference.
 - `float()` returns 0.0. `float(x)` accepts integers, booleans, floats and decimal
   strings, including exponents, Unicode decimal digits, underscores, signed
   infinities and NaNs.
+- `round(number, ndigits=None)` and numeric `__round__()` round ties to even.
+  For floats, omitted or `None` precision returns an integer; explicit integer precision
+  returns a float. Negative precisions round to powers of ten.
 - `abs(number)` accepts integers, booleans (returning 0 or 1), and floats.
   The absolute value of the minimum signed 64-bit integer raises an overflow error.
 - Supported containers, dictionary views and iterators expose `__iter__()`.
