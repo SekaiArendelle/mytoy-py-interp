@@ -494,6 +494,31 @@ def pull():
 a[1:3] = iter(pull, 0)
 print(a)
 )", "[8]\n");
+    expect_output("callable iter shrinks reverse extended slice", R"(a = [1, 2, 3, 4, 5]
+b = [0, 8, 9]
+def pull():
+    del a[3:]
+    return b.pop()
+a[::-2] = iter(pull, 0)
+print(a)
+)", "[8, 2, 9]\n");
+    expect_error("callable iter invalidates extended slice length", R"(a = [1, 2, 3]
+b = [0, 8, 9]
+def pull():
+    a.clear()
+    return b.pop()
+a[::2] = iter(pull, 0)
+)", "replacement length does not match extended slice");
+    expect_output("callable iter reorders subset receiver without resizing", R"(s = {1, 2}
+b = [0, 2, 1, 1]
+def pull():
+    x = b.pop()
+    if len(b) == 2:
+        s.remove(1)
+        s.add(1)
+    return x
+print(s.issubset(iter(pull, 0)), b)
+)", "True [0]\n");
     expect_output("callable iter grows subset receiver", R"(s = {1}
 b = [0, 1, 2]
 def pull():
