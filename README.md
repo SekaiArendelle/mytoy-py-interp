@@ -208,6 +208,10 @@ read-only as a syntax reference.
   or `0x` prefix. A negative sign precedes the prefix.
 - `abs(number)` accepts integers, booleans (returning 0 or 1), and floats.
   The absolute value of the minimum signed 64-bit integer raises an overflow error.
+- `iter(iterable, /)` returns a single-pass iterator. Aliases share progress, and
+  an exhausted iterator stays exhausted. Lists remain live until exhaustion;
+  dictionary and set mutation checks apply. Iterators display as `<iterator>`.
+  The callable/sentinel form is not supported yet.
 - `sum(iterable, /, start=0)` streams values in order with checked 64-bit integer
   addition and compensated floating-point summation. A list or tuple start permits
   concatenation without modifying the start object. String starts are rejected.

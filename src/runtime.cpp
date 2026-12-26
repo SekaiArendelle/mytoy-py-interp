@@ -244,6 +244,7 @@ std::string display(Value const &value, bool repr) {
             if (*builtin == Builtin::ascii) return "<built-in function ascii>";
             if (*builtin == Builtin::maximum) return "<built-in function max>";
             if (*builtin == Builtin::minimum) return "<built-in function min>";
+            if (*builtin == Builtin::iter) return "<built-in function iter>";
             if (*builtin == Builtin::sum) return "<built-in function sum>";
             if (*builtin == Builtin::sorted) return "<built-in function sorted>";
             if (*builtin == Builtin::repr) return "<built-in function repr>";
@@ -276,6 +277,7 @@ std::string display(Value const &value, bool repr) {
         }
         if (auto method = std::get_if<Method>(&value.data))
             return "<built-in method " + (*method)->name + ">";
+        if (std::holds_alternative<Iterator>(value.data)) return "<iterator>";
         return "<function>";
     }
 }
@@ -563,7 +565,15 @@ bool comparison(std::string const &op, Value const &a, Value const &b, Token con
     }
     if (op == "in" || op == "not in") {
         bool found = false;
-        if (auto view = std::get_if<View>(&b.data)) {
+        if (auto it = std::get_if<Iterator>(&b.data)) {
+            Value item;
+            while ((*it)->next(item, token)) {
+                if (same_item(a, item, token)) {
+                    found = true;
+                    break;
+                }
+            }
+        } else if (auto view = std::get_if<View>(&b.data)) {
             found = view_contains(**view, a, token);
         } else if (auto dict = std::get_if<Dict>(&b.data)) {
             found = key_index(**dict, a, token) != (*dict)->keys.size();
@@ -1182,7 +1192,9 @@ void reject_cycle(Value const &object, std::vector<Value> const &values, Token c
     for (auto const &item : *current) {
       // A saved method owns its receiver even after the original name is rebound.
       auto method = std::get_if<Method>(&item.data);
-      auto const &value = method ? (*method)->receiver : item;
+      auto const &owner = method ? (*method)->receiver : item;
+      auto it = std::get_if<Iterator>(&owner.data);
+      auto const &value = it ? (*it)->source : owner;
       if (auto nested = iteration_items(value)) {
         pending.push_back(nested);
         if (auto dict = std::get_if<Dict>(&value.data))
@@ -1311,7 +1323,24 @@ Value attribute(Value receiver, Token const &token) {
   fail(token, "value has no attribute '" + name + "'");
 }
 
+// Count only the unconsumed suffix when a range is wrapped in an iterator.
+std::uint64_t remaining_range(Value const &value) {
+  if (auto range = std::get_if<Range>(&value.data)) return range->size();
+  if (auto it = std::get_if<Iterator>(&value.data)) {
+    if (auto range = std::get_if<Range>(&(*it)->source.data))
+      return range->size() - (*it)->index;
+  }
+  return 0;
+}
+
 std::vector<Value> iterable(Value const &value, Token const &token) {
+  if (auto it = std::get_if<Iterator>(&value.data)) {
+    std::vector<Value> result;
+    if (remaining_range(value) > 1'000'000) fail(token, "range too large for materialization");
+    Value item;
+    while ((*it)->next(item, token)) result.push_back(std::move(item));
+    return result;
+  }
   if (auto items = iteration_items(value))
     return *items;
   if (auto view = std::get_if<View>(&value.data)) {
@@ -1989,15 +2018,8 @@ void write_item(Value const &object, Value const &key, Value const &value, Token
 
 } // namespace
 
-struct Interpreter::Cursor {
-  Value source;
-  std::uint64_t index = 0;
-
-  Token const &origin;
-  std::size_t initial_size = 0;
-  std::size_t initial_removals = 0;
-
-  Cursor(Value value, Token const &token) : source(std::move(value)), origin(token) {
+IteratorState::IteratorState(Value value, Token const &token) : source(std::move(value)) {
+    if (std::holds_alternative<Iterator>(source.data)) return;
     if (auto dict = std::get_if<Dict>(&source.data)) {
       initial_size = (*dict)->keys.size();
       initial_removals = (*dict)->removals;
@@ -2009,20 +2031,23 @@ struct Interpreter::Cursor {
     else if (!std::holds_alternative<Range>(source.data) &&
         !std::holds_alternative<std::string>(source.data))
       fail(token, "value is not iterable");
-  }
+}
 
-  void check_dictionary(Dictionary const &dict) const {
+bool IteratorState::next(Value &value, Token const &origin) {
+    if (auto it = std::get_if<Iterator>(&source.data)) return (*it)->next(value, origin);
+    // Discard the owner on the first failed advance. Later mutations cannot revive it.
+    auto exhaust = [&] { source = Value{}; return false; };
+    if (std::holds_alternative<std::monostate>(source.data)) return false;
+    auto check_dictionary = [&](Dictionary const &dict) {
     if (dict.keys.size() != initial_size)
       fail(origin, "dictionary changed size during iteration");
     // Erasing shifts the dense indices even if an insertion restores the size.
     if (dict.removals != initial_removals)
       fail(origin, "dictionary keys changed during iteration");
-  }
-
-  bool next(Value &value) {
+    };
     if (auto view = std::get_if<View>(&source.data)) {
       check_dictionary(*(*view)->owner);
-      if (index >= initial_size) return false;
+      if (index >= initial_size) return exhaust();
       value = view_item(**view, static_cast<std::size_t>(index++));
       return true;
     }
@@ -2032,13 +2057,13 @@ struct Interpreter::Cursor {
       if (items->size() != initial_size && std::holds_alternative<Set>(source.data))
         fail(origin, "set changed size during iteration");
       if (index >= items->size())
-        return false;
+        return exhaust();
       value = (*items)[static_cast<std::size_t>(index++)];
       return true;
     }
     if (auto range = std::get_if<Range>(&source.data)) {
       if (index >= range->size())
-        return false;
+        return exhaust();
       auto bits = static_cast<std::uint64_t>(range->start) +
                   index++ * static_cast<std::uint64_t>(range->step);
       value = Value(std::bit_cast<std::int64_t>(bits));
@@ -2046,14 +2071,20 @@ struct Interpreter::Cursor {
     }
     auto const &text = std::get<std::string>(source.data);
     if (index >= text.size())
-      return false;
+      return exhaust();
     auto begin = static_cast<std::size_t>(index++);
     while (index < text.size() &&
            (static_cast<unsigned char>(text[static_cast<std::size_t>(index)]) & 0xc0) == 0x80)
       ++index;
     value = Value(text.substr(begin, static_cast<std::size_t>(index) - begin));
     return true;
-  }
+}
+
+struct Interpreter::Cursor {
+  IteratorState state;
+  Token const &origin;
+  Cursor(Value value, Token const &token) : state(std::move(value), token), origin(token) {}
+  bool next(Value &value) { return state.next(value, origin); }
 };
 
 void Interpreter::collect_target_locals(Node const &target, Environment &frame) {
@@ -2112,6 +2143,21 @@ void Interpreter::assign_target(Node const &target, Value const &value) {
   for (std::size_t i = 0; i < targets.size(); ++i)
     if (targets[i].kind == "unpack")
       star = i;
+  if (auto it = std::get_if<Iterator>(&value.data)) {
+    if (star != targets.size() && remaining_range(value) > max_unpacked + targets.size() - 1)
+      fail(target.token, "starred assignment result is too large");
+    std::vector<Value> unpacked;
+    Value item;
+    while ((*it)->next(item, target.token)) {
+      if (star == targets.size() && unpacked.size() == targets.size())
+        fail(target.token, "too many values to unpack");
+      if (unpacked.size() >= max_unpacked + targets.size() - 1)
+        fail(target.token, "starred assignment result is too large");
+      unpacked.push_back(std::move(item));
+    }
+    assign_target(target, Value(std::make_shared<std::vector<Value>>(std::move(unpacked))));
+    return;
+  }
   auto items = iteration_items(value);
   auto view = std::get_if<View>(&value.data);
   auto text = std::get_if<std::string>(&value.data);
@@ -2196,6 +2242,7 @@ Value Interpreter::lookup(Token const &token) {
   if (token.text == "ascii") return Value(Builtin::ascii);
   if (token.text == "max") return Value(Builtin::maximum);
   if (token.text == "min") return Value(Builtin::minimum);
+  if (token.text == "iter") return Value(Builtin::iter);
   if (token.text == "sum") return Value(Builtin::sum);
   if (token.text == "sorted") return Value(Builtin::sorted);
   if (token.text == "repr")
@@ -2443,7 +2490,7 @@ void Interpreter::subtract_items(SetStorage &set, Value source, Token const &tok
 }
 
 void Interpreter::extend_set(SetStorage &set, Value source, Token const &token) {
-  if (auto range = std::get_if<Range>(&source.data); range && range->size() > 1'000'000)
+  if (remaining_range(source) > max_unpacked)
     fail(token, "range too large for set or dictionary keys");
   Cursor cursor(std::move(source), token);
   Value item;
@@ -2682,7 +2729,10 @@ Value Interpreter::comprehension(Node const &node) {
     } else if (set) {
       add_set_item(*set, head);
     } else if (head.kind == "unpack") {
-      Cursor unpacked(eval(head.children[0]), head.token);
+      auto source = eval(head.children[0]);
+      if (remaining_range(source) > max_unpacked)
+        fail(head.token, "range too large for starred comprehension");
+      Cursor unpacked(std::move(source), head.token);
       while (unpacked.next(value))
         result->push_back(std::move(value));
     } else {
@@ -3194,6 +3244,11 @@ Value Interpreter::invoke(Value const &callee, std::vector<Value> args, Keywords
     }
     if (!keywords.empty())
       fail(token, "keyword arguments are not supported for this built-in");
+    if (*builtin == Builtin::iter) {
+      if (args.size() != 1) fail(token, "iter expects one iterable argument");
+      if (std::holds_alternative<Iterator>(args[0].data)) return args[0];
+      return Value(std::make_shared<IteratorState>(std::move(args[0]), token));
+    }
     if (*builtin == Builtin::divmod) {
       if (args.size() != 2)
         fail(token, "divmod expects two arguments");

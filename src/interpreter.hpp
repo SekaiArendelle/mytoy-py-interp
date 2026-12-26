@@ -23,6 +23,8 @@ struct Function;
 struct Dictionary;
 struct SetStorage;
 struct BoundMethod;
+struct IteratorState;
+using Iterator = std::shared_ptr<IteratorState>;
 using Method = std::shared_ptr<BoundMethod const>;
 using Set = std::shared_ptr<SetStorage>;
 using Dict = std::shared_ptr<Dictionary>;
@@ -36,12 +38,12 @@ using List = std::shared_ptr<std::vector<Value>>;
 using Tuple = std::shared_ptr<std::vector<Value> const>;
 enum class Builtin {
     print, len, range, list, tuple, dict, set, all, any, boolean, str, repr, absolute,
-    bin, oct, hex, callable, divmod, pow, chr, ord, maketrans, ascii, sorted, minimum, maximum, sum, count
+    bin, oct, hex, callable, divmod, pow, chr, ord, maketrans, ascii, sorted, minimum, maximum, sum, iter, count
 };
 struct Value {
     using Data =
         std::variant<std::monostate, bool, std::int64_t, double, std::string, List, Builtin,
-                     std::shared_ptr<Function>, Range, Tuple, Dict, Set, Method, View>;
+                     std::shared_ptr<Function>, Range, Tuple, Dict, Set, Method, View, Iterator>;
     Data data;
     // Copies preserve identity, even for objects stored inline (including NaNs).
     // Only None, bool and the built-ins are canonical singletons.
@@ -56,6 +58,16 @@ struct Value {
         static std::atomic<std::uint64_t> next{3 + static_cast<unsigned>(Builtin::count)};
         return next.fetch_add(1, std::memory_order_relaxed);
     }
+};
+
+struct IteratorState {
+    Value source;
+    std::uint64_t index = 0;
+    std::size_t initial_size = 0;
+    std::size_t initial_removals = 0;
+
+    IteratorState(Value value, Token const &token);
+    bool next(Value &value, Token const &origin);
 };
 
 struct BoundMethod {

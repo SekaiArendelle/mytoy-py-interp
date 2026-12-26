@@ -48,6 +48,63 @@ void expect_error(std::string_view label, std::string_view source,
 } // namespace
 
 int main() {
+    expect_output("iter aliases and independent traversal", R"(a = [1, 2, 3]
+i = iter(a)
+j = iter(i)
+print(iter, callable(iter), i, i is j, i is iter(a), bool(i), callable(i))
+print(2 in j, list(i), list(j), tuple(iter(a)))
+print(len({i, j}), i == j, i == iter(a), bool(i))
+)", "<built-in function iter> True <iterator> True False True False\nTrue [3] [] (1, 2, 3)\n1 True False True\n");
+    expect_output("iter live list and permanent exhaustion", R"(a = [1]
+i = iter(a)
+for x in i:
+    break
+a.append(2)
+print(list(i))
+a.append(3)
+print(list(i), list(iter(a)))
+a.append(i)
+print(a[-1] is i)
+)", "[2]\n[] [1, 2, 3]\nTrue\n");
+    expect_output("iter consumers", R"(i = iter([0, 1, 2, 3])
+print(any(i), sum(i), list(i))
+a, *b, c = iter(range(5))
+print(a, b, c, [*iter('a猫')], sorted(iter((3, 1, 2))))
+d = {'a': 1, 'b': 2}
+i = iter(d.values())
+d['b'] = 5
+print(list(i), list(iter(d)), dict(iter(d.items())) == d)
+a = []
+a.extend(iter((1, 2)))
+a[:] = iter('xy')
+print(a, ''.join(iter(a)), [x for x in iter(range(3))])
+print(any(iter(range(9223372036854775807))))
+)", "True 5 []\n0 [1, 2, 3] 4 ['a', '猫'] [1, 2, 3]\n[1, 5] ['a', 'b'] True\n['x', 'y'] xy [0, 1, 2]\nTrue\n");
+    expect_output("iter retains source, nested consumers and star calls", R"(a = [1, 2, 3]
+i = iter(a)
+a = []
+for x in i:
+    print(x, sum(i))
+print(max(*iter([5, 3])), dict.fromkeys(iter('aba'), 1))
+i = iter(range(1000002))
+print(999999 in i, list(i))
+)", "1 5\n5 {'a': 1, 'b': 1}\nTrue [1000000, 1000001]\n");
+    expect_error("iter sentinel unsupported", "iter(len, 0)\n", "expects one");
+    expect_error("iter indirect cycle", "a = []\nb = [iter(a)]\na.append(b)\n", "cyclic lists");
+    expect_error("iter starred bound", "a, *b = iter(range(9223372036854775807))\n", "too large");
+    expect_error("iter comprehension bound", "[*iter(range(1000001)) for x in [0]]\n", "range too large");
+    expect_error("range comprehension bound", "[*range(1000001) for x in [0]]\n", "range too large");
+    expect_error("iter missing", "iter()\n", "expects one");
+    expect_error("iter keyword", "iter(iterable=[])\n", "keyword");
+    expect_error("iter noniterable", "iter(42)\n", "not iterable");
+    expect_error("iter list cycle", "a = []\na.append(iter(a))\n", "cyclic lists");
+    expect_error("iter view cycle", "d = {}\nd[1] = iter(d.values())\n", "cyclic dictionaries");
+    expect_error("iter set cycle", "s = set()\ns.add(iter(s))\n", "cyclic sets");
+    expect_error("iter dict mutation", "d = {}\ni = iter(d)\nd[1] = 2\nlist(i)\n", "changed size");
+    expect_error("iter set mutation", "s = set()\ni = iter(s)\ns.add(1)\nlist(i)\n", "changed size");
+    expect_error("iter range list bound", "list(iter(range(1000001)))\n", "range too large");
+    expect_error("iter range set bound", "set(iter(range(1000001)))\n", "range too large");
+    expect_error("iter unpack early stop", "a, b = iter(range(9223372036854775807))\n", "too many");
     expect_output("sum forms and iterable inputs", R"(f = sum
 print(f, callable(f), f is sum, f([]), f([True, False, True]), f((2, 3), 10))
 print(f(range(10), start=1000), f(range(5, -3, -2)), f({1, 3}), f({1: 5, 2: 6}))
