@@ -1,4 +1,5 @@
 #include "mytoy/runtime.hpp"
+#include "../src/interpreter.hpp"
 
 #include <exception>
 #include <iostream>
@@ -392,6 +393,30 @@ print(f, deco)
 outer()
 print(count(3))
 )", "4\n");
+    {
+        std::ostringstream output;
+        mytoy::runtime_detail::Interpreter interpreter(output);
+        auto tree = mytoy::parse(R"(f = 'old'
+def outer(fn): print('unexpected')
+def inner(fn):
+    print(f)
+    return missing_result
+@outer
+@inner
+def f(): pass
+)");
+        bool failed = false;
+        try {
+            interpreter.execute(tree);
+        } catch (std::runtime_error const& error) {
+            failed = std::string_view(error.what()).find("missing_result") != std::string_view::npos;
+        }
+        interpreter.execute(mytoy::parse("print(f)"));
+        if (!failed || output.str() != "old\nold\n") {
+            ++failures;
+            std::cerr << "failed decorator must stop application and preserve the old binding\n";
+        }
+    }
     expect_error("decorator expression fails before defaults",
                  "@missing_decorator\ndef f(x=missing_default): pass\n", "missing_decorator");
     expect_error("non-callable decorator", "@42\ndef f(): pass\n", "not callable");
