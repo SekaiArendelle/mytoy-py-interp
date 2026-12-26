@@ -539,6 +539,16 @@ bool equal(Value const &a, Value const &b, Token const &token) {
     return a.data == b.data;
 }
 
+std::optional<std::uint64_t> range_position(Range const &range, Value const &item, Token const &token) {
+    if (integral(item)) return range.position(integer(item, token));
+    if (auto value = std::get_if<double>(&item.data)) {
+        constexpr double boundary = 9223372036854775808.0;
+        if (*value >= -boundary && *value < boundary && std::trunc(*value) == *value)
+            return range.position(static_cast<std::int64_t>(*value));
+    }
+    return std::nullopt;
+}
+
 bool comparison(std::string const &op, Value const &a, Value const &b, Token const &token) {
     if (op == "==")
         return equal(a, b, token);
@@ -570,13 +580,7 @@ bool comparison(std::string const &op, Value const &a, Value const &b, Token con
                 fail(token, "string membership requires a string");
             found = text->find(*needle) != std::string::npos;
         } else if (auto range = std::get_if<Range>(&b.data)) {
-            if (integral(a)) {
-                found = range->contains(integer(a, token));
-            } else if (auto value = std::get_if<double>(&a.data)) {
-                constexpr double boundary = 9223372036854775808.0;
-                if (*value >= -boundary && *value < boundary && std::trunc(*value) == *value)
-                    found = range->contains(static_cast<std::int64_t>(*value));
-            }
+            found = range_position(*range, a, token).has_value();
         } else {
             fail(token, "value is not a container");
         }
@@ -1289,8 +1293,8 @@ Value attribute(Value receiver, Token const &token) {
   if (((name == "is_integer" || name == "conjugate" || name == "as_integer_ratio") && numeric(receiver)) ||
       ((name == "bit_length" || name == "bit_count") && integral(receiver)) ||
       (string_method && std::holds_alternative<std::string>(receiver.data)) ||
-      (name == "count" && std::holds_alternative<Range>(receiver.data)) ||
-      ((name == "count" || name == "index") && sequence_items(receiver)) ||
+      ((name == "count" || name == "index") &&
+       (sequence_items(receiver) || std::holds_alternative<Range>(receiver.data))) ||
       (list_method && std::holds_alternative<List>(receiver.data)) ||
       (dict_method && std::holds_alternative<Dict>(receiver.data)) ||
       (name == "isdisjoint" && set_view(receiver)) ||
@@ -1888,6 +1892,13 @@ Value call_method(BoundMethod const &method, std::vector<Value> &args, Token con
     return erase_item(entries, entries.items.back(), false, token);
   }
   if (method.name == "index") {
+    if (auto range = std::get_if<Range>(&receiver.data)) {
+      if (args.size() != 1) fail(token, "range.index expects exactly one argument");
+      auto index = range_position(*range, args[0], token);
+      if (!index) fail(token, "range.index(x): x not in range");
+      if (*index > std::numeric_limits<std::int64_t>::max()) fail(token, "range index too large");
+      return Value(static_cast<std::int64_t>(*index));
+    }
     if (args.empty() || args.size() > 3) fail(token, "index expects one to three arguments");
     auto const &items = *sequence_items(receiver);
     auto start = args.size() >= 2 ? clipped_index(integer(args[1], token), items.size(), false) : 0;

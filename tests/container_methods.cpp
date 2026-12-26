@@ -48,6 +48,23 @@ void expect_error(std::string_view label, std::string_view source,
 } // namespace
 
 int main() {
+    expect_output("range index is relative to the first element", R"(f = range(5, -6, -2).index
+print(f(5), f(True), f(-3.0), f(-5), range(-2, 3).index(False))
+lo = -9223372036854775808
+hi = 9223372036854775807
+print(range(lo, hi).index(-1), range(hi, lo, lo).index(-1), range(lo, hi, hi).index(hi - 1))
+)", "0 2 4 5 2\n9223372036854775807 1 2\n");
+    expect_error("range index overflow", "range(-9223372036854775808, 1).index(0)\n", "index too large");
+    expect_error("descending range index overflow", "range(9223372036854775807, -2, -1).index(-1)\n", "index too large");
+    expect_output("range index lower float boundary", "print(range(-9223372036854775808, 0).index(-9223372036854775808.0))\n", "0\n");
+    expect_error("range index upper float boundary", "range(-9223372036854775808, 0).index(9223372036854775808.0)\n", "not in range");
+    expect_error("range index empty", "range(0).index(0)\n", "not in range");
+    expect_error("range index stride miss", "range(5, -6, -2).index(2)\n", "not in range");
+    expect_error("range index fraction", "range(3).index(1.5)\n", "not in range");
+    expect_error("range index nonnumeric", "range(3).index([])\n", "not in range");
+    expect_error("range index missing", "range(3).index()\n", "exactly one");
+    expect_error("range index extra", "range(3).index(1, 0)\n", "exactly one");
+    expect_error("range index keyword", "range(3).index(value=1)\n", "keyword");
     expect_output("range count uses numeric membership", R"(r = range(5, -4, -2)
 f = r.count
 print(f(5), f(-3), f(-4), f(2), f(True), f(False), f(1.0), f(1.5), f('1'), f([]))

@@ -24,16 +24,22 @@ struct Range {
         return 1 + (distance - 1) / stride;
     }
 
-    [[nodiscard]] constexpr bool contains(std::int64_t value) const noexcept {
+    [[nodiscard]] constexpr std::optional<std::uint64_t> position(std::int64_t value) const noexcept {
         if (step > 0 ? value < start || value >= stop : value > start || value <= stop)
-            return false;
+            return std::nullopt;
         auto distance = step > 0 ? static_cast<std::uint64_t>(value) -
                                        static_cast<std::uint64_t>(start)
                                  : static_cast<std::uint64_t>(start) -
                                        static_cast<std::uint64_t>(value);
         auto stride = step > 0 ? static_cast<std::uint64_t>(step)
                                : std::uint64_t{0} - static_cast<std::uint64_t>(step);
-        return distance % stride == 0;
+        if (distance % stride != 0)
+            return std::nullopt;
+        return distance / stride;
+    }
+
+    [[nodiscard]] constexpr bool contains(std::int64_t value) const noexcept {
+        return position(value).has_value();
     }
 
     [[nodiscard]] constexpr std::optional<std::int64_t> at(std::int64_t index) const noexcept {

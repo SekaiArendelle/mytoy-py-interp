@@ -37,6 +37,9 @@ static_assert(Range{lo, hi, 2}.at(lo) == lo);
 static_assert(Range{lo, hi, 2}.at(hi) == hi - 1);
 static_assert(Range{hi, lo, -2}.at(lo) == hi);
 static_assert(Range{hi, lo, -2}.at(hi) == lo + 1);
+static_assert(Range{lo, hi, 1}.position(hi - 1) == umax - 1);
+static_assert(Range{hi, lo, -1}.position(lo + 1) == umax - 1);
+static_assert(Range{hi, lo, lo}.position(-1) == 1);
 static_assert(Range{lo, hi, hi}.contains(hi - 1));
 static_assert(!Range{lo, hi, hi}.contains(hi));
 static_assert(Range{hi, lo, lo}.contains(-1));
@@ -124,6 +127,9 @@ int main() {
                 for (std::int64_t value = -8; value <= 8; ++value) {
                     auto found = std::find(expected.begin(), expected.end(), value);
                     check(range.contains(value) == (found != expected.end()));
+                    auto position = range.position(value);
+                    check(position.has_value() == (found != expected.end()));
+                    if (position) check(*position == static_cast<std::uint64_t>(found - expected.begin()));
                 }
                 auto length = static_cast<std::int64_t>(expected.size());
                 for (std::uint64_t offset = 0; offset <= range.size(); ++offset) {
