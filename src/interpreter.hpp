@@ -39,7 +39,7 @@ using List = std::shared_ptr<std::vector<Value>>;
 using Tuple = std::shared_ptr<std::vector<Value> const>;
 enum class Builtin {
     print, len, range, list, tuple, dict, set, all, any, boolean, str, repr, absolute,
-    bin, oct, hex, callable, divmod, pow, chr, ord, maketrans, ascii, sorted, minimum, maximum, sum, iter, next, enumerate, count
+    bin, oct, hex, callable, divmod, pow, chr, ord, maketrans, ascii, sorted, minimum, maximum, sum, iter, next, enumerate, zip, count
 };
 struct Value {
     using Data =
@@ -68,12 +68,16 @@ struct IteratorState {
     std::size_t initial_removals = 0;
     std::optional<std::int64_t> counter;
     bool counter_overflow = false;
+    unsigned wrapper_depth = 0;
+    bool zipped = false;
+    bool strict = false;
 
     IteratorState(Value value, Token const &token);
     bool next(Value &value, Token const &origin);
 
   private:
     bool advance(Value &value, Token const &origin);
+    bool advance_zip(Value &value, Token const &origin);
 };
 
 struct BoundMethod {

@@ -48,6 +48,58 @@ void expect_error(std::string_view label, std::string_view source,
 } // namespace
 
 int main() {
+    expect_output("zip signatures and tuple rows", R"(f = zip
+z = f('a猫', [1, 2], strict=True)
+print(f, callable(f), f is zip, z, iter(z) is z)
+print(next(z), list(z), next(z, 'end'), list(zip()), tuple(zip('xy')))
+print(list(zip(*[(1, 2), (3, 4)], **{'strict': 1})), dict(zip('ab', range(5))))
+print(list(zip([], [], strict=True)), list(zip(range(9223372036854775807), 'x')))
+)", "<class 'zip'> True True <zip object> True\n('a', 1) [('猫', 2)] end [] (('x',), ('y',))\n[(1, 3), (2, 4)] {'a': 0, 'b': 1}\n[] [(0, 'x')]\n");
+    expect_output("zip left to right, repeat input and exhaustion", R"(a = iter(range(5))
+b = iter(range(5))
+z = zip(a, [0], b, strict=[])
+print(list(z), next(z, None), next(a), next(b))
+i = iter(range(5))
+print(list(zip(i, i)), list(i))
+i = iter(range(4))
+print(list(zip(*[i] * 2, strict=True)))
+a = []
+z = zip(a, 'ab')
+a.append(1)
+print(next(z), next(z, 0))
+a.append(2)
+print(list(z))
+)", "[(0, 0, 0)] None 3 1\n[(0, 1), (2, 3)] []\n[(0, 1), (2, 3)]\n(1, 'a') 0\n[]\n");
+    expect_output("zip nested aliases and deferred strict checks", R"(a = []
+z = zip([a, a], 'ab')
+p = next(z)
+q = next(z)
+print(p is q, p[0] is a, q[0] is a)
+print(next(zip('ab', [1], strict=True)))
+print(list(enumerate(zip(range(3), 'abc'))))
+i = iter(range(6))
+z = zip(enumerate(i), i, strict=True)
+print(list(z))
+)", "False True True\n('a', 1)\n[(0, (0, 'a')), (1, (1, 'b')), (2, (2, 'c'))]\n[((0, 0), 1), ((1, 2), 3), ((2, 4), 5)]\n");
+    expect_error("zip keyword", "zip([], other=1)\n", "unexpected keyword");
+    expect_error("zip validates immediately", "zip([], 1)\n", "not iterable");
+    expect_error("zip shorter", "list(zip('ab', 'x', strict=True))\n", "argument 2 is shorter than argument 1");
+    expect_error("zip longer", "next(zip([], 'x', strict=1), None)\n", "argument 2 is longer than argument 1");
+    expect_error("zip third shorter", "list(zip('ab', 'ab', 'x', strict=True))\n", "argument 3 is shorter than arguments 1-2");
+    expect_error("zip third longer", "list(zip('a', 'a', 'xy', strict=True))\n", "argument 3 is longer than arguments 1-2");
+    expect_error("zip strict mutation", "d = {}\nz = zip([], d, strict=True)\nd[1] = 2\nnext(z, 0)\n", "changed size");
+    expect_error("zip cycle", "a = []\na.append(enumerate(zip([], iter(a))))\n", "cyclic lists");
+    expect_output("zip depth boundary", R"(e = [0]
+for x in range(64):
+    e = enumerate(zip(e))
+print(next(e)[0], next(e, None))
+)", "0 None\n");
+    expect_error("zip mixed limit", "list(zip(range(1000001), 'x' * 1000001))\n", "range too large");
+    expect_error("zip odd shared strict", "i = iter(range(5))\nlist(zip(i, i, strict=True))\n", "argument 2 is shorter");
+    expect_error("zip depth", "e = []\nfor x in range(64):\n    e = enumerate(zip(e))\nzip(e)\n", "nesting too deep");
+    expect_error("zip range bound", "list(zip(range(1000001)))\n", "range too large");
+    expect_error("zip dict range bound", "i = iter(range(2000002))\ndict(zip(i, i))\n", "range too large");
+    expect_error("zip nested range bound", "list(enumerate(zip(enumerate(range(1000001)), range(2000000))))\n", "range too large");
     expect_output("enumerate signatures and tuple identity", R"(f = enumerate
 print(f, callable(f), f is enumerate, list(f('a猫')))
 print(list(f(['x', 'y'], -2)), tuple(f(start=True, iterable='ab')))

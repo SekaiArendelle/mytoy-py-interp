@@ -10,6 +10,7 @@
 #include <initializer_list>
 #include <iterator>
 #include <limits>
+#include <map>
 #include <ostream>
 #include <stdexcept>
 #include <string_view>
@@ -244,6 +245,7 @@ std::string display(Value const &value, bool repr) {
             if (*builtin == Builtin::ascii) return "<built-in function ascii>";
             if (*builtin == Builtin::maximum) return "<built-in function max>";
             if (*builtin == Builtin::minimum) return "<built-in function min>";
+            if (*builtin == Builtin::zip) return "<class 'zip'>";
             if (*builtin == Builtin::enumerate) return "<class 'enumerate'>";
             if (*builtin == Builtin::next) return "<built-in function next>";
             if (*builtin == Builtin::iter) return "<built-in function iter>";
@@ -280,7 +282,7 @@ std::string display(Value const &value, bool repr) {
         if (auto method = std::get_if<Method>(&value.data))
             return "<built-in method " + (*method)->name + ">";
         if (auto it = std::get_if<Iterator>(&value.data))
-            return (*it)->counter ? "<enumerate object>" : "<iterator>";
+            return (*it)->zipped ? "<zip object>" : (*it)->counter ? "<enumerate object>" : "<iterator>";
         return "<function>";
     }
 }
@@ -1327,11 +1329,53 @@ Value attribute(Value receiver, Token const &token) {
   fail(token, "value has no attribute '" + name + "'");
 }
 
+// Count complete rows for mixed zip trees. Process parents first so a
+// shared iterator (including zip(i, i)) is charged for every use in one row.
+std::uint64_t remaining_zip(IteratorState const &root) {
+  using Counts = std::unordered_map<IteratorState const *, std::uint64_t>;
+  std::map<unsigned, Counts, std::greater<>> levels;
+  levels[root.wrapper_depth][&root] = 1;
+  bool has_range = false;
+  auto rows = std::numeric_limits<std::uint64_t>::max();
+  for (auto const &[depth, counts] : levels) {
+    for (auto [state, uses] : counts) {
+      auto charge = [&](Iterator const &child) {
+        auto &n = levels[child->wrapper_depth][child.get()];
+        n += std::min(uses, std::numeric_limits<std::uint64_t>::max() - n);
+      };
+      auto const &data = state->source.data;
+      if (auto it = std::get_if<Iterator>(&data)) charge(*it);
+      else if (state->zipped) {
+        auto const &inputs = *std::get<Tuple>(data);
+        if (inputs.empty()) return 0;
+        for (auto const &input : inputs) charge(std::get<Iterator>(input.data));
+      } else {
+        std::uint64_t left = 0;
+        if (auto range = std::get_if<Range>(&data)) {
+          has_range = true;
+          left = range->size() - state->index;
+        } else if (auto text = std::get_if<std::string>(&data)) {
+          // String iterator indices are byte offsets, not code point counts.
+          left = string_length(std::string_view(*text).substr(state->index));
+        } else if (auto items = iteration_items(state->source)) {
+          if (items->size() > state->index) left = items->size() - state->index;
+        } else if (std::holds_alternative<View>(data)) {
+          left = state->initial_size - state->index;
+        }
+        if (!left) return 0;
+        rows = std::min(rows, left / uses);
+      }
+    }
+  }
+  return has_range ? rows : 0;
+}
+
 // Count only the unconsumed suffix when a range is wrapped in an iterator.
 std::uint64_t remaining_range(Value const &value) {
   auto source = &value;
   std::uint64_t consumed = 0;
   while (auto it = std::get_if<Iterator>(&source->data)) {
+    if ((*it)->zipped) return remaining_zip(**it);
     consumed = (*it)->index;
     source = &(*it)->source;
   }
@@ -2054,7 +2098,38 @@ bool IteratorState::next(Value &value, Token const &origin) {
     return true;
 }
 
+bool IteratorState::advance_zip(Value &value, Token const &origin) {
+    auto const &inputs = *std::get<Tuple>(source.data);
+    auto row = std::make_shared<std::vector<Value>>();
+    row->reserve(inputs.size());
+    auto pull = [&](std::size_t pos, Value &item) {
+      return std::get<Iterator>(inputs[pos].data)->next(item, origin);
+    };
+    auto mismatch = [&](std::size_t pos, std::string const &relation) {
+      auto earlier = pos == 1 ? "argument 1" : "arguments 1-" + std::to_string(pos);
+      fail(origin, "zip() argument " + std::to_string(pos + 1) + " is " + relation + " than " + earlier);
+    };
+    for (std::size_t i = 0; i < inputs.size(); ++i) {
+      Value item;
+      if (!pull(i, item)) {
+        if (strict) {
+          if (i) mismatch(i, "shorter");
+          // Only a failed first pull requires probing the remaining inputs.
+          for (std::size_t j = 1; j < inputs.size(); ++j)
+            if (pull(j, item)) mismatch(j, "longer");
+        }
+        // A subsequent pull still visits earlier inputs before this exhausted one.
+        return false;
+      }
+      row->push_back(std::move(item));
+    }
+    if (row->empty()) return false;
+    value = sequence_result(std::move(row), true);
+    return true;
+}
+
 bool IteratorState::advance(Value &value, Token const &origin) {
+    if (zipped) return advance_zip(value, origin);
     if (auto it = std::get_if<Iterator>(&source.data)) return (*it)->next(value, origin);
     // Discard the owner on the first failed advance. Later mutations cannot revive it.
     auto exhaust = [&] { source = Value{}; return false; };
@@ -2263,6 +2338,7 @@ Value Interpreter::lookup(Token const &token) {
   if (token.text == "ascii") return Value(Builtin::ascii);
   if (token.text == "max") return Value(Builtin::maximum);
   if (token.text == "min") return Value(Builtin::minimum);
+  if (token.text == "zip") return Value(Builtin::zip);
   if (token.text == "enumerate") return Value(Builtin::enumerate);
   if (token.text == "next") return Value(Builtin::next);
   if (token.text == "iter") return Value(Builtin::iter);
@@ -2655,7 +2731,7 @@ void Interpreter::update_dict(Value const &receiver, Value const &source, Token 
     return;
   }
   if (auto it = std::get_if<Iterator>(&source.data);
-      it && (*it)->counter && remaining_range(source) > max_unpacked)
+      it && ((*it)->counter || (*it)->zipped) && remaining_range(source) > max_unpacked)
     fail(token, "range too large for dictionary entries");
   Cursor rows(source, token);
   Value row;
@@ -3125,6 +3201,28 @@ Value Interpreter::invoke_native(Value const &callee, std::vector<Value> &args, 
       apply_entries(result, args, keywords, token);
       return result;
     }
+    if (*builtin == Builtin::zip) {
+      bool strict = false;
+      for (auto const &[origin, name, value] : keywords) {
+        auto const &option = std::get<std::string>(name.data);
+        if (option != "strict") fail(*origin, "zip got an unexpected keyword argument '" + option + "'");
+        strict = truth(value);
+      }
+      unsigned depth = 0;
+      for (auto &input : args) {
+        if (auto it = std::get_if<Iterator>(&input.data))
+          depth = std::max(depth, (*it)->wrapper_depth);
+        else input = Value(std::make_shared<IteratorState>(std::move(input), token));
+      }
+      if (depth >= 128) fail(token, "zip nesting too deep");
+      // Tuple storage lets cycle detection follow all owned inputs.
+      auto inputs = std::make_shared<std::vector<Value> const>(std::move(args));
+      auto state = std::make_shared<IteratorState>(Value(std::move(inputs)), token);
+      state->zipped = true;
+      state->strict = strict;
+      state->wrapper_depth = depth + 1;
+      return Value(std::move(state));
+    }
     if (*builtin == Builtin::enumerate) {
       if (args.size() > 2) fail(token, "enumerate expects at most two arguments");
       Value *source = args.empty() ? nullptr : &args[0];
@@ -3140,10 +3238,11 @@ Value Interpreter::invoke_native(Value const &callee, std::vector<Value> &args, 
       if (!source) fail(token, "enumerate requires an iterable argument");
       auto first = start ? integer(*start, token) : 0;
       // Each wrapper advances its source recursively and creates a nested tuple.
-      unsigned depth = 0;
-      for (auto p = source; auto it = std::get_if<Iterator>(&p->data); p = &(*it)->source)
-        if ((*it)->counter && ++depth >= 128) fail(token, "enumerate nesting too deep");
+      auto it = std::get_if<Iterator>(&source->data);
+      auto depth = it ? (*it)->wrapper_depth : 0u;
+      if (depth >= 128) fail(token, "enumerate nesting too deep");
       auto state = std::make_shared<IteratorState>(std::move(*source), token);
+      state->wrapper_depth = depth + 1;
       state->counter = first;
       return Value(std::move(state));
     }
