@@ -48,6 +48,7 @@ read-only as a syntax reference.
 - `as_integer_ratio()` returns the exact reduced fraction for integers, booleans and finite floats,
   reporting overflow if either component exceeds signed 64-bit limits. Integers and booleans also
   expose `numerator` and `denominator`.
+- `float` instances support `hex()` for exact hexadecimal representation, including signed zero.
 - `is_integer()` returns `True` for integers, booleans and finite floats with no fractional part.
 - Integers and booleans support `bit_length()` and `bit_count()` on the magnitude, excluding the sign.
 - String methods `ljust`, `rjust` and `center` take a width and an optional single Unicode fill

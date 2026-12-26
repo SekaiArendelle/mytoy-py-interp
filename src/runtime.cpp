@@ -1295,6 +1295,18 @@ Value real_part(Value const &receiver) {
   return receiver;
 }
 
+Value float_hex(double x, Token const &token) {
+  if (!std::isfinite(x)) return Value(display(Value(x)));
+  std::string result = std::signbit(x) ? "-0x" : "0x";
+  if (x == 0.0) return Value(result + "0.0p+0");
+  // Keep all 52 fraction bits, including trailing zeros.
+  char buffer[32];
+  auto converted = std::to_chars(buffer, buffer + sizeof(buffer), std::abs(x), std::chars_format::hex, 13);
+  if (converted.ec != std::errc{}) fail(token, "cannot format hexadecimal float");
+  result.append(buffer, converted.ptr);
+  return Value(std::move(result));
+}
+
 Value integer_ratio(Value const &receiver, Token const &token) {
   std::int64_t denominator = 1;
   if (integral(receiver)) return pair_tuple(real_part(receiver), Value(denominator));
@@ -1499,6 +1511,7 @@ std::optional<Value> Interpreter::lookup_attribute(Value receiver, Token const &
                     name == "pop" || name == "clear" || name == "copy" ||
                     is_set_relation(name) || !set_operator(name).empty();
   if (((name == "is_integer" || name == "conjugate" || name == "as_integer_ratio") && numeric(receiver)) ||
+      (name == "hex" && std::holds_alternative<double>(receiver.data)) ||
       ((name == "bit_length" || name == "bit_count") && integral(receiver)) ||
       (string_method && std::holds_alternative<std::string>(receiver.data)) ||
       ((name == "count" || name == "index") &&
@@ -2313,6 +2326,7 @@ Value call_method(BoundMethod const &method, std::vector<Value> &args, Token con
   }
   if (numeric(receiver)) {
     if (!args.empty()) fail(token, method.name + " expects no arguments");
+    if (method.name == "hex") return float_hex(std::get<double>(receiver.data), token);
     if (method.name == "as_integer_ratio") return integer_ratio(receiver, token);
     if (method.name == "conjugate") return real_part(receiver);
     if (method.name == "is_integer") {

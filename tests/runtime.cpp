@@ -589,6 +589,13 @@ print(check, check(*[check]) is True, check(callable) is False)
            "(1, 4611686018427387904)\n(-9223372036854775808, 1)\n");
     output("n = 0.375\nf = n.as_integer_ratio\nn = 1234\na, b = f()\nprint(a, b, n.numerator is n)\n",
            "3 8 True\n");
+    output("f = (-1.5).hex\nprint(f(), (0.1).hex(), (0.0).hex(), (-0.0).hex())\n"
+           "print((5e-324).hex(), (2.2250738585072014e-308).hex(), (1.7976931348623157e308).hex())\n"
+           "print(float('inf').hex(), float('-inf').hex(), float('-nan').hex(), hasattr(1, 'hex'))\n",
+           "-0x1.8000000000000p+0 0x1.999999999999ap-4 0x0.0p+0 -0x0.0p+0\n"
+           "0x0.0000000000001p-1022 0x1.0000000000000p-1022 0x1.fffffffffffffp+1023\n"
+           "inf -inf nan False\n");
+    error("(1.0).hex(1)", "expects no arguments");
     error("(2.0 ** -63).as_integer_ratio()", "integer overflow");
     error("(2.0 ** 63).as_integer_ratio()", "integer overflow");
     error("(-1e100).as_integer_ratio()", "integer overflow");
