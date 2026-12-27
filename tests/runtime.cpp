@@ -717,6 +717,20 @@ f = range(3, 0, -1).__bool__
 print(f() is True, range(0).__bool__() is False, range(-9223372036854775808, 1).__bool__())
 print([hasattr(x, '__bool__') for x in ['', [], (), {}, set()]])
 )", "False True False False True\nFalse True True True\nTrue True True\n[False, False, False, False, False]\n");
+    output(R"(a = []
+d = {}
+f = a.__len__
+g = d.items().__len__
+print(f(), g())
+a.append(1)
+d['a'] = 2
+print(f(), g(), [x.__len__() for x in ['a😀', (1,), {1,2}, d, d.keys(), d.values(), range(7, 0, -2)]])
+print([hasattr(x, '__len__') for x in [None, 1, iter(a), (x for x in a)]])
+print(all(len(x) == x.__len__() for x in [a, (), '😀', set(), d, d.items(), d.keys(), d.values(), range(4)]))
+)", "0 0\n1 1 [2, 1, 2, 1, 1, 1, 4]\n[False, False, False, False]\nTrue\n");
+    error("range(-9223372036854775808, 1).__len__()", "length overflows integer");
+    error("[].__len__(1)", "no arguments");
+    error("''.__len__(x=1)", "keyword");
     output("f = None.__bool__\nprint(f() is False)\n", "True\n");
     error("None.__bool__(1)", "no arguments");
     error("(1).__bool__(x=1)", "keyword");

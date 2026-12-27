@@ -270,6 +270,8 @@ read-only as a syntax reference.
   returns a float. Negative precisions round to powers of ten.
 - `abs(number)` accepts integers, booleans (returning 0 or 1), and floats.
   The absolute value of the minimum signed 64-bit integer raises an overflow error.
+- Strings, lists, tuples, sets, dictionaries, their views and ranges expose
+  `__len__()` with the same live length and overflow checks as `len()`.
 - Supported containers, dictionary views and iterators expose `__iter__()`.
   Iterators return themselves and also expose `__next__()`, which advances
   the same cursor as `next(i)` and takes no default argument.

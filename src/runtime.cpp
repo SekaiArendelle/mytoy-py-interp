@@ -1419,6 +1419,18 @@ bool is_alignment(std::string_view name) {
   return name == "ljust" || name == "rjust" || name == "center";
 }
 
+Value object_length(Value const &value, Token const &token) {
+  std::uint64_t size;
+  if (auto range = std::get_if<Range>(&value.data)) size = range->size();
+  else if (auto items = iteration_items(value)) size = items->size();
+  else if (auto view = std::get_if<View>(&value.data)) size = (*view)->owner->keys.size();
+  else if (auto text = std::get_if<std::string>(&value.data)) return Value(string_length(*text));
+  else fail(token, "value has no length");
+  if (size > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()))
+    fail(token, "length overflows integer");
+  return Value(static_cast<std::int64_t>(size));
+}
+
 bool has_reverse_method(Value const &value) {
   return std::holds_alternative<List>(value.data) || std::holds_alternative<Range>(value.data) ||
          std::holds_alternative<Dict>(value.data) || std::holds_alternative<View>(value.data);
@@ -1567,7 +1579,7 @@ std::optional<Value> Interpreter::lookup_attribute(Value receiver, Token const &
       return Value(std::make_shared<BoundMethod const>(std::move(receiver), name));
   }
   if ((name == "__reversed__" && has_reverse_method(receiver)) ||
-      (name == "__iter__" && (iteration_items(receiver) || std::holds_alternative<View>(receiver.data) ||
+      ((name == "__iter__" || name == "__len__") && (iteration_items(receiver) || std::holds_alternative<View>(receiver.data) ||
                               std::holds_alternative<Range>(receiver.data) ||
                               std::holds_alternative<std::string>(receiver.data))) ||
       ((name == "__iter__" || name == "__next__") && std::holds_alternative<Iterator>(receiver.data)))
@@ -2375,6 +2387,10 @@ void finish_generator(IteratorState &state) {
 
 Value call_method(BoundMethod const &method, std::vector<Value> &args, Token const &token) {
   auto const &receiver = method.receiver;
+  if (method.name == "__len__") {
+    if (!args.empty()) fail(token, "__len__ expects no arguments");
+    return object_length(receiver, token);
+  }
   if (method.name == "__bool__") {
     if (!args.empty()) fail(token, "__bool__ expects no arguments");
     return Value(truth(receiver));
@@ -4480,26 +4496,7 @@ Value Interpreter::invoke_native(Value const &callee, std::vector<Value> &args, 
     }
     if (args.size() != 1)
       fail(token, "len expects exactly one argument");
-    if (auto range = std::get_if<Range>(&args[0].data)) {
-      auto count = range->size();
-      if (count > static_cast<std::uint64_t>(
-                      std::numeric_limits<std::int64_t>::max()))
-        fail(token, "length overflows integer");
-      return Value(static_cast<std::int64_t>(count));
-    }
-    std::size_t size;
-    if (auto items = iteration_items(args[0]))
-      size = items->size();
-    else if (auto view = std::get_if<View>(&args[0].data))
-      size = (*view)->owner->keys.size();
-    else if (auto text = std::get_if<std::string>(&args[0].data))
-      size = static_cast<std::size_t>(string_length(*text));
-    else
-      fail(token, "value has no length");
-    if (size >
-        static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()))
-      fail(token, "length overflows integer");
-    return Value(static_cast<std::int64_t>(size));
+    return object_length(args[0], token);
 }
 
 Flow Interpreter::exec(Node const &node, bool in_loop) {
