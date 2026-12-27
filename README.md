@@ -256,7 +256,10 @@ implementation priorities and acceptance checks.
   construction of most internal types are not implemented.
 - Built-in classes expose `__base__`, `__bases__` and `__mro__`. `type.mro(cls)`
   returns a fresh list; `cls.mro()` is the bound form for classes other than
-  `type` itself. This does not implement user-defined or multiple inheritance.
+  `type` itself. `cls.__subclasses__()` and `type.__subclasses__(cls)` return
+  fresh lists of immediate children among represented built-ins in local registry
+  order, not the full CPython class set. User-defined and multiple inheritance
+  are not implemented.
 - `isinstance()` and `issubclass()` accept the 16 registered built-in types
   and nested tuples of them (up to 128 levels), including `bool` as an `int`
   subclass. User classes, union types and custom hooks are not supported.

@@ -757,6 +757,21 @@ print(bool.mro.__name__, bool.mro.__qualname__, bool.mro.__self__ is bool)
 its = [iter([]), iter('x'), iter('猫'), iter(range(3)), iter({}), iter(set()), reversed([]), iter(()), enumerate([]), zip()]
 print(all(type(it).__bases__ == (object,) for it in its))
 )", "mro type.mro True\nmro bool.mro True\nTrue\n");
+    output(R"(children = object.__subclasses__()
+print(int in children, type in children, bool in children, object in children)
+print(all(c.__base__ is object for c in children), len(set(children)) == len(children))
+children.clear()
+print(type(iter([])) in object.__subclasses__(), type.__subclasses__(int), bool.__subclasses__())
+f = int.__subclasses__
+print(f() is f(), f.__self__ is int, f.__qualname__, type(f) is type(len))
+print(type.__subclasses__.__objclass__ is type, type(type.__subclasses__) is type(type.mro))
+print(hasattr(1, '__subclasses__'))
+)", "True True False False\nTrue True\nTrue [<class 'bool'>] []\nFalse True int.__subclasses__ True\nTrue True\nFalse\n");
+    output("print(type.__subclasses__(type), type.__subclasses__(object) == object.__subclasses__())", "[] True\n");
+    error("type.__subclasses__()", "one argument");
+    error("type.__subclasses__(1)", "expects a type");
+    error("int.__subclasses__(1)", "no arguments");
+    error("int.__subclasses__(x=1)", "keyword arguments");
     error("type.mro()", "one argument");
     error("type.mro(1)", "expects a type");
     error("int.mro(int)", "no arguments");

@@ -40,7 +40,7 @@ using Tuple = std::shared_ptr<std::vector<Value> const>;
 enum class Builtin {
     print, len, range, list, tuple, dict, set, all, any, boolean, integer_type, float_type, str, repr, absolute, round,
     bin, oct, hex, callable, divmod, pow, chr, ord, maketrans, ascii,
-    getattr, hasattr, setattr, delattr, sorted, minimum, maximum, sum, iter, next, enumerate, zip, reversed, map, filter, id, hash, isinstance, issubclass, object, type, type_mro,
+    getattr, hasattr, setattr, delattr, sorted, minimum, maximum, sum, iter, next, enumerate, zip, reversed, map, filter, id, hash, isinstance, issubclass, object, type, type_mro, type_subclasses,
     NoneType, function, builtin_function_or_method, method_wrapper, generator,
     dict_keys, dict_values, dict_items, list_iterator, list_reverseiterator, tuple_iterator,
     set_iterator, str_iterator, str_ascii_iterator, range_iterator, longrange_iterator,
