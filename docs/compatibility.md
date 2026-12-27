@@ -16,7 +16,7 @@ A callable constructor is **not** necessarily a Python type object here.
 | Names | At eed8d40 | Current | Missing |
 | --- | ---: | ---: | ---: |
 | Functions | 26/45 | 30/45 | 15 |
-| Types/constructors | 14/28 | 15/28 | 13 |
+| Types/constructors | 14/28 | 16/28 | 12 |
 
 Missing functions:
 
@@ -26,14 +26,15 @@ Missing functions:
 
 Missing types/constructors:
 
-- `type`, `super`, `classmethod`, `staticmethod`, `property`
+- `super`, `classmethod`, `staticmethod`, `property`
 - `complex`, `bytes`, `bytearray`, `memoryview`, `slice`, `frozenset`, `frozendict`, `sentinel`
 
 ## Implementation tracks and acceptance checks
 
 1. **Object model and protocols.** `id()` must agree with `is`; `__len__` must
    agree with `len()` even on mutated views. `isinstance()` and `issubclass()`
-   cover registered built-ins, not unions or user-defined classes. Next: types, instances, classes,
+   cover registered built-ins, not unions or user-defined classes. `type(x)`
+   agrees with `x.__class__`. Next: three-argument `type`, user classes, instances,
    inheritance and descriptors. Test lookup precedence, special-method dispatch,
    overrides, binding, class decorators and `super()`.
 2. **Exceptions and control flow.** Add typed errors with tracebacks, `raise`,

@@ -716,6 +716,33 @@ print(issubclass(object, object), issubclass(bool, object), issubclass(object, i
 print(next(iter([]), a) is c, isinstance(None, (object, 1)))
 )", "<class 'object'> True False True False\nFalse False True True True 2\n10 20 True True\nTrue\n"
     "True True False False\nTrue True\n");
+    output(R"(print(type, type(type) is type, type(int) is type, isinstance(object, type), issubclass(type, object))
+print(type(None), type(None)() is None, type(1)('42'), type([])((1, 2)))
+print(type(True) is bool, type(1) is int, type(1.0) is float, type(object()) is object)
+print(type(len), type(len) is type([].append), type([].__len__), type(lambda: 1))
+print(type({}.keys()), type({}.values()), type({}.items()), type(x for x in []))
+print(int.__name__, type(None).__qualname__, type('a') is str)
+values = [None, True, 1, 2.0, '', [], (), {}, set(), range(1), object(), len, bool, type, lambda: 0]
+print(all(type(v) is v.__class__ and isinstance(v, type(v)) and issubclass(type(v), object) for v in values))
+)", "<class 'type'> True True True True\n<class 'NoneType'> True 42 [1, 2]\nTrue True True True\n"
+    "<class 'builtin_function_or_method'> True <class 'method-wrapper'> <class 'function'>\n"
+    "<class 'dict_keys'> <class 'dict_values'> <class 'dict_items'> <class 'generator'>\nint NoneType True\nTrue\n");
+    output(R"(d = {}
+its = [iter([]), reversed([]), iter(()), iter(set()), iter('a'), iter('猫'), iter(range(2)), iter(d), iter(d.items()), reversed(d.values()), iter(int, 0)]
+classes = list(map(type, its))
+print([c.__name__ for c in classes])
+for it in its:
+    list(it)
+print(all(type(it) is c and isinstance(it, c) for it, c in zip(its, classes)))
+print(type(iter(d)) is type(iter(d.keys())), type(reversed(())) is reversed)
+)", "['list_iterator', 'list_reverseiterator', 'tuple_iterator', 'set_iterator', 'str_ascii_iterator', 'str_iterator', 'range_iterator', 'dict_keyiterator', 'dict_itemiterator', 'dict_reversevalueiterator', 'callable_iterator']\nTrue\nTrue True\n");
+    error("f = lambda: 0\nf.__class__ = int", "__class__ assignment");
+    error("f = lambda: 0\nf.__dict__['__class__'] = int\ndel f.__class__", "cannot delete __class__");
+    error("type()", "1 or 3");
+    error("type(1, 2)", "1 or 3");
+    error("type('C', (), {})", "dynamic type creation");
+    error("type(obj=1)", "keyword arguments");
+    error("type(iter([]))()", "cannot create instances");
     error("object(1)", "takes no arguments");
     error("object(x=1)", "keyword arguments");
     error("issubclass(object(), object)", "arg 1");

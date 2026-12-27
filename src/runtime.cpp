@@ -77,21 +77,58 @@ bool is_callable(Value const &value) {
            std::holds_alternative<std::shared_ptr<Function>>(data);
 }
 
-std::optional<Builtin> builtin_class(Value const &value) {
-    auto cls = std::get_if<Builtin>(&value.data);
-    if (!cls) return {};
-    switch (*cls) {
-    case Builtin::object:
-    case Builtin::boolean: case Builtin::integer_type: case Builtin::float_type:
-    case Builtin::str: case Builtin::list: case Builtin::tuple: case Builtin::dict:
-    case Builtin::set: case Builtin::range: case Builtin::enumerate: case Builtin::map:
-    case Builtin::zip: case Builtin::filter: case Builtin::reversed:
-        return *cls;
+std::string_view class_name(Builtin cls) {
+    switch (cls) {
+    case Builtin::object: return "object";
+    case Builtin::type: return "type";
+    case Builtin::boolean: return "bool";
+    case Builtin::integer_type: return "int";
+    case Builtin::float_type: return "float";
+    case Builtin::str: return "str";
+    case Builtin::list: return "list";
+    case Builtin::tuple: return "tuple";
+    case Builtin::dict: return "dict";
+    case Builtin::set: return "set";
+    case Builtin::range: return "range";
+    case Builtin::enumerate: return "enumerate";
+    case Builtin::map: return "map";
+    case Builtin::zip: return "zip";
+    case Builtin::filter: return "filter";
+    case Builtin::reversed: return "reversed";
+    case Builtin::NoneType: return "NoneType";
+    case Builtin::function: return "function";
+    case Builtin::builtin_function_or_method: return "builtin_function_or_method";
+    case Builtin::method_wrapper: return "method-wrapper";
+    case Builtin::generator: return "generator";
+    case Builtin::dict_keys: return "dict_keys";
+    case Builtin::dict_values: return "dict_values";
+    case Builtin::dict_items: return "dict_items";
+    case Builtin::list_iterator: return "list_iterator";
+    case Builtin::list_reverseiterator: return "list_reverseiterator";
+    case Builtin::tuple_iterator: return "tuple_iterator";
+    case Builtin::set_iterator: return "set_iterator";
+    case Builtin::str_iterator: return "str_iterator";
+    case Builtin::str_ascii_iterator: return "str_ascii_iterator";
+    case Builtin::range_iterator: return "range_iterator";
+    case Builtin::longrange_iterator: return "longrange_iterator";
+    case Builtin::dict_keyiterator: return "dict_keyiterator";
+    case Builtin::dict_valueiterator: return "dict_valueiterator";
+    case Builtin::dict_itemiterator: return "dict_itemiterator";
+    case Builtin::dict_reversekeyiterator: return "dict_reversekeyiterator";
+    case Builtin::dict_reversevalueiterator: return "dict_reversevalueiterator";
+    case Builtin::dict_reverseitemiterator: return "dict_reverseitemiterator";
+    case Builtin::callable_iterator: return "callable_iterator";
     default: return {};
     }
 }
 
-std::optional<Builtin> instance_class(Value const &value) {
+std::optional<Builtin> builtin_class(Value const &value) {
+    auto cls = std::get_if<Builtin>(&value.data);
+    if (cls && !class_name(*cls).empty()) return *cls;
+    return {};
+}
+
+Builtin instance_class(Value const &value) {
     auto const &data = value.data;
     if (std::holds_alternative<PlainObject>(data)) return Builtin::object;
     if (std::holds_alternative<bool>(data)) return Builtin::boolean;
@@ -103,13 +140,20 @@ std::optional<Builtin> instance_class(Value const &value) {
     if (std::holds_alternative<Dict>(data)) return Builtin::dict;
     if (std::holds_alternative<Set>(data)) return Builtin::set;
     if (std::holds_alternative<Range>(data)) return Builtin::range;
-    if (auto it = std::get_if<Iterator>(&data)) {
-        if ((*it)->counter) return Builtin::enumerate;
-        if ((*it)->filtering) return Builtin::filter;
-        if ((*it)->generic_reversed) return Builtin::reversed;
-        return (*it)->parallel;
+    if (auto it = std::get_if<Iterator>(&data)) return (*it)->iterator_type;
+    if (auto view = std::get_if<View>(&data)) {
+        if ((*view)->kind == ViewKind::keys) return Builtin::dict_keys;
+        return (*view)->kind == ViewKind::values ? Builtin::dict_values : Builtin::dict_items;
     }
-    return {};
+    if (std::holds_alternative<std::monostate>(data)) return Builtin::NoneType;
+    if (std::holds_alternative<std::shared_ptr<Function>>(data)) return Builtin::function;
+    if (auto method = std::get_if<Method>(&data)) {
+        auto const &name = (*method)->name;
+        if (name.starts_with("__") && name != "__round__" && name != "__trunc__" &&
+            name != "__floor__" && name != "__ceil__" && name != "__reversed__")
+            return Builtin::method_wrapper;
+    }
+    return builtin_class(value) ? Builtin::type : Builtin::builtin_function_or_method;
 }
 
 bool matches_class(std::optional<Builtin> actual, Value const &target, bool subclass,
@@ -128,7 +172,6 @@ bool matches_class(std::optional<Builtin> actual, Value const &target, bool subc
     auto expected = builtin_class(target);
     if (!expected) fail(token, subclass ? "issubclass() arg 2 must be a class or tuple of classes"
                                         : "isinstance() arg 2 must be a type or tuple of types");
-    // Even values whose concrete type is not yet registered derive from object.
     return expected == Builtin::object || actual == expected ||
            (actual == Builtin::boolean && expected == Builtin::integer_type);
 }
@@ -307,7 +350,7 @@ std::string display(Value const &value, bool repr) {
             return "<object object at 0x" + std::string(digits, end) + ">";
         }
         if (auto builtin = std::get_if<Builtin>(&value.data)) {
-            if (*builtin == Builtin::object) return "<class 'object'>";
+            if (auto name = class_name(*builtin); !name.empty()) return "<class '" + std::string(name) + "'>";
             if (*builtin == Builtin::round) return "<built-in function round>";
             if (*builtin == Builtin::pow) return "<built-in function pow>";
             if (*builtin == Builtin::divmod) return "<built-in function divmod>";
@@ -330,29 +373,16 @@ std::string display(Value const &value, bool repr) {
             if (*builtin == Builtin::ascii) return "<built-in function ascii>";
             if (*builtin == Builtin::maximum) return "<built-in function max>";
             if (*builtin == Builtin::minimum) return "<built-in function min>";
-            if (*builtin == Builtin::reversed) return "<class 'reversed'>";
-            if (*builtin == Builtin::filter) return "<class 'filter'>";
-            if (*builtin == Builtin::map) return "<class 'map'>";
-            if (*builtin == Builtin::zip) return "<class 'zip'>";
-            if (*builtin == Builtin::enumerate) return "<class 'enumerate'>";
             if (*builtin == Builtin::next) return "<built-in function next>";
             if (*builtin == Builtin::iter) return "<built-in function iter>";
             if (*builtin == Builtin::sum) return "<built-in function sum>";
             if (*builtin == Builtin::sorted) return "<built-in function sorted>";
             if (*builtin == Builtin::repr) return "<built-in function repr>";
             if (*builtin == Builtin::print) return "<built-in function print>";
-            if (*builtin == Builtin::str) return "<class 'str'>";
-            if (*builtin == Builtin::float_type) return "<class 'float'>";
-            if (*builtin == Builtin::integer_type) return "<class 'int'>";
-            if (*builtin == Builtin::boolean) return "<class 'bool'>";
             if (*builtin == Builtin::all) return "<built-in function all>";
             if (*builtin == Builtin::any) return "<built-in function any>";
             if (*builtin == Builtin::len) return "<built-in function len>";
-            if (*builtin == Builtin::list) return "<class 'list'>";
-            if (*builtin == Builtin::tuple) return "<class 'tuple'>";
-            if (*builtin == Builtin::dict) return "<class 'dict'>";
-            if (*builtin == Builtin::set) return "<class 'set'>";
-            return "<class 'range'>";
+            return "<built-in function>";
         }
         if (auto range = std::get_if<Range>(&value.data)) {
             auto text = "range(" + std::to_string(range->start) + ", " + std::to_string(range->stop);
@@ -1606,6 +1636,10 @@ bool update_metadata(Value const &receiver, Function &fn, Token const &token, Va
 
 std::optional<Value> Interpreter::lookup_attribute(Value receiver, Token const &token) {
   auto const &name = token.text;
+  if (name == "__class__") return Value(instance_class(receiver));
+  if (name == "__name__" || name == "__qualname__") {
+    if (auto cls = builtin_class(receiver)) return Value(std::string(class_name(*cls)));
+  }
   if (auto range = std::get_if<Range>(&receiver.data)) {
     if (name == "start") return Value(range->start);
     if (name == "stop") return Value(range->stop);
@@ -2457,20 +2491,51 @@ Value search_string(std::string const &text, std::string const &name,
   return Value(matches(args[0]));
 }
 
+Builtin iterator_class(Value const &source, bool reverse) {
+  if (std::holds_alternative<List>(source.data))
+    return reverse ? Builtin::list_reverseiterator : Builtin::list_iterator;
+  if (auto range = std::get_if<Range>(&source.data)) {
+    constexpr auto lo = std::numeric_limits<long>::min();
+    constexpr auto hi = std::numeric_limits<long>::max();
+    auto fits = [](std::int64_t n) { return n >= lo && n <= hi; };
+    if (!fits(range->start) || !fits(range->stop) || !fits(range->step) || range->size() > hi ||
+        (reverse && (range->step == lo || (range->step > 0 ? range->start < lo + range->step
+                                                            : range->start > hi + range->step))))
+      return Builtin::longrange_iterator;
+    return Builtin::range_iterator;
+  }
+  if (auto view = std::get_if<View>(&source.data)) {
+    if ((*view)->kind == ViewKind::values)
+      return reverse ? Builtin::dict_reversevalueiterator : Builtin::dict_valueiterator;
+    if ((*view)->kind == ViewKind::items)
+      return reverse ? Builtin::dict_reverseitemiterator : Builtin::dict_itemiterator;
+  }
+  if (std::holds_alternative<Dict>(source.data) || std::holds_alternative<View>(source.data))
+    return reverse ? Builtin::dict_reversekeyiterator : Builtin::dict_keyiterator;
+  if (reverse) return Builtin::reversed;
+  if (std::holds_alternative<Tuple>(source.data)) return Builtin::tuple_iterator;
+  if (auto text = std::get_if<std::string>(&source.data))
+    return std::ranges::all_of(*text, [](unsigned char c) { return c < 128; })
+        ? Builtin::str_ascii_iterator : Builtin::str_iterator;
+  return Builtin::set_iterator;
+}
+
 Value reverse_iterator_for(Value source, Token const &token) {
   // Strings and tuples support reversed() via sequence fallback only.
   if (!has_reverse_method(source) && !std::holds_alternative<Tuple>(source.data) &&
       !std::holds_alternative<std::string>(source.data))
     fail(token, "object is not reversible");
   auto state = std::make_shared<IteratorState>(std::move(source), token);
-  state->generic_reversed = !has_reverse_method(state->source);
+  state->iterator_type = iterator_class(state->source, true);
   state->reverse = true;
   return Value(std::move(state));
 }
 
 Value iterator_for(Value source, Token const &token) {
   if (std::holds_alternative<Iterator>(source.data)) return source;
-  return Value(std::make_shared<IteratorState>(std::move(source), token));
+  auto state = std::make_shared<IteratorState>(std::move(source), token);
+  state->iterator_type = iterator_class(state->source, false);
+  return Value(std::move(state));
 }
 
 Value next_item(Value const &source, Token const &token, Value const *fallback = nullptr) {
@@ -2769,6 +2834,7 @@ void erase_entry(Dictionary &dict, Value const &key, Token const &token, bool at
 }
 
 void delete_attribute(Value const &receiver, Token const &token) {
+  if (token.text == "__class__") fail(token, "cannot delete __class__");
   if (update_name(receiver, token, Value{})) return;
   auto &fn = attribute_owner(receiver, token);
   if (update_metadata(receiver, fn, token, nullptr)) return;
@@ -2777,6 +2843,7 @@ void delete_attribute(Value const &receiver, Token const &token) {
 }
 
 void write_attribute(Value const &receiver, Token const &token, Value const &value) {
+  if (token.text == "__class__") fail(token, "__class__ assignment is not supported");
   if (update_name(receiver, token, value)) return;
   auto &fn = attribute_owner(receiver, token);
   if (!update_metadata(receiver, fn, token, &value))
@@ -3141,6 +3208,7 @@ Value Interpreter::lookup(Token const &token) {
   if (token.text == "round") return Value(Builtin::round);
   if (token.text == "pow") return Value(Builtin::pow);
   if (token.text == "divmod") return Value(Builtin::divmod);
+  if (token.text == "type") return Value(Builtin::type);
   if (token.text == "object") return Value(Builtin::object);
   if (token.text == "isinstance") return Value(Builtin::isinstance);
   if (token.text == "issubclass") return Value(Builtin::issubclass);
@@ -4216,12 +4284,13 @@ Value Interpreter::invoke_native(Value const &callee, std::vector<Value> &args, 
       for (auto &input : std::span<Value>(args).subspan(callback ? 1 : 0)) {
         if (auto it = std::get_if<Iterator>(&input.data))
           depth = std::max(depth, (*it)->wrapper_depth);
-        else input = Value(std::make_shared<IteratorState>(std::move(input), token));
+        else input = iterator_for(std::move(input), token);
       }
       if (depth >= 128) fail(token, function + " nesting too deep");
       // Tuple storage lets cycle detection follow all owned inputs.
       auto inputs = std::make_shared<std::vector<Value> const>(std::move(args));
       auto state = std::make_shared<IteratorState>(Value(std::move(inputs)), token);
+      state->iterator_type = *builtin;
       if (filtering) state->filtering = true;
       else state->parallel = *builtin;
       if (callback) state->callback_owner = this;
@@ -4249,6 +4318,7 @@ Value Interpreter::invoke_native(Value const &callee, std::vector<Value> &args, 
       if (depth >= 128) fail(token, "enumerate nesting too deep");
       auto state = std::make_shared<IteratorState>(std::move(*source), token);
       state->wrapper_depth = depth + 1;
+      state->iterator_type = Builtin::enumerate;
       state->counter = first;
       return Value(std::move(state));
     }
@@ -4468,6 +4538,7 @@ Value Interpreter::invoke_native(Value const &callee, std::vector<Value> &args, 
         auto inputs = std::make_shared<std::vector<Value> const>(std::move(args));
         auto state = std::make_shared<IteratorState>(Value(std::move(inputs)), token);
         state->callback_owner = this;
+        state->iterator_type = Builtin::callable_iterator;
         return Value(std::move(state));
       }
       if (args.size() != 1) fail(token, "iter expects one or two arguments");
@@ -4517,6 +4588,13 @@ Value Interpreter::invoke_native(Value const &callee, std::vector<Value> &args, 
       else delete_attribute(args[0], attr);
       return Value{};
     }
+    if (*builtin == Builtin::type) {
+      if (args.size() == 3) fail(token, "dynamic type creation is not supported");
+      if (args.size() != 1) fail(token, "type() takes 1 or 3 arguments");
+      return Value(instance_class(args.front()));
+    }
+    if (*builtin == Builtin::NoneType && args.empty()) return Value{};
+    if (*builtin >= Builtin::NoneType) fail(token, "cannot create instances of this type");
     if (*builtin == Builtin::object) {
       if (!args.empty()) fail(token, "object() takes no arguments");
       return Value(PlainObject::instance);

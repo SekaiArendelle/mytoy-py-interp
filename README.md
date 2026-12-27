@@ -250,7 +250,11 @@ implementation priorities and acceptance checks.
   supported attributes as dot syntax, and accept arbitrary string names.
 - `object()` creates a unique, truthy, hashable instance without an attribute
   dictionary. Its representation uses the interpreter identity, not an address.
-- `isinstance()` and `issubclass()` accept the 15 registered built-in types
+- `type(x)` and the read-only `x.__class__` return the same canonical built-in
+  class, including for views and exhausted iterators. Class names are exposed
+  as `__name__` and `__qualname__`. Three-argument class creation and direct
+  construction of most internal types are not implemented.
+- `isinstance()` and `issubclass()` accept the 16 registered built-in types
   and nested tuples of them (up to 128 levels), including `bool` as an `int`
   subclass. User classes, union types and custom hooks are not supported.
 - `hash(obj, /)` shares set hashing, including 64-bit Python numeric, tuple and
