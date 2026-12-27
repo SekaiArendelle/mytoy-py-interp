@@ -118,6 +118,7 @@ std::string_view class_name(Builtin cls) {
     case Builtin::dict_reversevalueiterator: return "dict_reversevalueiterator";
     case Builtin::dict_reverseitemiterator: return "dict_reverseitemiterator";
     case Builtin::callable_iterator: return "callable_iterator";
+    case Builtin::method_descriptor: return "method_descriptor";
     default: return {};
     }
 }
@@ -153,7 +154,45 @@ Builtin instance_class(Value const &value) {
             name != "__floor__" && name != "__ceil__" && name != "__reversed__")
             return Builtin::method_wrapper;
     }
+    if (auto builtin = std::get_if<Builtin>(&data); builtin && *builtin == Builtin::type_mro)
+        return Builtin::method_descriptor;
     return builtin_class(value) ? Builtin::type : Builtin::builtin_function_or_method;
+}
+
+// All currently represented built-in classes have at most one direct base.
+std::optional<Builtin> direct_base(Builtin cls) {
+    if (cls == Builtin::object) return {};
+    return cls == Builtin::boolean ? Builtin::integer_type : Builtin::object;
+}
+
+struct ClassLineage {
+    Value bases;
+    Value mro;
+};
+
+ClassLineage const &class_lineage(Builtin cls) {
+    // Immutable built-ins retain the same tuple identities across attribute reads.
+    static const auto table = [] {
+        std::map<Builtin, ClassLineage> entries;
+        for (unsigned i = 0; i < static_cast<unsigned>(Builtin::count); ++i) {
+            auto current = static_cast<Builtin>(i);
+            if (class_name(current).empty()) continue;
+            std::vector<Value> bases, order{Value(current)};
+            for (auto base = direct_base(current); base; base = direct_base(*base)) {
+                if (bases.empty()) bases.emplace_back(*base);
+                order.emplace_back(*base);
+            }
+            entries.emplace(current, ClassLineage{
+                Value(std::make_shared<std::vector<Value> const>(std::move(bases))),
+                Value(std::make_shared<std::vector<Value> const>(std::move(order)))});
+        }
+        return entries;
+    }();
+    return table.at(cls);
+}
+
+Value mro_list(Builtin cls) {
+    return Value(std::make_shared<std::vector<Value>>(*std::get<Tuple>(class_lineage(cls).mro.data)));
 }
 
 bool matches_class(std::optional<Builtin> actual, Value const &target, bool subclass,
@@ -172,8 +211,9 @@ bool matches_class(std::optional<Builtin> actual, Value const &target, bool subc
     auto expected = builtin_class(target);
     if (!expected) fail(token, subclass ? "issubclass() arg 2 must be a class or tuple of classes"
                                         : "isinstance() arg 2 must be a type or tuple of types");
-    return expected == Builtin::object || actual == expected ||
-           (actual == Builtin::boolean && expected == Builtin::integer_type);
+    for (; actual; actual = direct_base(*actual))
+        if (actual == expected) return true;
+    return false;
 }
 
 bool truth(Value const &value) {
@@ -351,6 +391,7 @@ std::string display(Value const &value, bool repr) {
         }
         if (auto builtin = std::get_if<Builtin>(&value.data)) {
             if (auto name = class_name(*builtin); !name.empty()) return "<class '" + std::string(name) + "'>";
+            if (*builtin == Builtin::type_mro) return "<method 'mro' of 'type' objects>";
             if (*builtin == Builtin::round) return "<built-in function round>";
             if (*builtin == Builtin::pow) return "<built-in function pow>";
             if (*builtin == Builtin::divmod) return "<built-in function divmod>";
@@ -1637,8 +1678,29 @@ bool update_metadata(Value const &receiver, Function &fn, Token const &token, Va
 std::optional<Value> Interpreter::lookup_attribute(Value receiver, Token const &token) {
   auto const &name = token.text;
   if (name == "__class__") return Value(instance_class(receiver));
-  if (name == "__name__" || name == "__qualname__") {
-    if (auto cls = builtin_class(receiver)) return Value(std::string(class_name(*cls)));
+  if (auto b = std::get_if<Builtin>(&receiver.data); b && *b == Builtin::type_mro) {
+    if (name == "__name__") return Value(std::string("mro"));
+    if (name == "__qualname__") return Value(std::string("type.mro"));
+    if (name == "__objclass__") return Value(Builtin::type);
+  }
+  if (auto method = std::get_if<Method>(&receiver.data); method && (*method)->name == "mro") {
+    if (name == "__name__") return Value(std::string("mro"));
+    if (name == "__qualname__")
+      return Value(std::string(class_name(std::get<Builtin>((*method)->receiver.data))) + ".mro");
+    if (name == "__self__") return (*method)->receiver;
+  }
+  if (auto cls = builtin_class(receiver)) {
+    if (name == "__name__" || name == "__qualname__") return Value(std::string(class_name(*cls)));
+    if (name == "__base__") {
+      auto base = direct_base(*cls);
+      return base ? Value(*base) : Value{};
+    }
+    if (name == "__bases__") return class_lineage(*cls).bases;
+    if (name == "__mro__") return class_lineage(*cls).mro;
+    if (name == "mro") {
+      if (*cls == Builtin::type) return Value(Builtin::type_mro);
+      return Value(std::make_shared<BoundMethod const>(std::move(receiver), name));
+    }
   }
   if (auto range = std::get_if<Range>(&receiver.data)) {
     if (name == "start") return Value(range->start);
@@ -2555,6 +2617,10 @@ void finish_generator(IteratorState &state) {
 
 Value call_method(BoundMethod const &method, std::vector<Value> &args, Token const &token) {
   auto const &receiver = method.receiver;
+  if (method.name == "mro") {
+    if (!args.empty()) fail(token, "mro expects no arguments");
+    return mro_list(std::get<Builtin>(receiver.data));
+  }
   if (method.name == "__len__") {
     if (!args.empty()) fail(token, "__len__ expects no arguments");
     return object_length(receiver, token);
@@ -4587,6 +4653,12 @@ Value Interpreter::invoke_native(Value const &callee, std::vector<Value> &args, 
       if (*builtin == Builtin::setattr) write_attribute(args[0], attr, args[2]);
       else delete_attribute(args[0], attr);
       return Value{};
+    }
+    if (*builtin == Builtin::type_mro) {
+      if (args.size() != 1) fail(token, "type.mro expects one argument");
+      auto cls = builtin_class(args.front());
+      if (!cls) fail(token, "type.mro expects a type");
+      return mro_list(*cls);
     }
     if (*builtin == Builtin::type) {
       if (args.size() == 3) fail(token, "dynamic type creation is not supported");

@@ -254,6 +254,9 @@ implementation priorities and acceptance checks.
   class, including for views and exhausted iterators. Class names are exposed
   as `__name__` and `__qualname__`. Three-argument class creation and direct
   construction of most internal types are not implemented.
+- Built-in classes expose `__base__`, `__bases__` and `__mro__`. `type.mro(cls)`
+  returns a fresh list; `cls.mro()` is the bound form for classes other than
+  `type` itself. This does not implement user-defined or multiple inheritance.
 - `isinstance()` and `issubclass()` accept the 16 registered built-in types
   and nested tuples of them (up to 128 levels), including `bool` as an `int`
   subclass. User classes, union types and custom hooks are not supported.

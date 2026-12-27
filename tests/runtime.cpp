@@ -738,6 +738,29 @@ print(type(iter(d)) is type(iter(d.keys())), type(reversed(())) is reversed)
 )", "['list_iterator', 'list_reverseiterator', 'tuple_iterator', 'set_iterator', 'str_ascii_iterator', 'str_iterator', 'range_iterator', 'dict_keyiterator', 'dict_itemiterator', 'dict_reversevalueiterator', 'callable_iterator']\nTrue\nTrue True\n");
     error("f = lambda: 0\nf.__class__ = int", "__class__ assignment");
     error("f = lambda: 0\nf.__dict__['__class__'] = int\ndel f.__class__", "cannot delete __class__");
+    output(R"(print(object.__base__, object.__bases__, object.__mro__)
+print(bool.__base__ is int, bool.__bases__ == (int,), bool.__mro__ == (bool, int, object))
+print(int.__bases__ is int.__bases__, int.__mro__ is int.__mro__)
+f = bool.mro
+order = f()
+order.clear()
+print(f(), order, type.mro(type), type(type.mro).__name__)
+classes = [bool, int, object, type, list, str, type(None), type(iter([])), type(len), type(type.mro)]
+print(all((b in c.__mro__) == issubclass(c, b) for c in classes for b in classes))
+print(all(type.mro(c) == list(c.__mro__) for c in classes))
+print(hasattr(1, '__bases__'), hasattr([], 'mro'), hasattr(len, '__mro__'))
+)", "None () (<class 'object'>,)\nTrue True True\nTrue True\n"
+    "[<class 'bool'>, <class 'int'>, <class 'object'>] [] [<class 'type'>, <class 'object'>] method_descriptor\n"
+    "True\nTrue\nFalse False False\n");
+    output(R"(print(type.mro.__name__, type.mro.__qualname__, type.mro.__objclass__ is type)
+print(bool.mro.__name__, bool.mro.__qualname__, bool.mro.__self__ is bool)
+its = [iter([]), iter('x'), iter('猫'), iter(range(3)), iter({}), iter(set()), reversed([]), iter(()), enumerate([]), zip()]
+print(all(type(it).__bases__ == (object,) for it in its))
+)", "mro type.mro True\nmro bool.mro True\nTrue\n");
+    error("type.mro()", "one argument");
+    error("type.mro(1)", "expects a type");
+    error("int.mro(int)", "no arguments");
+    error("int.mro(x=1)", "keyword arguments");
     error("type()", "1 or 3");
     error("type(1, 2)", "1 or 3");
     error("type('C', (), {})", "dynamic type creation");

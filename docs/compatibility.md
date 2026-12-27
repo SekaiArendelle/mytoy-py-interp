@@ -34,7 +34,8 @@ Missing types/constructors:
 1. **Object model and protocols.** `id()` must agree with `is`; `__len__` must
    agree with `len()` even on mutated views. `isinstance()` and `issubclass()`
    cover registered built-ins, not unions or user-defined classes. `type(x)`
-   agrees with `x.__class__`. Next: three-argument `type`, user classes, instances,
+   agrees with `x.__class__`. Built-in `__bases__` and `__mro__` use the same
+   single-inheritance chain as `issubclass()`. Next: three-argument `type`, user classes, instances,
    inheritance and descriptors. Test lookup precedence, special-method dispatch,
    overrides, binding, class decorators and `super()`.
 2. **Exceptions and control flow.** Add typed errors with tracebacks, `raise`,

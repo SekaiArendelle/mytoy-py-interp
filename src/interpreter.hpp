@@ -40,12 +40,12 @@ using Tuple = std::shared_ptr<std::vector<Value> const>;
 enum class Builtin {
     print, len, range, list, tuple, dict, set, all, any, boolean, integer_type, float_type, str, repr, absolute, round,
     bin, oct, hex, callable, divmod, pow, chr, ord, maketrans, ascii,
-    getattr, hasattr, setattr, delattr, sorted, minimum, maximum, sum, iter, next, enumerate, zip, reversed, map, filter, id, hash, isinstance, issubclass, object, type,
+    getattr, hasattr, setattr, delattr, sorted, minimum, maximum, sum, iter, next, enumerate, zip, reversed, map, filter, id, hash, isinstance, issubclass, object, type, type_mro,
     NoneType, function, builtin_function_or_method, method_wrapper, generator,
     dict_keys, dict_values, dict_items, list_iterator, list_reverseiterator, tuple_iterator,
     set_iterator, str_iterator, str_ascii_iterator, range_iterator, longrange_iterator,
     dict_keyiterator, dict_valueiterator, dict_itemiterator, dict_reversekeyiterator,
-    dict_reversevalueiterator, dict_reverseitemiterator, callable_iterator, count
+    dict_reversevalueiterator, dict_reverseitemiterator, callable_iterator, method_descriptor, count
 };
 enum class PlainObject { instance }; // No payload: equality uses Value::identity.
 struct Value {
