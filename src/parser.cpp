@@ -17,6 +17,7 @@ class Parser {
     std::size_t position_ = 0;
     std::size_t loop_depth_ = 0;
     std::size_t function_depth_ = 0;
+    std::size_t class_depth_ = 0;
     std::size_t recursion_depth_ = 0;
     std::size_t suite_depth_ = 0;
     bool future_allowed_ = true;
@@ -201,6 +202,46 @@ class Parser {
     }
     // Keep postfix temporaries off the stack while atom parses nested displays.
     [[nodiscard]] Node primary() { return postfix(atom()); }
+    void arguments(Token const& token, std::vector<Node>& children, bool allow_generator) {
+        bool seen_keyword = false;
+        bool seen_mapping_unpack = false;
+        if (!at(")")) {
+            do {
+                if (at("**")) {
+                    auto star = take();
+                    children.push_back(checked({"mapping_unpack", std::move(star), {expression()}}));
+                    seen_keyword = true;
+                    seen_mapping_unpack = true;
+                } else if (at("*")) {
+                    if (seen_mapping_unpack) fail("iterable unpacking follows mapping unpacking");
+                    auto star = take();
+                    children.push_back(checked({"unpack", std::move(star), {expression()}}));
+                } else if (kind("name") && tokens_.at(position_ + 1).text == "=") {
+                    auto keyword = identifier("keyword argument name");
+                    keyword.kind = "keyword";
+                    for (auto const& existing : children)
+                        if (existing.kind == "keyword" &&
+                            existing.token.text == keyword.token.text)
+                            fail("duplicate keyword argument");
+                    (void)expect("=");
+                    keyword.children.push_back(expression());
+                    children.push_back(checked(std::move(keyword)));
+                    seen_keyword = true;
+                } else {
+                    if (seen_keyword) fail("positional argument follows keyword argument");
+                    children.push_back(named_expression());
+                }
+                if (at("for")) {
+                    if (!allow_generator || children.size() != 2 || seen_keyword)
+                        fail("generator argument must be parenthesized");
+                    children.back() = generator_expression(token, std::move(children.back()));
+                    break;
+                }
+                if (!accept(",")) break;
+            } while (!at(")"));
+        }
+        (void)expect(")");
+    }
     [[nodiscard]] Node postfix(Node result) {
         while (at("(") || at("[") || at(".")) {
             auto token = take();
@@ -212,44 +253,7 @@ class Parser {
             } else if (token.text == "(") {
                 std::vector<Node> children;
                 children.push_back(std::move(result));
-                bool seen_keyword = false;
-                bool seen_mapping_unpack = false;
-                if (!at(")")) {
-                    do {
-                        if (at("**")) {
-                            auto star = take();
-                            children.push_back(checked({"mapping_unpack", std::move(star), {expression()}}));
-                            seen_keyword = true;
-                            seen_mapping_unpack = true;
-                        } else if (at("*")) {
-                            if (seen_mapping_unpack) fail("iterable unpacking follows mapping unpacking");
-                            auto star = take();
-                            children.push_back(checked({"unpack", std::move(star), {expression()}}));
-                        } else if (kind("name") && tokens_.at(position_ + 1).text == "=") {
-                            auto keyword = identifier("keyword argument name");
-                            keyword.kind = "keyword";
-                            for (auto const& existing : children)
-                                if (existing.kind == "keyword" &&
-                                    existing.token.text == keyword.token.text)
-                                    fail("duplicate keyword argument");
-                            (void)expect("=");
-                            keyword.children.push_back(expression());
-                            children.push_back(checked(std::move(keyword)));
-                            seen_keyword = true;
-                        } else {
-                            if (seen_keyword) fail("positional argument follows keyword argument");
-                            children.push_back(named_expression());
-                        }
-                        if (at("for")) {
-                            if (children.size() != 2 || seen_keyword)
-                                fail("generator argument must be parenthesized");
-                            children.back() = generator_expression(token, std::move(children.back()));
-                            break;
-                        }
-                        if (!accept(",")) break;
-                    } while (!at(")"));
-                }
-                (void)expect(")");
+                arguments(token, children, true);
                 result = checked({"call", std::move(token), std::move(children)});
             } else {
                 bool bare_walrus_start = kind("name") && tokens_.at(position_ + 1).text == ":=";
@@ -507,7 +511,7 @@ class Parser {
              tokens_[position_ + 1].kind == "name" &&
              (tokens_[position_ + 1].text == "import" ||
               tokens_[position_ + 1].text == "from"))) {
-            auto node = parse_import<Node>(tokens_, position_, function_depth_ != 0);
+            auto node = parse_import<Node>(tokens_, position_, function_depth_ != 0 || class_depth_ != 0);
             if (node.kind == "from_import" && node.children[0].token.text == "__future__") {
                 if (suite_depth_ != 0 || !future_allowed_)
                     fail("future imports must occur at the beginning of the module");
@@ -727,12 +731,31 @@ class Parser {
         (void)expect(closing);
         return checked(std::move(params));
     }
-    [[nodiscard]] Node def_statement() {
+    [[nodiscard]] Node class_statement(Node decorators) {
+        auto token = expect("class");
+        auto name = identifier("class name");
+        Node bases{"bases", token, {}};
+        if (at("(")) {
+            bases.token = take();
+            arguments(bases.token, bases.children, false);
+        }
+        auto saved_loop = loop_depth_;
+        auto saved_function = function_depth_;
+        loop_depth_ = function_depth_ = 0;
+        DepthGuard class_guard(class_depth_);
+        auto body = suite();
+        function_depth_ = saved_function;
+        loop_depth_ = saved_loop;
+        return checked({"class", std::move(token), {std::move(name), checked(std::move(bases)),
+                        std::move(body), checked(std::move(decorators))}});
+    }
+    [[nodiscard]] Node definition() {
         Node decorators{"decorators", current(), {}};
         while (accept("@")) {
             decorators.children.push_back(named_expression());
             expect_kind("newline");
         }
+        if (at("class")) return class_statement(std::move(decorators));
         auto token = expect("def");
         auto name = identifier("function name");
         Node annotations{"dict", token, {}};
@@ -774,7 +797,7 @@ class Parser {
     void statement(std::vector<Node>& statements) {
         check_depth();
         DepthGuard guard(recursion_depth_);
-        if (suite_depth_ == 0 && (at("if") || at("while") || at("for") || at("def") || at("@"))) {
+        if (suite_depth_ == 0 && (at("if") || at("while") || at("for") || at("def") || at("class") || at("@"))) {
             future_allowed_ = false;
             seen_module_statement_ = true;
         }
@@ -784,8 +807,8 @@ class Parser {
             statements.push_back(while_statement());
         } else if (at("for")) {
             statements.push_back(for_statement());
-        } else if (at("def") || at("@")) {
-            statements.push_back(def_statement());
+        } else if (at("def") || at("class") || at("@")) {
+            statements.push_back(definition());
         } else {
             simple_line(statements);
         }

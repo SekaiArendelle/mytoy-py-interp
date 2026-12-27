@@ -35,7 +35,8 @@ Missing types/constructors:
    agree with `len()` even on mutated views. `isinstance()` and `issubclass()`
    cover registered built-ins, not unions or user-defined classes. `type(x)`
    agrees with `x.__class__`. Built-in `__bases__` and `__mro__` use the same
-   single-inheritance chain as `issubclass()`. Next: three-argument `type`, user classes, instances,
+   single-inheritance chain as `issubclass()`. Non-generic `class` statements
+   support parsing and lexical checks only. Next: class execution, three-argument `type`, instances,
    inheritance and descriptors. Test lookup precedence, special-method dispatch,
    overrides, binding, class decorators and `super()`.
 2. **Exceptions and control flow.** Add typed errors with tracebacks, `raise`,

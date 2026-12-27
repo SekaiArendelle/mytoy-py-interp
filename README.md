@@ -359,7 +359,11 @@ full Unicode identifier validation or normalization.
 
 Keyword support varies by built-in; see the signatures above, including `sum`, `min`, `max`, `sorted` and `print`
 (`sep`, `end`, `flush` and `file=None` only).
-Import execution, classes, exceptions, generator functions (`yield`), async syntax and pattern matching are not supported yet. The lexer
+Non-generic `class` definitions parse with decorators, base arguments, and nested
+scopes. The parser checks private-name bindings and class scope boundaries;
+class execution is not implemented.
+
+Import execution, exceptions, generator functions (`yield`), async syntax and pattern matching are not supported yet. The lexer
 keeps each f-string or t-string as one token, including same-quote strings and
 multiline replacement fields. `--check` does not validate the expressions
 inside those fields, and the interpreter cannot evaluate these literals yet.

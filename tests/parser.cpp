@@ -1168,6 +1168,36 @@ void mapping_arguments() {
         rejects(source);
 }
 
+void classes() {
+    auto root = mytoy::parse(R"(@first
+@second(1)
+class Derived(Base, *extra, metaclass=Meta, **options):
+    value = 42
+    class Inner: pass
+    def method(self): return self.value
+)");
+    auto const& cls = root.children.at(0);
+    check(cls.kind == "class" && cls.scope && cls.children.at(0).token.text == "Derived", "class binding");
+    auto const& bases = cls.children.at(1).children;
+    check(bases.size() == 4 && bases[0].kind == "name" && bases[1].kind == "unpack" &&
+          bases[2].kind == "keyword" && bases[3].kind == "mapping_unpack", "class arguments");
+    check(cls.children.at(2).children.at(1).kind == "class" && cls.children.at(3).children.size() == 2,
+          "nested and decorated classes");
+    (void)mytoy::parse("class Empty(): pass");
+    (void)mytoy::parse("class C:\n    def f(self): nonlocal __class__");
+    (void)mytoy::parse("class C:\n    __x__ = 1\n    global _C__x__");
+    (void)mytoy::parse("class ___:\n    __x = 1\n    global ____x");
+    rejects("class _C:\n    __x = 1\n    global _C__x");
+    rejects("class C:\n    def f(self, __x): global _C__x");
+    (void)mytoy::parse("def outer():\n    class A:\n        x = 2\n        def f(self): nonlocal x\n    x = 1\n    return A");
+    (void)mytoy::parse("while True:\n    class A: pass\n    break");
+    for (auto source : {"class True: pass", "class __debug__: pass", "class X", "class X():",
+         "class X(metaclass=M, B): pass", "class X(a=1,a=2): pass", "class X(x for x in xs): pass",
+         "def f():\n    class C: return 1", "while True:\n    class C: break", "while True:\n    class C: continue",
+         "class A: from m import *", "class A: [(x := i) for i in items]", "class A: pass\nglobal A",
+         "class A:\n    x = 1\n    def f(self): nonlocal x"}) rejects(source);
+}
+
 void errors() {
     for (auto source : {
              "break", "continue", "if True: break", "while True: pass\nelse: break",
@@ -1177,7 +1207,7 @@ void errors() {
              "if True: pass; else: pass", "pass pass", "pass 1", "break 1",
              "x =", "1 = x", "f() = 1",
              "True = 1", "False = 1", "None = 1", "__debug__ = 1", "x: int = 1",
-             "def f(a, a): pass", "class A: pass", "return 1", "return",
+             "def f(a, a): pass", "class : pass", "return 1", "return",
              "def f(x: lambda y=(z:=1): y): pass",
              "def f(a:): pass", "def f() -> : pass", "def f(a: (x:=1)): pass",
              "def True(): pass", "def __debug__(): pass", "def f(__debug__): pass",
@@ -1214,6 +1244,7 @@ int main() {
         expressions();
         lambdas();
         decorators();
+        classes();
         attributes();
         tuples();
         dictionaries();
