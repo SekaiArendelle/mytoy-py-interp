@@ -8,6 +8,9 @@ read-only as a syntax reference.
 
 ## Current subset
 
+See the [compatibility inventory](docs/compatibility.md) for missing built-ins,
+implementation priorities and acceptance checks.
+
 - Indentation-based blocks, comments, numeric and string literals, booleans,
   `None`, names, lists, tuples, grouping, calls, and indexing.
 - Tuple displays such as `()`, `(x,)`, `(*items, last)` and `pair = x, y`.
