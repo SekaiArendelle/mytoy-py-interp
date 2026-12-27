@@ -81,6 +81,7 @@ std::optional<Builtin> builtin_class(Value const &value) {
     auto cls = std::get_if<Builtin>(&value.data);
     if (!cls) return {};
     switch (*cls) {
+    case Builtin::object:
     case Builtin::boolean: case Builtin::integer_type: case Builtin::float_type:
     case Builtin::str: case Builtin::list: case Builtin::tuple: case Builtin::dict:
     case Builtin::set: case Builtin::range: case Builtin::enumerate: case Builtin::map:
@@ -92,6 +93,7 @@ std::optional<Builtin> builtin_class(Value const &value) {
 
 std::optional<Builtin> instance_class(Value const &value) {
     auto const &data = value.data;
+    if (std::holds_alternative<PlainObject>(data)) return Builtin::object;
     if (std::holds_alternative<bool>(data)) return Builtin::boolean;
     if (std::holds_alternative<std::int64_t>(data)) return Builtin::integer_type;
     if (std::holds_alternative<double>(data)) return Builtin::float_type;
@@ -126,7 +128,9 @@ bool matches_class(std::optional<Builtin> actual, Value const &target, bool subc
     auto expected = builtin_class(target);
     if (!expected) fail(token, subclass ? "issubclass() arg 2 must be a class or tuple of classes"
                                         : "isinstance() arg 2 must be a type or tuple of types");
-    return actual == expected || (actual == Builtin::boolean && expected == Builtin::integer_type);
+    // Even values whose concrete type is not yet registered derive from object.
+    return expected == Builtin::object || actual == expected ||
+           (actual == Builtin::boolean && expected == Builtin::integer_type);
 }
 
 bool truth(Value const &value) {
@@ -297,7 +301,13 @@ std::string display(Value const &value, bool repr) {
         return text + "}";
     }
     default:
+        if (std::holds_alternative<PlainObject>(value.data)) {
+            char digits[16];
+            auto end = std::to_chars(digits, digits + sizeof(digits), value.identity, 16).ptr;
+            return "<object object at 0x" + std::string(digits, end) + ">";
+        }
         if (auto builtin = std::get_if<Builtin>(&value.data)) {
+            if (*builtin == Builtin::object) return "<class 'object'>";
             if (*builtin == Builtin::round) return "<built-in function round>";
             if (*builtin == Builtin::pow) return "<built-in function pow>";
             if (*builtin == Builtin::divmod) return "<built-in function divmod>";
@@ -666,6 +676,7 @@ bool equal(Value const &a, Value const &b, Token const &token) {
         auto const &other = *std::get<Method>(b.data);
         return (*method)->receiver.identity == other.receiver.identity && (*method)->name == other.name;
     }
+    if (std::holds_alternative<PlainObject>(a.data)) return a.identity == b.identity;
     return a.data == b.data;
 }
 
@@ -3130,6 +3141,7 @@ Value Interpreter::lookup(Token const &token) {
   if (token.text == "round") return Value(Builtin::round);
   if (token.text == "pow") return Value(Builtin::pow);
   if (token.text == "divmod") return Value(Builtin::divmod);
+  if (token.text == "object") return Value(Builtin::object);
   if (token.text == "isinstance") return Value(Builtin::isinstance);
   if (token.text == "issubclass") return Value(Builtin::issubclass);
   if (token.text == "hash") return Value(Builtin::hash);
@@ -4504,6 +4516,10 @@ Value Interpreter::invoke_native(Value const &callee, std::vector<Value> &args, 
       if (*builtin == Builtin::setattr) write_attribute(args[0], attr, args[2]);
       else delete_attribute(args[0], attr);
       return Value{};
+    }
+    if (*builtin == Builtin::object) {
+      if (!args.empty()) fail(token, "object() takes no arguments");
+      return Value(PlainObject::instance);
     }
     if (*builtin == Builtin::isinstance || *builtin == Builtin::issubclass) {
       bool subclass = *builtin == Builtin::issubclass;

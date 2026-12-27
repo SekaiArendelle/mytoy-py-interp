@@ -248,7 +248,9 @@ implementation priorities and acceptance checks.
 - `divmod(x, y)` returns `(x // y, x % y)` for integers, booleans and floats.
 - `getattr` (with optional default), `hasattr`, `setattr` and `delattr` use the same
   supported attributes as dot syntax, and accept arbitrary string names.
-- `isinstance()` and `issubclass()` accept the 14 registered built-in types
+- `object()` creates a unique, truthy, hashable instance without an attribute
+  dictionary. Its representation uses the interpreter identity, not an address.
+- `isinstance()` and `issubclass()` accept the 15 registered built-in types
   and nested tuples of them (up to 128 levels), including `bool` as an `int`
   subclass. User classes, union types and custom hooks are not supported.
 - `hash(obj, /)` shares set hashing, including 64-bit Python numeric, tuple and

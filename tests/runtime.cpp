@@ -704,6 +704,21 @@ b = reversed((1, 2))
 print(next(a), next(b), isinstance(a, reversed), isinstance(b, reversed))
 print(list(a), list(b), isinstance(a, reversed), isinstance(b, reversed))
 )", "False True\n2 2 False True\n[1] [1] False True\n");
+    output(R"(a = object()
+b = object()
+c = a
+print(object, callable(object), callable(a), bool(a), hasattr(a, '__dict__'))
+print(a == b, a is b, a == c, a is c, hash(a) == hash(c), len({a, b, c}))
+d = {a: 10, b: 20}
+print(d[c], d[b], repr(a) == '<object object at ' + hex(id(a)) + '>', str(a) == repr(c))
+print(all(isinstance(x, object) for x in [a, None, False, object, int, len, [].append, iter([]), {}.keys(), lambda: 0]))
+print(issubclass(object, object), issubclass(bool, object), issubclass(object, int), isinstance(a, int))
+print(next(iter([]), a) is c, isinstance(None, (object, 1)))
+)", "<class 'object'> True False True False\nFalse False True True True 2\n10 20 True True\nTrue\n"
+    "True True False False\nTrue True\n");
+    error("object(1)", "takes no arguments");
+    error("object(x=1)", "keyword arguments");
+    error("issubclass(object(), object)", "arg 1");
     error("isinstance(1, (str, len, int))", "arg 2");
     error("isinstance(1, [int])", "arg 2");
     error("issubclass(len, int)", "arg 1");

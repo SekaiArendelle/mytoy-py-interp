@@ -16,7 +16,7 @@ A callable constructor is **not** necessarily a Python type object here.
 | Names | At eed8d40 | Current | Missing |
 | --- | ---: | ---: | ---: |
 | Functions | 26/45 | 30/45 | 15 |
-| Types/constructors | 14/28 | 14/28 | 14 |
+| Types/constructors | 14/28 | 15/28 | 13 |
 
 Missing functions:
 
@@ -26,7 +26,7 @@ Missing functions:
 
 Missing types/constructors:
 
-- `object`, `type`, `super`, `classmethod`, `staticmethod`, `property`
+- `type`, `super`, `classmethod`, `staticmethod`, `property`
 - `complex`, `bytes`, `bytearray`, `memoryview`, `slice`, `frozenset`, `frozendict`, `sentinel`
 
 ## Implementation tracks and acceptance checks

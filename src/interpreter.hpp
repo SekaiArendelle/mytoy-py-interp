@@ -40,12 +40,13 @@ using Tuple = std::shared_ptr<std::vector<Value> const>;
 enum class Builtin {
     print, len, range, list, tuple, dict, set, all, any, boolean, integer_type, float_type, str, repr, absolute, round,
     bin, oct, hex, callable, divmod, pow, chr, ord, maketrans, ascii,
-    getattr, hasattr, setattr, delattr, sorted, minimum, maximum, sum, iter, next, enumerate, zip, reversed, map, filter, id, hash, isinstance, issubclass, count
+    getattr, hasattr, setattr, delattr, sorted, minimum, maximum, sum, iter, next, enumerate, zip, reversed, map, filter, id, hash, isinstance, issubclass, object, count
 };
+enum class PlainObject { instance }; // No payload: equality uses Value::identity.
 struct Value {
     using Data =
         std::variant<std::monostate, bool, std::int64_t, double, std::string, List, Builtin,
-                     std::shared_ptr<Function>, Range, Tuple, Dict, Set, Method, View, Iterator>;
+                     std::shared_ptr<Function>, Range, Tuple, Dict, Set, Method, View, Iterator, PlainObject>;
     Data data;
     // Copies preserve identity, even for objects stored inline (including NaNs).
     // Only None, bool and the built-ins are canonical singletons.
