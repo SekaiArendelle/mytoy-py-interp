@@ -40,7 +40,7 @@ using Tuple = std::shared_ptr<std::vector<Value> const>;
 enum class Builtin {
     print, len, range, list, tuple, dict, set, all, any, boolean, integer_type, float_type, str, repr, absolute, round,
     bin, oct, hex, callable, divmod, pow, chr, ord, maketrans, ascii,
-    getattr, hasattr, setattr, delattr, sorted, minimum, maximum, sum, iter, next, enumerate, zip, reversed, map, filter, id, count
+    getattr, hasattr, setattr, delattr, sorted, minimum, maximum, sum, iter, next, enumerate, zip, reversed, map, filter, id, hash, count
 };
 struct Value {
     using Data =

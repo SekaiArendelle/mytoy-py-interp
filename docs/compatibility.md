@@ -13,16 +13,16 @@ Exclude the five constants, exception types, names added elsewhere (e.g. `open`)
 and startup/site additions. Count a name only once, not each signature.
 A callable constructor is **not** necessarily a Python type object here.
 
-| Names | At eed8d40 | After id() | Missing |
+| Names | At eed8d40 | After id() and hash() | Missing |
 | --- | ---: | ---: | ---: |
-| Functions | 26/45 | 27/45 | 18 |
+| Functions | 26/45 | 28/45 | 17 |
 | Types/constructors | 14/28 | 14/28 | 14 |
 
 Missing functions:
 
 - `__build_class__`, `__import__`, `__lazy_import__`, `compile`, `eval`, `exec`
 - `dir`, `globals`, `locals`, `vars`, `isinstance`, `issubclass`
-- `format`, `hash`, `input`, `breakpoint`, `aiter`, `anext`
+- `format`, `input`, `breakpoint`, `aiter`, `anext`
 
 Missing types/constructors:
 

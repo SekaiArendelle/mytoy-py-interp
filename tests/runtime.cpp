@@ -662,6 +662,27 @@ items = [None, True, False, id, len, x, 1, 1.0, 'abc', (), a, {}, set(), range(1
 print(len(set(map(id, items))) == len(items), id(x) == id(items[5]))
 print(all((id(u) == id(v)) == (u is v) for u in items for v in items))
 )", "<built-in function id> True True\nTrue True\nTrue\n");
+    output(R"(print(hash, hash(None), hash(''), hash(()), hash((1, 2)))
+print(list(map(hash, [True, 1.0, -0.0, -1, -1.0, 0.5, -1.5, float('inf'), float('-inf')])))
+print(hash(-9223372036854775808), hash(9223372036854775807), hash(2305843009213693951))
+print(hash(2.0 ** 61), hash(float.fromhex('0x1p-1074')), hash(0.1))
+x = float('nan')
+a = []
+print(hash(x) == hash(x), hash(a.append) == hash(a.append), hash(('a', 1)) == hash(('a', True)))
+print(hash(range(0)) == hash((0, None, None)), hash(range(2, 3)) == hash((1, 2, None)), hash(range(7, 0, -2)) == hash((4, 7, -2)))
+)", "<built-in function hash> 4238894112 0 5740354900026072187 -3550055125485641917\n"
+    "[1, 1, 0, -2, -2, 1152921504606846976, -1152921504606846977, 314159, -314159]\n"
+    "-4 3 0\n1 16777216 230584300921369408\nTrue True True\nTrue True True\n");
+    output(R"(print(hash('abc') == hash('a' + 'bc'), hash('😀') == hash(chr(128512)))
+print(all(hash(float(n)) == hash(n) for n in [2 ** 52, 2 ** 52 + 1, 2 ** 60, 2 ** 61, -9223372036854775808]))
+print(len({-1, -2, -1.0, -2.0}), len({0, 2305843009213693951, 0.0}), len({1, True, 1.0}))
+print(hash(range(-9223372036854775808, 9223372036854775807)) == hash((7, -9223372036854775808, 1)))
+)", "True True\nTrue\n2 2 1\nTrue\n");
+    for (auto arg : {"[]", "{}", "set()", "{}.keys()", "{}.items()", "(1, ([],))"})
+        error(std::string("hash(") + arg + ")", "unhashable");
+    error("hash()", "expects one argument");
+    error("hash(1, 2)", "expects one argument");
+    error("hash(obj=1)", "keyword arguments");
     error("id()", "expects one argument");
     error("id(1, 2)", "expects one argument");
     error("id(obj=1)", "keyword arguments");

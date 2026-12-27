@@ -249,6 +249,7 @@ std::string display(Value const &value, bool repr) {
             if (*builtin == Builtin::round) return "<built-in function round>";
             if (*builtin == Builtin::pow) return "<built-in function pow>";
             if (*builtin == Builtin::divmod) return "<built-in function divmod>";
+            if (*builtin == Builtin::hash) return "<built-in function hash>";
             if (*builtin == Builtin::id) return "<built-in function id>";
             if (*builtin == Builtin::callable) return "<built-in function callable>";
             if (*builtin == Builtin::getattr) return "<built-in function getattr>";
@@ -391,23 +392,58 @@ void validate_key(Value const &key, Token const &token) {
             validate_key(item, token);
 }
 
-// Equal numeric types must share a bucket. Rounding collisions for large
-// integers are resolved by same_item, never by comparing the hash alone.
-std::size_t item_hash(Value const &key, Token const &token) {
-    if (numeric(key)) return std::hash<double>{}(real(key, token));
-    if (auto text = std::get_if<std::string>(&key.data)) return std::hash<std::string>{}(*text);
+// Python's 64-bit numeric hash is the signed residue modulo 2^61 - 1.
+constexpr std::int64_t hash_modulus = (std::int64_t{1} << 61) - 1;
+constexpr std::uint64_t none_hash = 0xfca86420;
+
+std::uint64_t integer_hash(std::int64_t n) {
+    auto residue = n % hash_modulus;
+    return static_cast<std::uint64_t>(residue == -1 ? -2 : residue);
+}
+
+std::uint64_t float_hash(double x, std::uint64_t identity) {
+    if (std::isnan(x)) return identity;
+    if (std::isinf(x)) return integer_hash(x < 0 ? -314159 : 314159);
+    int exponent;
+    auto fraction = std::frexp(std::abs(x), &exponent);
+    auto bits = static_cast<std::uint64_t>(std::ldexp(fraction, 53));
+    // Since 2^61 == 1 modulo the prime, rotate the exact significand in 61 bits.
+    int shift = ((exponent - 53) % 61 + 61) % 61;
+    auto residue = static_cast<std::int64_t>(((bits << shift) & hash_modulus) | (bits >> (61 - shift)));
+    return integer_hash(x < 0 ? -residue : residue);
+}
+
+struct TupleHash {
+    static constexpr std::uint64_t seed = 2870177450012600261ULL;
+    std::uint64_t state = seed;
+    void add(std::uint64_t value) {
+        state = std::rotl(state + value * 14029467366897019727ULL, 31) * 11400714785074694791ULL;
+    }
+    std::uint64_t finish(std::size_t length) const {
+        auto result = state + (length ^ seed ^ 3527539u);
+        return result == UINT64_MAX ? 1546275796u : result;
+    }
+};
+
+std::uint64_t item_hash(Value const &key, Token const &token, unsigned depth = 0) {
+    if (auto x = std::get_if<double>(&key.data)) return float_hash(*x, key.identity);
+    if (numeric(key)) return integer_hash(integer(key, token));
+    if (std::holds_alternative<std::monostate>(key.data)) return none_hash;
+    if (auto text = std::get_if<std::string>(&key.data))
+        return text->empty() ? 0 : std::hash<std::string>{}(*text);
     if (auto tuple = std::get_if<Tuple>(&key.data)) {
-        std::size_t hash = (*tuple)->size();
-        for (auto const &item : **tuple)
-            hash = hash * 1000003u + item_hash(item, token);
-        return hash;
+        if (depth >= 128) fail(token, "maximum tuple hash depth exceeded");
+        TupleHash hash;
+        for (auto const &item : **tuple) hash.add(item_hash(item, token, depth + 1));
+        return hash.finish((*tuple)->size());
     }
     if (auto range = std::get_if<Range>(&key.data)) {
         auto n = range->size();
-        std::size_t hash = static_cast<std::size_t>(n);
-        if (n) hash = hash * 1000003u + static_cast<std::size_t>(range->start);
-        if (n > 1) hash = hash * 1000003u + static_cast<std::size_t>(range->step);
-        return hash;
+        TupleHash hash;
+        hash.add(n % hash_modulus);
+        hash.add(n ? integer_hash(range->start) : none_hash);
+        hash.add(n > 1 ? integer_hash(range->step) : none_hash);
+        return hash.finish(3);
     }
     if (auto method = std::get_if<Method>(&key.data))
         return std::hash<std::uint64_t>{}((*method)->receiver.identity) ^
@@ -3039,6 +3075,7 @@ Value Interpreter::lookup(Token const &token) {
   if (token.text == "round") return Value(Builtin::round);
   if (token.text == "pow") return Value(Builtin::pow);
   if (token.text == "divmod") return Value(Builtin::divmod);
+  if (token.text == "hash") return Value(Builtin::hash);
   if (token.text == "id") return Value(Builtin::id);
   if (token.text == "callable") return Value(Builtin::callable);
   if (token.text == "getattr") return Value(Builtin::getattr);
@@ -4410,6 +4447,11 @@ Value Interpreter::invoke_native(Value const &callee, std::vector<Value> &args, 
       if (*builtin == Builtin::setattr) write_attribute(args[0], attr, args[2]);
       else delete_attribute(args[0], attr);
       return Value{};
+    }
+    if (*builtin == Builtin::hash) {
+      if (args.size() != 1) fail(token, "hash expects one argument");
+      auto result = static_cast<std::int64_t>(item_hash(args.front(), token));
+      return Value(result == -1 ? std::int64_t{-2} : result);
     }
     if (*builtin == Builtin::id) {
       if (args.size() != 1) fail(token, "id expects one argument");

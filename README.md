@@ -248,6 +248,10 @@ implementation priorities and acceptance checks.
 - `divmod(x, y)` returns `(x // y, x % y)` for integers, booleans and floats.
 - `getattr` (with optional default), `hasattr`, `setattr` and `delattr` use the same
   supported attributes as dot syntax, and accept arbitrary string names.
+- `hash(obj, /)` shares set hashing, including 64-bit Python numeric, tuple and
+  range rules. Nonempty strings use the C++ library hash, not CPython process
+  salting. Object identities are local to this interpreter. Tuple hashing is
+  limited to 128 levels.
 - `id(obj, /)` returns the stable integer identity used by `is`, not a memory address.
 - `callable(obj)` recognizes user functions, built-ins and bound methods without invoking them.
 - `chr(codepoint, /)` converts integers in `0..0x10FFFF` to single-character strings.
