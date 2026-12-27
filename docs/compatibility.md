@@ -13,15 +13,15 @@ Exclude the five constants, exception types, names added elsewhere (e.g. `open`)
 and startup/site additions. Count a name only once, not each signature.
 A callable constructor is **not** necessarily a Python type object here.
 
-| Names | At eed8d40 | After id() and hash() | Missing |
+| Names | At eed8d40 | Current | Missing |
 | --- | ---: | ---: | ---: |
-| Functions | 26/45 | 28/45 | 17 |
+| Functions | 26/45 | 30/45 | 15 |
 | Types/constructors | 14/28 | 14/28 | 14 |
 
 Missing functions:
 
 - `__build_class__`, `__import__`, `__lazy_import__`, `compile`, `eval`, `exec`
-- `dir`, `globals`, `locals`, `vars`, `isinstance`, `issubclass`
+- `dir`, `globals`, `locals`, `vars`
 - `format`, `input`, `breakpoint`, `aiter`, `anext`
 
 Missing types/constructors:
@@ -32,7 +32,8 @@ Missing types/constructors:
 ## Implementation tracks and acceptance checks
 
 1. **Object model and protocols.** `id()` must agree with `is`; `__len__` must
-   agree with `len()` even on mutated views. Next: types, instances, classes,
+   agree with `len()` even on mutated views. `isinstance()` and `issubclass()`
+   cover registered built-ins, not unions or user-defined classes. Next: types, instances, classes,
    inheritance and descriptors. Test lookup precedence, special-method dispatch,
    overrides, binding, class decorators and `super()`.
 2. **Exceptions and control flow.** Add typed errors with tracebacks, `raise`,

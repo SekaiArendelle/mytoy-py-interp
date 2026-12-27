@@ -77,6 +77,58 @@ bool is_callable(Value const &value) {
            std::holds_alternative<std::shared_ptr<Function>>(data);
 }
 
+std::optional<Builtin> builtin_class(Value const &value) {
+    auto cls = std::get_if<Builtin>(&value.data);
+    if (!cls) return {};
+    switch (*cls) {
+    case Builtin::boolean: case Builtin::integer_type: case Builtin::float_type:
+    case Builtin::str: case Builtin::list: case Builtin::tuple: case Builtin::dict:
+    case Builtin::set: case Builtin::range: case Builtin::enumerate: case Builtin::map:
+    case Builtin::zip: case Builtin::filter: case Builtin::reversed:
+        return *cls;
+    default: return {};
+    }
+}
+
+std::optional<Builtin> instance_class(Value const &value) {
+    auto const &data = value.data;
+    if (std::holds_alternative<bool>(data)) return Builtin::boolean;
+    if (std::holds_alternative<std::int64_t>(data)) return Builtin::integer_type;
+    if (std::holds_alternative<double>(data)) return Builtin::float_type;
+    if (std::holds_alternative<std::string>(data)) return Builtin::str;
+    if (std::holds_alternative<List>(data)) return Builtin::list;
+    if (std::holds_alternative<Tuple>(data)) return Builtin::tuple;
+    if (std::holds_alternative<Dict>(data)) return Builtin::dict;
+    if (std::holds_alternative<Set>(data)) return Builtin::set;
+    if (std::holds_alternative<Range>(data)) return Builtin::range;
+    if (auto it = std::get_if<Iterator>(&data)) {
+        if ((*it)->counter) return Builtin::enumerate;
+        if ((*it)->filtering) return Builtin::filter;
+        if ((*it)->generic_reversed) return Builtin::reversed;
+        return (*it)->parallel;
+    }
+    return {};
+}
+
+bool matches_class(std::optional<Builtin> actual, Value const &target, bool subclass,
+                   Token const &token, std::unordered_set<std::uint64_t> &misses, unsigned depth = 0) {
+    // Validate only reached branches: even issubclass(1, ()) returns False.
+    if (auto alternatives = std::get_if<Tuple>(&target.data)) {
+        if (depth >= 128) fail(token, "class tuple nesting too deep");
+        // Class tuples are immutable. Skip previously exhausted shared subtrees.
+        if (misses.contains(target.identity)) return false;
+        for (auto const &candidate : **alternatives)
+            if (matches_class(actual, candidate, subclass, token, misses, depth + 1)) return true;
+        misses.insert(target.identity);
+        return false;
+    }
+    if (subclass && !actual) fail(token, "issubclass() arg 1 must be a class");
+    auto expected = builtin_class(target);
+    if (!expected) fail(token, subclass ? "issubclass() arg 2 must be a class or tuple of classes"
+                                        : "isinstance() arg 2 must be a type or tuple of types");
+    return actual == expected || (actual == Builtin::boolean && expected == Builtin::integer_type);
+}
+
 bool truth(Value const &value) {
     switch (value.data.index()) {
     case 0:
@@ -249,6 +301,8 @@ std::string display(Value const &value, bool repr) {
             if (*builtin == Builtin::round) return "<built-in function round>";
             if (*builtin == Builtin::pow) return "<built-in function pow>";
             if (*builtin == Builtin::divmod) return "<built-in function divmod>";
+            if (*builtin == Builtin::isinstance) return "<built-in function isinstance>";
+            if (*builtin == Builtin::issubclass) return "<built-in function issubclass>";
             if (*builtin == Builtin::hash) return "<built-in function hash>";
             if (*builtin == Builtin::id) return "<built-in function id>";
             if (*builtin == Builtin::callable) return "<built-in function callable>";
@@ -2398,6 +2452,7 @@ Value reverse_iterator_for(Value source, Token const &token) {
       !std::holds_alternative<std::string>(source.data))
     fail(token, "object is not reversible");
   auto state = std::make_shared<IteratorState>(std::move(source), token);
+  state->generic_reversed = !has_reverse_method(state->source);
   state->reverse = true;
   return Value(std::move(state));
 }
@@ -3075,6 +3130,8 @@ Value Interpreter::lookup(Token const &token) {
   if (token.text == "round") return Value(Builtin::round);
   if (token.text == "pow") return Value(Builtin::pow);
   if (token.text == "divmod") return Value(Builtin::divmod);
+  if (token.text == "isinstance") return Value(Builtin::isinstance);
+  if (token.text == "issubclass") return Value(Builtin::issubclass);
   if (token.text == "hash") return Value(Builtin::hash);
   if (token.text == "id") return Value(Builtin::id);
   if (token.text == "callable") return Value(Builtin::callable);
@@ -4447,6 +4504,14 @@ Value Interpreter::invoke_native(Value const &callee, std::vector<Value> &args, 
       if (*builtin == Builtin::setattr) write_attribute(args[0], attr, args[2]);
       else delete_attribute(args[0], attr);
       return Value{};
+    }
+    if (*builtin == Builtin::isinstance || *builtin == Builtin::issubclass) {
+      bool subclass = *builtin == Builtin::issubclass;
+      if (args.size() != 2) fail(token, subclass ? "issubclass expects two arguments"
+                                                 : "isinstance expects two arguments");
+      auto actual = subclass ? builtin_class(args[0]) : instance_class(args[0]);
+      std::unordered_set<std::uint64_t> misses;
+      return Value(matches_class(actual, args[1], subclass, token, misses));
     }
     if (*builtin == Builtin::hash) {
       if (args.size() != 1) fail(token, "hash expects one argument");

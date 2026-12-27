@@ -40,7 +40,7 @@ using Tuple = std::shared_ptr<std::vector<Value> const>;
 enum class Builtin {
     print, len, range, list, tuple, dict, set, all, any, boolean, integer_type, float_type, str, repr, absolute, round,
     bin, oct, hex, callable, divmod, pow, chr, ord, maketrans, ascii,
-    getattr, hasattr, setattr, delattr, sorted, minimum, maximum, sum, iter, next, enumerate, zip, reversed, map, filter, id, hash, count
+    getattr, hasattr, setattr, delattr, sorted, minimum, maximum, sum, iter, next, enumerate, zip, reversed, map, filter, id, hash, isinstance, issubclass, count
 };
 struct Value {
     using Data =
@@ -75,6 +75,7 @@ struct IteratorState {
     bool counter_overflow = false;
     unsigned wrapper_depth = 0;
     bool reverse = false; // index counts consumed elements (bytes for strings) in either direction.
+    bool generic_reversed = false; // Retain the fallback type after source is released.
     bool filtering = false;
     // Also identifies a generator after releasing its suspended frame.
     struct GeneratorNames {

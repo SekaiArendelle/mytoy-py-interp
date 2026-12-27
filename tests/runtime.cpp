@@ -680,6 +680,38 @@ print(hash(range(-9223372036854775808, 9223372036854775807)) == hash((7, -922337
 )", "True True\nTrue\n2 2 1\nTrue\n");
     for (auto arg : {"[]", "{}", "set()", "{}.keys()", "{}.items()", "(1, ([],))"})
         error(std::string("hash(") + arg + ")", "unhashable");
+    output(R"(print(isinstance, issubclass)
+classes = [bool, int, float, str, list, tuple, dict, set, range, enumerate, zip, map, filter, reversed]
+values = [False, 1, 1.0, '', [], (), {}, set(), range(0), enumerate([]), zip(), map(str, []), filter(None, []), reversed('')]
+print(all(isinstance(v, c) for v, c in zip(values, classes)))
+print(all(issubclass(c, c) for c in classes))
+print(sum(isinstance(v, c) for v in values for c in classes), sum(issubclass(v, c) for v in classes for c in classes))
+for v in values[9:]:
+    list(v)
+print(all(isinstance(v, c) for v, c in zip(values, classes)))
+print(isinstance(True, int), issubclass(bool, int), isinstance(1, bool), issubclass(int, bool))
+print(isinstance(1, (str, (int, None))), issubclass(bool, ((), (int, len))), issubclass(1, ()))
+print([isinstance(reversed(x), reversed) for x in ['', (), [], range(3), {}]])
+print(any(isinstance(x, tuple(classes)) for x in [None, len, int, iter([]), {}.keys(), lambda: 0]))
+)", "<built-in function isinstance> <built-in function issubclass>\nTrue\nTrue\n15 15\nTrue\n"
+    "True True False False\nTrue True False\n[True, True, False, False, False]\nFalse\n");
+    output(R"(targets = (str,)
+for i in range(40):
+    targets = (targets, targets)
+print(isinstance(1, targets), issubclass(int, (targets, int)))
+a = reversed([1, 2])
+b = reversed((1, 2))
+print(next(a), next(b), isinstance(a, reversed), isinstance(b, reversed))
+print(list(a), list(b), isinstance(a, reversed), isinstance(b, reversed))
+)", "False True\n2 2 False True\n[1] [1] False True\n");
+    error("isinstance(1, (str, len, int))", "arg 2");
+    error("isinstance(1, [int])", "arg 2");
+    error("issubclass(len, int)", "arg 1");
+    error("issubclass(int, (bool, 1))", "arg 2");
+    error("isinstance(1)", "expects two arguments");
+    error("issubclass(int, bool, str)", "expects two arguments");
+    error("isinstance(1, class_or_tuple=int)", "keyword arguments");
+    error("issubclass(cls=int, class_or_tuple=int)", "keyword arguments");
     error("hash()", "expects one argument");
     error("hash(1, 2)", "expects one argument");
     error("hash(obj=1)", "keyword arguments");
