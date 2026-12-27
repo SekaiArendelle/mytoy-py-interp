@@ -652,6 +652,19 @@ print(y.__float__() is y)
     error("(1.0).__index__()", "no attribute");
     error("(1).__index__(2)", "no arguments");
     error("True.__float__(x=1)", "keyword arguments");
+    output(R"(a = []
+b = a
+before = id(a)
+a.append(1)
+print(id, before == id(b), id(a) != id([1]))
+x = float('nan')
+items = [None, True, False, id, len, x, 1, 1.0, 'abc', (), a, {}, set(), range(1), iter(a), a.append, lambda: 0]
+print(len(set(map(id, items))) == len(items), id(x) == id(items[5]))
+print(all((id(u) == id(v)) == (u is v) for u in items for v in items))
+)", "<built-in function id> True True\nTrue True\nTrue\n");
+    error("id()", "expects one argument");
+    error("id(1, 2)", "expects one argument");
+    error("id(obj=1)", "keyword arguments");
     error("int(float('nan'))", "cannot convert float NaN to integer");
     error("float('nan').__trunc__()", "NaN");
     error("float('-inf').__floor__()", "infinity");

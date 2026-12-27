@@ -249,6 +249,7 @@ std::string display(Value const &value, bool repr) {
             if (*builtin == Builtin::round) return "<built-in function round>";
             if (*builtin == Builtin::pow) return "<built-in function pow>";
             if (*builtin == Builtin::divmod) return "<built-in function divmod>";
+            if (*builtin == Builtin::id) return "<built-in function id>";
             if (*builtin == Builtin::callable) return "<built-in function callable>";
             if (*builtin == Builtin::getattr) return "<built-in function getattr>";
             if (*builtin == Builtin::hasattr) return "<built-in function hasattr>";
@@ -3038,6 +3039,7 @@ Value Interpreter::lookup(Token const &token) {
   if (token.text == "round") return Value(Builtin::round);
   if (token.text == "pow") return Value(Builtin::pow);
   if (token.text == "divmod") return Value(Builtin::divmod);
+  if (token.text == "id") return Value(Builtin::id);
   if (token.text == "callable") return Value(Builtin::callable);
   if (token.text == "getattr") return Value(Builtin::getattr);
   if (token.text == "hasattr") return Value(Builtin::hasattr);
@@ -4408,6 +4410,10 @@ Value Interpreter::invoke_native(Value const &callee, std::vector<Value> &args, 
       if (*builtin == Builtin::setattr) write_attribute(args[0], attr, args[2]);
       else delete_attribute(args[0], attr);
       return Value{};
+    }
+    if (*builtin == Builtin::id) {
+      if (args.size() != 1) fail(token, "id expects one argument");
+      return Value(static_cast<std::int64_t>(args.front().identity));
     }
     if (*builtin == Builtin::callable) {
       if (args.size() != 1)
